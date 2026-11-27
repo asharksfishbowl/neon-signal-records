@@ -1,0 +1,12 @@
+[package]
+name = "nsr-plugins"
+description = "Neon Signal Records plugin host API and simple DSP stubs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nsr-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }

@@ -1,0 +1,23 @@
+# Rust / Cargo
+/target/
+**/target/
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Audio / project dumps
+*.wav
+*.aiff
+*.als
+*.nsrproj.bak
+
+# Env / secrets
+.env
+.env.*
+*.pem

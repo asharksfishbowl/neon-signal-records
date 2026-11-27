@@ -1,0 +1,72 @@
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{Clip, InstrumentId, PluginSlot};
+
+/// Unique track identifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TrackId(pub Uuid);
+
+impl TrackId {
+    pub fn new() -> Self {
+        Self(Uuid::new_v4())
+    }
+}
+
+impl Default for TrackId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TrackKind {
+    Midi,
+    Audio,
+    Return,
+    Master,
+}
+
+/// A vertical column in the Session View.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Track {
+    pub id: TrackId,
+    pub name: String,
+    pub kind: TrackKind,
+    /// One clip per scene (aligned by scene index).
+    pub clips: Vec<Clip>,
+    pub instrument: Option<InstrumentId>,
+    pub device_rack: Vec<PluginSlot>,
+    pub volume: f32,
+    pub muted: bool,
+    pub solo: bool,
+    pub armed: bool,
+}
+
+impl Track {
+    pub fn midi(name: impl Into<String>, scenes: usize) -> Self {
+        let clips = (0..scenes)
+            .map(|i| Clip::empty(format!("Slot {}", i + 1)))
+            .collect();
+        Self {
+            id: TrackId::new(),
+            name: name.into(),
+            kind: TrackKind::Midi,
+            clips,
+            instrument: None,
+            device_rack: Vec::new(),
+            volume: 0.8,
+            muted: false,
+            solo: false,
+            armed: false,
+        }
+    }
+
+    pub fn clip_mut(&mut self, scene_index: usize) -> Option<&mut Clip> {
+        self.clips.get_mut(scene_index)
+    }
+
+    pub fn clip(&self, scene_index: usize) -> Option<&Clip> {
+        self.clips.get(scene_index)
+    }
+}

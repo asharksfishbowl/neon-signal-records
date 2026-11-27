@@ -1,0 +1,16 @@
+[package]
+name = "nsr-ui"
+description = "Neon Signal Records egui UI: Session View, transport, teach mode"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nsr-core = { workspace = true }
+nsr-audio = { workspace = true }
+nsr-midi = { workspace = true }
+nsr-plugins = { workspace = true }
+nsr-collab = { workspace = true }
+eframe = { workspace = true }
+egui = { workspace = true }
+log = { workspace = true }

@@ -1,0 +1,16 @@
+[package]
+name = "nsr-app"
+description = "Neon Signal Records desktop DAW entrypoint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "nsr-app"
+path = "src/main.rs"
+
+[dependencies]
+nsr-ui = { workspace = true }
+eframe = { workspace = true }
+env_logger = { workspace = true }
+log = { workspace = true }

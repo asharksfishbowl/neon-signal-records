@@ -1,0 +1,36 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/nsr-core",
+    "crates/nsr-audio",
+    "crates/nsr-midi",
+    "crates/nsr-plugins",
+    "crates/nsr-collab",
+    "crates/nsr-ui",
+    "crates/nsr-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+nsr-core = { path = "crates/nsr-core" }
+nsr-audio = { path = "crates/nsr-audio" }
+nsr-midi = { path = "crates/nsr-midi" }
+nsr-plugins = { path = "crates/nsr-plugins" }
+nsr-collab = { path = "crates/nsr-collab" }
+nsr-ui = { path = "crates/nsr-ui" }
+
+eframe = { version = "=0.29.1", default-features = true, features = ["default_fonts", "glow"] }
+egui = "=0.29.1"
+cpal = "=0.15.3"
+midir = "=0.9.1"
+serde = { version = "=1.0.215", features = ["derive"] }
+serde_json = "=1.0.133"
+thiserror = "=1.0.69"
+uuid = { version = "=1.11.0", features = ["v4", "serde"] }
+parking_lot = "=0.12.3"
+log = "=0.4.22"
+env_logger = "=0.11.5"

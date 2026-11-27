@@ -1,0 +1,12 @@
+[package]
+name = "nsr-midi"
+description = "Neon Signal Records MIDI I/O and Push 2/3 device layer stubs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+midir = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
+serde = { workspace = true }

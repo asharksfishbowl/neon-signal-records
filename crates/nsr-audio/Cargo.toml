@@ -1,0 +1,13 @@
+[package]
+name = "nsr-audio"
+description = "Neon Signal Records audio engine: clock, mixer, synth stubs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nsr-core = { workspace = true }
+cpal = { workspace = true }
+parking_lot = { workspace = true }
+thiserror = { workspace = true }
+log = { workspace = true }
