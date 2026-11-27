@@ -22,6 +22,12 @@ Built in Rust with an Ableton-inspired **Session View** (original Neon Signal pr
 cargo run -p nsr-app
 ```
 
+Bounce the demo Am→F→C→G progression to a WAV (no audio device needed):
+
+```bash
+cargo run -p nsr-app --bin nsr-render -- neon-signal-progression.wav
+```
+
 Check the workspace:
 
 ```bash
