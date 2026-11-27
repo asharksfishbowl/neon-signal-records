@@ -1,9 +1,10 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use nsr_core::InstrumentKind;
 use parking_lot::Mutex;
 use std::sync::Arc;
 use thiserror::Error;
 
-use crate::{Mixer, RecordBuffer, TransportClock};
+use crate::{Mixer, RecordBuffer, SessionSequencer, TransportClock};
 
 #[derive(Debug, Error)]
 pub enum AudioError {
@@ -24,17 +25,15 @@ pub enum EngineStatus {
     Error,
 }
 
-/// Shared realtime state filled by the UI / sequencer stubs.
+/// Shared realtime state filled by the UI / sequencer.
 #[derive(Debug)]
 pub struct EngineShared {
     pub clock: TransportClock,
     pub mixer: Mixer,
     pub record: RecordBuffer,
-    /// Pending mono levels per track (written by UI tick, read by callback).
-    pub track_levels: Vec<f32>,
-    /// Simple demo tone frequency when playing (0 = silence).
-    pub demo_hz: f32,
-    pub demo_phase: f32,
+    pub sequencer: SessionSequencer,
+    /// Scratch buffer for per-track samples (sized to track count).
+    pub track_scratch: Vec<f32>,
 }
 
 impl EngineShared {
@@ -43,11 +42,20 @@ impl EngineShared {
             clock: TransportClock::new(120.0, sample_rate),
             mixer: Mixer::new(tracks),
             record: RecordBuffer::new((sample_rate as usize) * 30),
-            track_levels: vec![0.0; tracks],
-            demo_hz: 0.0,
-            demo_phase: 0.0,
+            sequencer: SessionSequencer::new(tracks, sample_rate),
+            track_scratch: vec![0.0; tracks],
         }
     }
+}
+
+/// Description of a clip to launch on the audio engine.
+#[derive(Debug, Clone)]
+pub struct ClipLaunch {
+    pub track: usize,
+    pub notes: Vec<u8>,
+    pub length_beats: f32,
+    pub kind: InstrumentKind,
+    pub gain: f32,
 }
 
 /// Audio output engine. Falls back to stub mode if cpal cannot open a device.
@@ -85,9 +93,15 @@ impl AudioEngine {
         let shared_cb = Arc::clone(&shared);
 
         let stream = match config.sample_format() {
-            cpal::SampleFormat::F32 => build_stream::<f32>(&device, &config.into(), channels, shared_cb)?,
-            cpal::SampleFormat::I16 => build_stream::<i16>(&device, &config.into(), channels, shared_cb)?,
-            cpal::SampleFormat::U16 => build_stream::<u16>(&device, &config.into(), channels, shared_cb)?,
+            cpal::SampleFormat::F32 => {
+                build_stream::<f32>(&device, &config.into(), channels, shared_cb)?
+            }
+            cpal::SampleFormat::I16 => {
+                build_stream::<i16>(&device, &config.into(), channels, shared_cb)?
+            }
+            cpal::SampleFormat::U16 => {
+                build_stream::<u16>(&device, &config.into(), channels, shared_cb)?
+            }
             _ => {
                 log::warn!("nsr-audio: unsupported sample format — stub mode");
                 return Ok(Self {
@@ -144,8 +158,10 @@ impl AudioEngine {
         let mut s = self.shared.lock();
         s.clock.playing = playing;
         if !playing {
-            s.demo_hz = 0.0;
+            s.sequencer.stop_all();
             s.record.stop();
+            s.clock.reset();
+            s.clock.playing = false;
         }
     }
 
@@ -153,12 +169,41 @@ impl AudioEngine {
         self.shared.lock().clock.set_tempo(bpm);
     }
 
-    pub fn set_demo_tone(&self, hz: f32) {
-        self.shared.lock().demo_hz = hz;
+    pub fn beat_position(&self) -> f64 {
+        self.shared.lock().clock.beat_position
     }
 
     pub fn start_record(&self) {
         self.shared.lock().record.start();
+    }
+
+    /// Launch (or replace) a clip pattern on a track and ensure transport is running.
+    pub fn launch_clip(&self, launch: ClipLaunch) {
+        let mut s = self.shared.lock();
+        s.sequencer.ensure_tracks(launch.track + 1, self.sample_rate);
+        s.mixer.ensure_channels(launch.track + 1);
+        if s.track_scratch.len() <= launch.track {
+            s.track_scratch.resize(launch.track + 1, 0.0);
+        }
+        s.sequencer.launch_track(
+            launch.track,
+            launch.notes,
+            launch.length_beats,
+            launch.kind,
+            launch.gain,
+        );
+        s.clock.playing = true;
+    }
+
+    pub fn stop_track(&self, track: usize) {
+        self.shared.lock().sequencer.stop_track(track);
+    }
+
+    pub fn stop_all_clips(&self) {
+        let mut s = self.shared.lock();
+        s.sequencer.stop_all();
+        s.clock.playing = false;
+        s.clock.reset();
     }
 }
 
@@ -177,35 +222,28 @@ where
             config,
             move |data: &mut [T], _| {
                 let mut state = shared.lock();
-                let frames = data.len() / channels.max(1);
-                state.clock.advance(frames);
+                let ch = channels.max(1);
+                let frames = data.len() / ch;
 
-                for frame in data.chunks_mut(channels) {
-                    let tone = if state.demo_hz > 0.0 && state.clock.playing {
-                        let s = state.demo_phase.sin() * 0.15;
-                        state.demo_phase = (state.demo_phase
-                            + std::f32::consts::TAU * state.demo_hz / state.clock.sample_rate)
-                            % std::f32::consts::TAU;
-                        s
-                    } else {
-                        0.0
-                    };
-
-                    let levels = state.track_levels.clone();
-                    let (l, r) = state.mixer.mix_mono(&levels);
-                    let sample = (l + r) * 0.5 + tone;
+                for frame_idx in 0..frames {
+                    if state.clock.playing {
+                        state.clock.advance(1);
+                    }
+                    let beat = state.clock.beat_position;
+                    let mut scratch = std::mem::take(&mut state.track_scratch);
+                    scratch.fill(0.0);
+                    state.sequencer.process_tracks(beat, &mut scratch);
+                    let (l, r) = state.mixer.mix_mono(&scratch);
+                    let sample = (l + r) * 0.5;
+                    state.track_scratch = scratch;
 
                     if state.record.is_recording() {
                         state.record.push(sample);
                     }
 
-                    let out = T::from_sample(sample);
-                    for (i, s) in frame.iter_mut().enumerate() {
-                        *s = if i == 0 {
-                            out
-                        } else {
-                            T::from_sample(r + tone)
-                        };
+                    let base = frame_idx * ch;
+                    for i in 0..ch {
+                        data[base + i] = T::from_sample(if i == 0 { sample } else { r });
                     }
                 }
             },

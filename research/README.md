@@ -24,6 +24,7 @@ Goals:
 ## Docs in this folder
 
 - [`ableton-interop.md`](ableton-interop.md) — research plan: session clips, Push MIDI mapping, device racks → Neon Signal compatibility layers.
+- [`notes/push-midi-mapping.md`](notes/push-midi-mapping.md) — pad note map, session wiring, Virtual Push, capture checklist.
 
 ## Related crates
 

@@ -28,13 +28,16 @@ Check the workspace:
 cargo check
 ```
 
-## Features (starter)
+## Features
 
 - Session grid (scenes × tracks) with launchable clips
+- **Session sequencer** — launched clips step MIDI note patterns (sine/saw/drum stubs) in tempo
 - Transport: play / stop / record / tempo
 - Device + browser panel with preset instruments
 - Teach mode lesson steps for music production
-- Push device connection status (Disconnected stub + Connect)
+- **Virtual Push** 8×8 pad grid (row→scene, col→track)
+- Push Connect: midir hardware backend with stub fallback
+- JSON project export for sharing (`nsr-collab`)
 
 ## Research
 

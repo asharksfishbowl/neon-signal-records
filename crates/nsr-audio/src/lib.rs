@@ -8,9 +8,11 @@ mod engine;
 mod instruments;
 mod mixer;
 mod record;
+mod sequencer;
 
 pub use clock::TransportClock;
-pub use engine::{AudioEngine, AudioError, EngineStatus};
+pub use engine::{AudioEngine, AudioError, ClipLaunch, EngineStatus};
 pub use instruments::{SawVoice, SineVoice, Voice};
 pub use mixer::Mixer;
 pub use record::RecordBuffer;
+pub use sequencer::{SessionSequencer, TrackClipPlayer};

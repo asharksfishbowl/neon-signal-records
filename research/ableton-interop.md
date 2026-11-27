@@ -63,11 +63,12 @@ Use [rea](https://github.com/morluto/rea) for agent-assisted RE workflows agains
 
 ## Phased milestones
 
-1. **Stub complete (this repo)** — traits, Session View UI, Push disconnected/connect stub.
-2. **MIDI capture docs** — own-hardware captures + mapping tables in `research/notes/`.
-3. **Push live backend** — midir connect, pad light, clip launch from pads.
-4. **Interchange JSON** — export/import session grid; document ALS research findings separately.
-5. **Teach mode expansions** — lessons tied to each compatibility layer.
+1. **Stub complete** — traits, Session View UI, Push disconnected/connect stub.
+2. **Session sequencer + Virtual Push** *(current)* — multi-track clip patterns, pad→clip launch, midir `PushMidir`, mapping notes in `research/notes/push-midi-mapping.md`.
+3. **MIDI capture docs** — own-hardware captures + expanded mapping tables.
+4. **Push live polish** — RGB SysEx from captures, scene/track buttons, Push 3 flags.
+5. **Interchange JSON** — export/import session grid; document ALS research findings separately.
+6. **Teach mode expansions** — lessons tied to each compatibility layer.
 
 ## Explicit non-goals
 

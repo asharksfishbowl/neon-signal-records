@@ -1,0 +1,229 @@
+//! Session clip sequencer — steps MIDI note patterns in sync with the transport clock.
+
+use nsr_core::InstrumentKind;
+use std::f32::consts::TAU;
+
+use crate::instruments::{SawVoice, SineVoice, Voice};
+
+/// A launched clip pattern playing on one track.
+#[derive(Debug)]
+pub struct TrackClipPlayer {
+    pub notes: Vec<u8>,
+    pub length_beats: f32,
+    pub kind: InstrumentKind,
+    pub gain: f32,
+    pub active: bool,
+    step: usize,
+    voice_sine: SineVoice,
+    voice_saw: SawVoice,
+    /// Transient envelope for drum stubs (samples remaining).
+    drum_samples_left: u32,
+    drum_amp: f32,
+    drum_phase: f32,
+    sample_rate: f32,
+}
+
+impl TrackClipPlayer {
+    pub fn new(sample_rate: f32) -> Self {
+        Self {
+            notes: Vec::new(),
+            length_beats: 4.0,
+            kind: InstrumentKind::SineSynth,
+            gain: 0.35,
+            active: false,
+            step: usize::MAX,
+            voice_sine: SineVoice::new(sample_rate),
+            voice_saw: SawVoice::new(sample_rate),
+            drum_samples_left: 0,
+            drum_amp: 0.0,
+            drum_phase: 0.0,
+            sample_rate,
+        }
+    }
+
+    pub fn launch(&mut self, notes: Vec<u8>, length_beats: f32, kind: InstrumentKind, gain: f32) {
+        self.notes = notes;
+        self.length_beats = length_beats.max(0.25);
+        self.kind = kind;
+        self.gain = gain.clamp(0.0, 1.0);
+        self.active = !self.notes.is_empty();
+        self.step = usize::MAX; // force note_on on next tick
+        self.voice_sine.note_off();
+        self.voice_saw.note_off();
+        self.drum_samples_left = 0;
+    }
+
+    pub fn stop(&mut self) {
+        self.active = false;
+        self.voice_sine.note_off();
+        self.voice_saw.note_off();
+        self.drum_samples_left = 0;
+        self.step = usize::MAX;
+    }
+
+    fn trigger_step(&mut self, note: u8) {
+        match self.kind {
+            InstrumentKind::SineSynth => {
+                if note == 0 {
+                    self.voice_sine.note_off();
+                } else {
+                    self.voice_sine.note_on(note, self.gain);
+                }
+                self.voice_saw.note_off();
+            }
+            InstrumentKind::SawSynth => {
+                if note == 0 {
+                    self.voice_saw.note_off();
+                } else {
+                    self.voice_saw.note_on(note, self.gain);
+                }
+                self.voice_sine.note_off();
+            }
+            InstrumentKind::SamplerStub => {
+                self.voice_sine.note_off();
+                self.voice_saw.note_off();
+                if note == 0 {
+                    self.drum_samples_left = 0;
+                } else {
+                    // Short pitched click / kick-ish burst from MIDI note.
+                    let hz = 440.0 * 2f32.powf((note as f32 - 69.0) / 12.0);
+                    self.drum_phase = 0.0;
+                    self.drum_amp = self.gain * 0.9;
+                    // ~80ms burst scaled by pitch (lower = longer)
+                    let ms = (90.0 * (60.0 / hz.max(40.0))).clamp(40.0, 160.0);
+                    self.drum_samples_left = (self.sample_rate * ms / 1000.0) as u32;
+                    // stash freq in phase increment via drum_phase reuse — keep hz in amp side channel
+                    // Use sine voice freq path: store in voice_sine.freq by note_on then read via process
+                    self.voice_sine.note_on(note, self.gain);
+                }
+            }
+        }
+    }
+
+    /// Advance pattern to the step for `beat_position` and render one sample.
+    pub fn process(&mut self, beat_position: f64) -> f32 {
+        if !self.active || self.notes.is_empty() {
+            return 0.0;
+        }
+
+        let len = self.length_beats as f64;
+        let local = beat_position.rem_euclid(len);
+        let n = self.notes.len();
+        let step = ((local / len) * n as f64).floor() as usize % n;
+
+        if step != self.step {
+            self.step = step;
+            self.trigger_step(self.notes[step]);
+        }
+
+        match self.kind {
+            InstrumentKind::SineSynth => self.voice_sine.process(),
+            InstrumentKind::SawSynth => self.voice_saw.process(),
+            InstrumentKind::SamplerStub => {
+                if self.drum_samples_left == 0 {
+                    return 0.0;
+                }
+                self.drum_samples_left -= 1;
+                let note = self.notes.get(self.step).copied().unwrap_or(36);
+                let hz = 440.0 * 2f32.powf((note as f32 - 69.0) / 12.0);
+                // Pitch drops slightly for kick feel
+                let env = self.drum_samples_left as f32
+                    / (self.sample_rate * 0.09).max(1.0);
+                let env = env.clamp(0.0, 1.0);
+                let s = self.drum_phase.sin() * self.drum_amp * env;
+                self.drum_phase = (self.drum_phase + TAU * hz / self.sample_rate) % TAU;
+                // Also decay the sine voice if used
+                let _ = self.voice_sine.process();
+                s
+            }
+        }
+    }
+}
+
+/// Multi-track session sequencer shared with the audio callback.
+#[derive(Debug)]
+pub struct SessionSequencer {
+    pub tracks: Vec<TrackClipPlayer>,
+}
+
+impl SessionSequencer {
+    pub fn new(track_count: usize, sample_rate: f32) -> Self {
+        Self {
+            tracks: (0..track_count)
+                .map(|_| TrackClipPlayer::new(sample_rate))
+                .collect(),
+        }
+    }
+
+    pub fn ensure_tracks(&mut self, n: usize, sample_rate: f32) {
+        while self.tracks.len() < n {
+            self.tracks.push(TrackClipPlayer::new(sample_rate));
+        }
+    }
+
+    pub fn launch_track(
+        &mut self,
+        track: usize,
+        notes: Vec<u8>,
+        length_beats: f32,
+        kind: InstrumentKind,
+        gain: f32,
+    ) {
+        if let Some(t) = self.tracks.get_mut(track) {
+            t.launch(notes, length_beats, kind, gain);
+        }
+    }
+
+    pub fn stop_track(&mut self, track: usize) {
+        if let Some(t) = self.tracks.get_mut(track) {
+            t.stop();
+        }
+    }
+
+    pub fn stop_all(&mut self) {
+        for t in &mut self.tracks {
+            t.stop();
+        }
+    }
+
+    /// Render one mono frame of all active clip players (pre-mixer).
+    pub fn process_tracks(&mut self, beat_position: f64, out: &mut [f32]) {
+        for (i, track) in self.tracks.iter_mut().enumerate() {
+            if let Some(slot) = out.get_mut(i) {
+                *slot = track.process(beat_position);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launches_and_steps_notes() {
+        let mut seq = SessionSequencer::new(1, 48_000.0);
+        seq.launch_track(0, vec![60, 0, 64, 0], 4.0, InstrumentKind::SineSynth, 0.4);
+        assert!(seq.tracks[0].active);
+        let mut buf = [0.0f32; 1];
+        seq.process_tracks(0.0, &mut buf);
+        // First step is note 60 — should produce some energy eventually
+        let mut energy = 0.0f32;
+        for i in 0..2000 {
+            let beat = i as f64 * (120.0 / 60.0) / 48_000.0; // at 120bpm
+            seq.process_tracks(beat, &mut buf);
+            energy += buf[0].abs();
+        }
+        assert!(energy > 0.0, "expected audible energy from sine clip");
+    }
+
+    #[test]
+    fn stop_silences_track() {
+        let mut seq = SessionSequencer::new(1, 48_000.0);
+        seq.launch_track(0, vec![60], 4.0, InstrumentKind::SawSynth, 0.5);
+        seq.stop_track(0);
+        let mut buf = [0.0f32; 1];
+        seq.process_tracks(0.1, &mut buf);
+        assert_eq!(buf[0], 0.0);
+    }
+}

@@ -3,9 +3,16 @@ use nsr_core::{ClipKind, Project};
 
 use crate::theme::{rgb, BRAND_PURPLE_EGUI};
 
+/// What the user launched from Session View.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionLaunch {
+    Clip { track: usize, scene: usize },
+    Scene { scene: usize },
+}
+
 /// Session grid: scenes (rows) × tracks (columns) with launchable clips.
-pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<(usize, usize)> {
-    let mut launched: Option<(usize, usize)> = None;
+pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<SessionLaunch> {
+    let mut launched: Option<SessionLaunch> = None;
 
     ui.label(
         RichText::new("Session View")
@@ -46,13 +53,7 @@ pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<(usize, u
                             .clicked()
                         {
                             let _ = project.launch_scene(scene_idx);
-                            // Mark first non-empty as representative launch for audio
-                            for t in 0..track_count {
-                                if project.tracks[t].clips[scene_idx].kind != ClipKind::Empty {
-                                    launched = Some((t, scene_idx));
-                                    break;
-                                }
-                            }
+                            launched = Some(SessionLaunch::Scene { scene: scene_idx });
                         }
 
                         for track_idx in 0..track_count {
@@ -87,7 +88,10 @@ pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<(usize, u
 
                             if response.clicked() && !empty {
                                 let _ = project.launch_clip(track_idx, scene_idx);
-                                launched = Some((track_idx, scene_idx));
+                                launched = Some(SessionLaunch::Clip {
+                                    track: track_idx,
+                                    scene: scene_idx,
+                                });
                             }
                             if !empty {
                                 response.on_hover_text("Launch clip");

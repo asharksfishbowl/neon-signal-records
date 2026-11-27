@@ -10,3 +10,4 @@ midir = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
 serde = { workspace = true }
+parking_lot = { workspace = true }
