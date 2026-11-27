@@ -80,4 +80,66 @@ impl Clip {
     pub fn is_empty(&self) -> bool {
         matches!(self.kind, ClipKind::Empty) || self.notes.is_empty() && self.kind != ClipKind::Audio
     }
+
+    /// Turn an empty (or existing) slot into a MIDI clip with the given pattern.
+    pub fn become_midi(
+        &mut self,
+        name: impl Into<String>,
+        instrument: InstrumentId,
+        notes: Vec<u8>,
+        color: [u8; 3],
+    ) {
+        self.name = name.into();
+        self.kind = ClipKind::Midi;
+        self.instrument = Some(instrument);
+        self.notes = notes;
+        self.color = color;
+        if self.length_beats < 0.25 {
+            self.length_beats = 4.0;
+        }
+    }
+
+    /// Set the full step pattern (0 = rest).
+    pub fn set_notes(&mut self, notes: Vec<u8>) {
+        self.notes = notes;
+        if self.kind == ClipKind::Empty && !self.notes.is_empty() {
+            self.kind = ClipKind::Midi;
+        }
+    }
+
+    pub fn set_note_at(&mut self, index: usize, note: u8) -> bool {
+        if let Some(slot) = self.notes.get_mut(index) {
+            *slot = note;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn insert_step(&mut self, index: usize, note: u8) {
+        let i = index.min(self.notes.len());
+        self.notes.insert(i, note);
+        if self.kind == ClipKind::Empty {
+            self.kind = ClipKind::Midi;
+        }
+    }
+
+    pub fn push_step(&mut self, note: u8) {
+        self.notes.push(note);
+        if self.kind == ClipKind::Empty {
+            self.kind = ClipKind::Midi;
+        }
+    }
+
+    pub fn remove_step(&mut self, index: usize) -> Option<u8> {
+        if index < self.notes.len() {
+            Some(self.notes.remove(index))
+        } else {
+            None
+        }
+    }
+
+    pub fn clear_notes(&mut self) {
+        self.notes.clear();
+    }
 }

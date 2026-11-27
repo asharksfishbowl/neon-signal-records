@@ -11,6 +11,8 @@ pub enum ProjectError {
     TrackNotFound(TrackId),
     #[error("scene index out of range: {0}")]
     SceneOutOfRange(usize),
+    #[error("cannot remove the last track")]
+    LastTrack,
     #[error("serialization error: {0}")]
     Serde(#[from] serde_json::Error),
 }
@@ -154,6 +156,96 @@ impl Project {
     pub fn instrument(&self, id: InstrumentId) -> Option<&InstrumentPreset> {
         self.instruments.iter().find(|i| i.id == id)
     }
+
+    /// Append a MIDI track with empty clips for every scene.
+    pub fn add_midi_track(&mut self, name: impl Into<String>) -> usize {
+        let scenes = self.scenes.len().max(1);
+        let mut track = Track::midi(name, scenes);
+        // Align clip count if scenes were expanded later
+        while track.clips.len() < self.scenes.len() {
+            let i = track.clips.len();
+            track.clips.push(Clip::empty(format!("Slot {}", i + 1)));
+        }
+        self.tracks.push(track);
+        self.tracks.len() - 1
+    }
+
+    pub fn remove_track(&mut self, index: usize) -> Result<(), ProjectError> {
+        if index >= self.tracks.len() {
+            return Err(ProjectError::SceneOutOfRange(index));
+        }
+        if self.tracks.len() <= 1 {
+            return Err(ProjectError::LastTrack);
+        }
+        self.tracks.remove(index);
+        Ok(())
+    }
+
+    /// Create a user instrument and return its index in `instruments`.
+    pub fn add_instrument(
+        &mut self,
+        name: impl Into<String>,
+        kind: crate::InstrumentKind,
+    ) -> usize {
+        use crate::{InstrumentKind, InstrumentPreset};
+        let preset = match kind {
+            InstrumentKind::SineSynth => InstrumentPreset::sine(name),
+            InstrumentKind::SawSynth => InstrumentPreset::saw(name),
+            InstrumentKind::SamplerStub => InstrumentPreset::sampler_stub(name),
+        };
+        self.instruments.push(preset);
+        self.instruments.len() - 1
+    }
+
+    pub fn assign_instrument(
+        &mut self,
+        track_index: usize,
+        instrument_id: InstrumentId,
+    ) -> Result<(), ProjectError> {
+        let track = self
+            .tracks
+            .get_mut(track_index)
+            .ok_or(ProjectError::SceneOutOfRange(track_index))?;
+        track.instrument = Some(instrument_id);
+        // Propagate to MIDI clips that have no instrument yet
+        for clip in &mut track.clips {
+            if clip.kind == crate::ClipKind::Midi && clip.instrument.is_none() {
+                clip.instrument = Some(instrument_id);
+            }
+        }
+        Ok(())
+    }
+
+    /// Ensure a clip slot is a MIDI clip (creates one from empty if needed).
+    pub fn ensure_midi_clip(
+        &mut self,
+        track_index: usize,
+        scene_index: usize,
+        name: impl Into<String>,
+    ) -> Result<(), ProjectError> {
+        let instrument = self
+            .tracks
+            .get(track_index)
+            .and_then(|t| t.instrument)
+            .or_else(|| self.instruments.first().map(|i| i.id))
+            .ok_or(ProjectError::SceneOutOfRange(track_index))?;
+        let track = self
+            .tracks
+            .get_mut(track_index)
+            .ok_or(ProjectError::SceneOutOfRange(track_index))?;
+        let clip = track
+            .clip_mut(scene_index)
+            .ok_or(ProjectError::SceneOutOfRange(scene_index))?;
+        if clip.kind == crate::ClipKind::Empty {
+            clip.become_midi(
+                name,
+                instrument,
+                vec![60, 0, 64, 0],
+                crate::BRAND_PURPLE,
+            );
+        }
+        Ok(())
+    }
 }
 
 fn fill_clip(
@@ -189,5 +281,28 @@ mod tests {
         p.launch_scene(0).unwrap();
         assert_eq!(p.transport, TransportState::Playing);
         assert!(p.tracks[0].clips[0].is_playing);
+    }
+
+    #[test]
+    fn add_track_and_instrument_and_edit_notes() {
+        use crate::InstrumentKind;
+        let mut p = Project::demo();
+        let n = p.tracks.len();
+        let idx = p.add_midi_track("Keys");
+        assert_eq!(idx, n);
+        assert_eq!(p.tracks[idx].clips.len(), p.scenes.len());
+
+        let inst_i = p.add_instrument("Glass Keys", InstrumentKind::SineSynth);
+        let id = p.instruments[inst_i].id;
+        p.assign_instrument(idx, id).unwrap();
+        assert_eq!(p.tracks[idx].instrument, Some(id));
+
+        p.ensure_midi_clip(idx, 0, "Keys Loop").unwrap();
+        let clip = p.tracks[idx].clips[0].clone();
+        assert_eq!(clip.kind, crate::ClipKind::Midi);
+        p.tracks[idx].clips[0].set_note_at(0, 72);
+        assert_eq!(p.tracks[idx].clips[0].notes[0], 72);
+        p.tracks[idx].clips[0].push_step(74);
+        assert!(p.tracks[idx].clips[0].notes.len() >= 5);
     }
 }

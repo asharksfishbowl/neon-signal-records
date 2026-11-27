@@ -7,8 +7,8 @@ use nsr_midi::{
 use nsr_plugins::PluginHost;
 
 use crate::panels::{
-    draw_browser, draw_device_rack, draw_session_view, draw_teach_mode, draw_transport,
-    draw_virtual_push, SessionLaunch, TeachState, TransportAction,
+    draw_browser, draw_device_rack, draw_midi_editor, draw_session_view, draw_teach_mode,
+    draw_transport, draw_virtual_push, SessionAction, SessionLaunch, TeachState, TransportAction,
 };
 use crate::theme::{neon_visuals, BRAND_PURPLE_EGUI};
 
@@ -52,8 +52,14 @@ pub struct NeonSignalApp {
     teach: TeachState,
     selected_track: usize,
     selected_instrument: Option<usize>,
+    /// Clip open in the MIDI editor (track, scene).
+    selected_clip: Option<(usize, usize)>,
     show_teach: bool,
     show_virtual_push: bool,
+    show_midi_editor: bool,
+    new_track_name: String,
+    new_instrument_name: String,
+    new_instrument_kind: InstrumentKind,
     status_message: String,
 }
 
@@ -75,9 +81,14 @@ impl NeonSignalApp {
             teach: TeachState::default(),
             selected_track: 0,
             selected_instrument: Some(0),
-            show_teach: true,
+            selected_clip: Some((0, 0)),
+            show_teach: false,
             show_virtual_push: true,
-            status_message: "Ready — launch a clip or tap Virtual Push.".into(),
+            show_midi_editor: true,
+            new_track_name: String::new(),
+            new_instrument_name: String::new(),
+            new_instrument_kind: InstrumentKind::SineSynth,
+            status_message: "Ready — add tracks, assign instruments, edit MIDI.".into(),
         }
     }
 
@@ -119,6 +130,7 @@ impl NeonSignalApp {
         }
         let preset = clip
             .instrument
+            .or(track_ref.instrument)
             .and_then(|id| self.project.instrument(id));
         let kind = preset.map(|i| i.kind).unwrap_or(InstrumentKind::SineSynth);
         let gain = preset.map(|i| i.gain).unwrap_or(0.35);
@@ -151,6 +163,7 @@ impl NeonSignalApp {
 
     fn on_clip_launch(&mut self, track: usize, scene: usize) {
         self.selected_track = track;
+        self.selected_clip = Some((track, scene));
         if let Err(e) = self.project.launch_clip(track, scene) {
             self.status_message = format!("Launch failed: {e}");
             return;
@@ -199,7 +212,7 @@ impl NeonSignalApp {
             self.on_clip_launch(track, scene);
         } else {
             self.status_message = format!(
-                "Pad r{} c{} outside demo grid ({} scenes × {} tracks)",
+                "Pad r{} c{} outside grid ({} scenes × {} tracks)",
                 coord.row + 1,
                 coord.col + 1,
                 self.project.scenes.len(),
@@ -262,6 +275,45 @@ impl NeonSignalApp {
             }
         }
         cells
+    }
+
+    fn add_track(&mut self) {
+        let name = if self.new_track_name.trim().is_empty() {
+            format!("Track {}", self.project.tracks.len() + 1)
+        } else {
+            self.new_track_name.trim().to_string()
+        };
+        let idx = self.project.add_midi_track(&name);
+        if let Some(i) = self.selected_instrument {
+            if let Some(inst) = self.project.instruments.get(i) {
+                let id = inst.id;
+                let _ = self.project.assign_instrument(idx, id);
+            }
+        }
+        self.selected_track = idx;
+        self.new_track_name.clear();
+        self.status_message = format!("Added track “{name}”");
+    }
+
+    fn remove_selected_track(&mut self) {
+        let idx = self.selected_track;
+        match self.project.remove_track(idx) {
+            Ok(()) => {
+                self.audio.stop_track(idx);
+                if self.selected_track >= self.project.tracks.len() {
+                    self.selected_track = self.project.tracks.len().saturating_sub(1);
+                }
+                if let Some((t, _)) = self.selected_clip {
+                    if t == idx {
+                        self.selected_clip = None;
+                    } else if t > idx {
+                        self.selected_clip = self.selected_clip.map(|(_, s)| (t - 1, s));
+                    }
+                }
+                self.status_message = "Track removed".into();
+            }
+            Err(e) => self.status_message = format!("Remove track: {e}"),
+        }
     }
 }
 
@@ -327,6 +379,7 @@ impl eframe::App for NeonSignalApp {
                             }
                         }
                     }
+                    ui.checkbox(&mut self.show_midi_editor, "MIDI");
                     ui.checkbox(&mut self.show_virtual_push, "Pads");
                     ui.checkbox(&mut self.show_teach, "Teach");
                 });
@@ -335,11 +388,25 @@ impl eframe::App for NeonSignalApp {
 
         let mut pad_press = None;
         let mut stub_simulate = None;
+        let mut assign_instrument = None;
+        let mut add_track = false;
+        let mut remove_track = false;
 
         egui::SidePanel::left("browser")
-            .default_width(200.0)
+            .default_width(220.0)
             .show(ctx, |ui| {
-                draw_browser(ui, &self.project, &mut self.selected_instrument);
+                let browser_action = draw_browser(
+                    ui,
+                    &mut self.project,
+                    &mut self.selected_instrument,
+                    self.selected_track,
+                    &mut self.new_instrument_name,
+                    &mut self.new_instrument_kind,
+                );
+                if browser_action.assign_to_track.is_some() {
+                    assign_instrument = browser_action.assign_to_track;
+                }
+
                 ui.add_space(12.0);
                 ui.separator();
                 ui.label(
@@ -348,12 +415,40 @@ impl eframe::App for NeonSignalApp {
                         .color(BRAND_PURPLE_EGUI),
                 );
                 for (i, track) in self.project.tracks.iter().enumerate() {
+                    let inst = track
+                        .instrument
+                        .and_then(|id| {
+                            self.project
+                                .instruments
+                                .iter()
+                                .find(|p| p.id == id)
+                                .map(|p| p.name.as_str())
+                        })
+                        .unwrap_or("—");
                     if ui
-                        .selectable_label(self.selected_track == i, &track.name)
+                        .selectable_label(
+                            self.selected_track == i,
+                            format!("{}  ({inst})", track.name),
+                        )
                         .clicked()
                     {
                         self.selected_track = i;
                     }
+                }
+
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.new_track_name)
+                            .desired_width(100.0)
+                            .hint_text("Track name"),
+                    );
+                    if ui.button("+ Track").clicked() {
+                        add_track = true;
+                    }
+                });
+                if ui.small_button("Remove track").clicked() {
+                    remove_track = true;
                 }
 
                 if self.show_virtual_push {
@@ -361,10 +456,8 @@ impl eframe::App for NeonSignalApp {
                     ui.separator();
                     let playing = self.playing_cells();
                     if let Some(coord) = draw_virtual_push(ui, &playing) {
-                        let stub_connected = matches!(
-                            &self.push,
-                            PushBackend::Stub(s) if s.is_connected()
-                        );
+                        let stub_connected =
+                            matches!(&self.push, PushBackend::Stub(s) if s.is_connected());
                         if stub_connected {
                             stub_simulate = Some(coord);
                         } else {
@@ -373,6 +466,27 @@ impl eframe::App for NeonSignalApp {
                     }
                 }
             });
+
+        if add_track {
+            self.add_track();
+        }
+        if remove_track {
+            self.remove_selected_track();
+        }
+        if let Some(i) = assign_instrument {
+            if let Some(inst) = self.project.instruments.get(i) {
+                let id = inst.id;
+                let name = inst.name.clone();
+                let track = self.selected_track;
+                match self.project.assign_instrument(track, id) {
+                    Ok(()) => {
+                        self.status_message =
+                            format!("Assigned “{name}” to track {}", track + 1);
+                    }
+                    Err(e) => self.status_message = format!("Assign failed: {e}"),
+                }
+            }
+        }
 
         if let Some(coord) = stub_simulate {
             if let PushBackend::Stub(stub) = &mut self.push {
@@ -384,7 +498,7 @@ impl eframe::App for NeonSignalApp {
         }
 
         egui::SidePanel::right("devices")
-            .default_width(260.0)
+            .default_width(280.0)
             .show(ctx, |ui| {
                 draw_device_rack(
                     ui,
@@ -392,6 +506,42 @@ impl eframe::App for NeonSignalApp {
                     self.selected_track,
                     &mut self.plugin_host,
                 );
+
+                if self.show_midi_editor {
+                    ui.add_space(12.0);
+                    ui.separator();
+                    if let Some((t, s)) = self.selected_clip {
+                        let dirty = draw_midi_editor(ui, &mut self.project, t, s);
+                        if dirty {
+                            // If this clip is playing, hot-reload the pattern
+                            if self
+                                .project
+                                .tracks
+                                .get(t)
+                                .and_then(|tr| tr.clips.get(s))
+                                .map(|c| c.is_playing)
+                                .unwrap_or(false)
+                            {
+                                if let Some(launch) = self.clip_launch_for(t, s) {
+                                    self.audio.launch_clip(launch);
+                                }
+                            }
+                            self.status_message = format!(
+                                "MIDI updated — track {}, scene {}",
+                                t + 1,
+                                s + 1
+                            );
+                        }
+                    } else {
+                        ui.label(
+                            egui::RichText::new(
+                                "Right-click a clip (or double-click empty) to edit MIDI.",
+                            )
+                            .weak(),
+                        );
+                    }
+                }
+
                 if self.show_teach {
                     ui.add_space(12.0);
                     ui.separator();
@@ -400,10 +550,43 @@ impl eframe::App for NeonSignalApp {
             });
 
         egui::CentralPanel::default().show(ctx, |ui| {
-            if let Some(launch) = draw_session_view(ui, &mut self.project) {
-                match launch {
-                    SessionLaunch::Clip { track, scene } => self.on_clip_launch(track, scene),
-                    SessionLaunch::Scene { scene } => self.on_scene_launch(scene),
+            if let Some(action) = draw_session_view(ui, &mut self.project) {
+                match action {
+                    SessionAction::Launch(SessionLaunch::Clip { track, scene }) => {
+                        self.on_clip_launch(track, scene);
+                    }
+                    SessionAction::Launch(SessionLaunch::Scene { scene }) => {
+                        self.on_scene_launch(scene);
+                    }
+                    SessionAction::Select { track, scene } => {
+                        self.selected_track = track;
+                        self.selected_clip = Some((track, scene));
+                        self.show_midi_editor = true;
+                        self.status_message =
+                            format!("Editing clip — track {}, scene {}", track + 1, scene + 1);
+                    }
+                    SessionAction::CreateAndSelect { track, scene } => {
+                        let name = self.project.tracks[track].name.clone();
+                        match self.project.ensure_midi_clip(
+                            track,
+                            scene,
+                            format!("{name} Clip"),
+                        ) {
+                            Ok(()) => {
+                                self.selected_track = track;
+                                self.selected_clip = Some((track, scene));
+                                self.show_midi_editor = true;
+                                self.status_message = format!(
+                                    "Created MIDI clip — track {}, scene {}",
+                                    track + 1,
+                                    scene + 1
+                                );
+                            }
+                            Err(e) => {
+                                self.status_message = format!("Create clip failed: {e}");
+                            }
+                        }
+                    }
                 }
             }
         });

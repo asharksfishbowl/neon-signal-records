@@ -21,25 +21,40 @@ pub fn draw_device_rack(
         return;
     }
 
-    let instrument_label = {
-        let track = &project.tracks[selected_track];
-        track.instrument.and_then(|id| {
+    let track_name = project.tracks[selected_track].name.clone();
+    ui.label(format!("Track: {track_name}"));
+
+    // Instrument picker
+    let current_id = project.tracks[selected_track].instrument;
+    let current_label = current_id
+        .and_then(|id| {
             project
                 .instruments
                 .iter()
                 .find(|i| i.id == id)
-                .map(|inst| format!("Instrument: {} ({:?})", inst.name, inst.kind))
+                .map(|i| format!("{} ({:?})", i.name, i.kind))
         })
-    };
+        .unwrap_or_else(|| "No instrument".into());
+
+    let mut assign_id = None;
+    egui::ComboBox::from_id_salt("track_instrument")
+        .selected_text(current_label)
+        .show_ui(ui, |ui| {
+            for inst in &project.instruments {
+                let selected = current_id == Some(inst.id);
+                if ui
+                    .selectable_label(selected, format!("{} ({:?})", inst.name, inst.kind))
+                    .clicked()
+                {
+                    assign_id = Some(inst.id);
+                }
+            }
+        });
+    if let Some(id) = assign_id {
+        let _ = project.assign_instrument(selected_track, id);
+    }
 
     let track = &mut project.tracks[selected_track];
-    ui.label(format!("Track: {}", track.name));
-
-    if let Some(label) = instrument_label {
-        ui.label(label);
-    } else {
-        ui.label(RichText::new("No instrument").weak());
-    }
 
     ui.add_space(6.0);
     ui.horizontal(|ui| {

@@ -31,9 +31,11 @@ cargo check
 ## Features
 
 - Session grid (scenes × tracks) with launchable clips
+- **Add / remove tracks** and **create / assign instruments** from the browser
+- **MIDI clip editor** — right-click a clip (or double-click empty) to edit steps, length, name
 - **Session sequencer** — launched clips step MIDI note patterns (sine/saw/drum stubs) in tempo
 - Transport: play / stop / record / tempo
-- Device + browser panel with preset instruments
+- Device rack with instrument picker + built-in FX stubs
 - Teach mode lesson steps for music production
 - **Virtual Push** 8×8 pad grid (row→scene, col→track)
 - Push Connect: midir hardware backend with stub fallback

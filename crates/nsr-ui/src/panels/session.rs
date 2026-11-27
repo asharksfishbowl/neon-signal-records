@@ -3,22 +3,38 @@ use nsr_core::{ClipKind, Project};
 
 use crate::theme::{rgb, BRAND_PURPLE_EGUI};
 
-/// What the user launched from Session View.
+/// What the user launched or selected from Session View.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionLaunch {
     Clip { track: usize, scene: usize },
     Scene { scene: usize },
 }
 
-/// Session grid: scenes (rows) × tracks (columns) with launchable clips.
-pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<SessionLaunch> {
-    let mut launched: Option<SessionLaunch> = None;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionAction {
+    Launch(SessionLaunch),
+    /// Select clip for MIDI editing (does not launch).
+    Select { track: usize, scene: usize },
+    /// Create MIDI clip in empty slot and select it.
+    CreateAndSelect { track: usize, scene: usize },
+}
 
-    ui.label(
-        RichText::new("Session View")
-            .strong()
-            .color(BRAND_PURPLE_EGUI),
-    );
+/// Session grid: scenes (rows) × tracks (columns) with launchable clips.
+pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<SessionAction> {
+    let mut action: Option<SessionAction> = None;
+
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("Session View")
+                .strong()
+                .color(BRAND_PURPLE_EGUI),
+        );
+        ui.label(
+            RichText::new("Click launch · Right-click edit · Empty: double-click create")
+                .small()
+                .weak(),
+        );
+    });
     ui.add_space(4.0);
 
     egui::ScrollArea::both()
@@ -28,7 +44,6 @@ pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<SessionLa
                 .spacing([6.0, 6.0])
                 .min_col_width(96.0)
                 .show(ui, |ui| {
-                    // Header row: empty corner + track names
                     ui.label("");
                     for track in &project.tracks {
                         ui.label(RichText::new(&track.name).strong());
@@ -42,7 +57,6 @@ pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<SessionLa
                     for scene_idx in 0..scene_count {
                         let scene_name = project.scenes[scene_idx].name.clone();
 
-                        // Scene launch
                         if ui
                             .add(
                                 egui::Button::new("▶")
@@ -53,7 +67,9 @@ pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<SessionLa
                             .clicked()
                         {
                             let _ = project.launch_scene(scene_idx);
-                            launched = Some(SessionLaunch::Scene { scene: scene_idx });
+                            action = Some(SessionAction::Launch(SessionLaunch::Scene {
+                                scene: scene_idx,
+                            }));
                         }
 
                         for track_idx in 0..track_count {
@@ -88,13 +104,27 @@ pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<SessionLa
 
                             if response.clicked() && !empty {
                                 let _ = project.launch_clip(track_idx, scene_idx);
-                                launched = Some(SessionLaunch::Clip {
+                                action = Some(SessionAction::Launch(SessionLaunch::Clip {
+                                    track: track_idx,
+                                    scene: scene_idx,
+                                }));
+                            }
+                            if response.secondary_clicked() {
+                                action = Some(SessionAction::Select {
+                                    track: track_idx,
+                                    scene: scene_idx,
+                                });
+                            }
+                            if empty && response.double_clicked() {
+                                action = Some(SessionAction::CreateAndSelect {
                                     track: track_idx,
                                     scene: scene_idx,
                                 });
                             }
                             if !empty {
-                                response.on_hover_text("Launch clip");
+                                response.on_hover_text("Launch · right-click to edit MIDI");
+                            } else {
+                                response.on_hover_text("Double-click to create MIDI clip");
                             }
                         }
 
@@ -112,5 +142,5 @@ pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<SessionLa
         }
     });
 
-    launched
+    action
 }
