@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "cursor/**"]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -Dwarnings
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux audio / GUI build deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-0 \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libx11-dev \
+            libxi-dev \
+            libgl1-mesa-dev \
+            pkg-config
+
+      - name: cargo test --workspace
+        run: cargo test --workspace
+
+      - name: Build desktop app + offline renderer
+        run: cargo build -p nsr-app --bins
+
+      - name: Offline bounce smoke (no audio device required)
+        shell: bash
+        run: |
+          cargo run -p nsr-app --bin nsr-render -- "${RUNNER_TEMP}/neon-signal-progression.wav"
+          test -f "${RUNNER_TEMP}/neon-signal-progression.wav"
