@@ -29,7 +29,7 @@ col = (note - 36) % 8
 | Note On vel > 0 | `PushEvent::PadPressed` → launch clip |
 | Note Off / Note On vel 0 | `PushEvent::PadReleased` |
 
-Demo project is 4 scenes × 4 tracks — only the bottom-left 4×4 pads hit clips; others report “outside demo grid”.
+Demo project is 4 scenes × 5 tracks (Progression + Pads/Lead/Bass/Drums) — only the bottom-left 4×5 pads hit clips; others report “outside demo grid”.
 
 ## Lighting (phase 1)
 

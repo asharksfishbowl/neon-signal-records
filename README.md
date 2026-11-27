@@ -31,6 +31,7 @@ cargo check
 ## Features
 
 - Session grid (scenes × tracks) with launchable clips
+- **Progression track** — demo Am → F → C → G arpeggios across Intro / Drive / Chorus / Breakdown
 - **Add / remove tracks** and **create / assign instruments** from the browser
 - **MIDI clip editor** — right-click a clip (or double-click empty) to edit steps, length, name
 - **Session sequencer** — launched clips step MIDI note patterns (sine/saw/drum stubs) in tempo
