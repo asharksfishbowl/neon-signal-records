@@ -1,0 +1,182 @@
+//! Offline bounce — render session scenes to PCM without a sound device.
+
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::path::Path;
+
+use nsr_core::{ClipKind, InstrumentKind, Project};
+
+use crate::{Mixer, SessionSequencer, TransportClock};
+
+/// One clip to feed into the offline sequencer.
+#[derive(Debug, Clone)]
+pub struct RenderLaunch {
+    pub track: usize,
+    pub notes: Vec<u8>,
+    pub length_beats: f32,
+    pub kind: InstrumentKind,
+    pub gain: f32,
+}
+
+/// Collect non-empty clip launches for a scene index.
+pub fn launches_for_scene(project: &Project, scene: usize) -> Vec<RenderLaunch> {
+    let mut out = Vec::new();
+    for (ti, track) in project.tracks.iter().enumerate() {
+        let Some(clip) = track.clips.get(scene) else {
+            continue;
+        };
+        if clip.kind == ClipKind::Empty || clip.notes.is_empty() {
+            continue;
+        }
+        let preset = clip
+            .instrument
+            .or(track.instrument)
+            .and_then(|id| project.instrument(id));
+        out.push(RenderLaunch {
+            track: ti,
+            notes: clip.notes.clone(),
+            length_beats: clip.length_beats.max(0.25),
+            kind: preset.map(|p| p.kind).unwrap_or(InstrumentKind::SineSynth),
+            gain: preset.map(|p| p.gain).unwrap_or(0.35),
+        });
+    }
+    out
+}
+
+/// Render `scene_count` scenes in order, each for `beats_per_scene` beats (or the
+/// longest clip length in that scene when `beats_per_scene` is `None`).
+pub fn render_progression(
+    project: &Project,
+    sample_rate: f32,
+    beats_per_scene: Option<f32>,
+) -> Vec<f32> {
+    let tracks = project.tracks.len().max(1);
+    let mut clock = TransportClock::new(project.tempo_bpm, sample_rate);
+    let mut sequencer = SessionSequencer::new(tracks, sample_rate);
+    let mixer = Mixer::new(tracks);
+    let mut scratch = vec![0.0f32; tracks];
+    let mut pcm = Vec::new();
+
+    clock.playing = true;
+
+    for scene in 0..project.scenes.len() {
+        let launches = launches_for_scene(project, scene);
+        if launches.is_empty() {
+            continue;
+        }
+
+        let scene_beats = beats_per_scene.unwrap_or_else(|| {
+            launches
+                .iter()
+                .map(|l| l.length_beats)
+                .fold(4.0f32, f32::max)
+        });
+
+        sequencer.stop_all();
+        for launch in &launches {
+            sequencer.ensure_tracks(launch.track + 1, sample_rate);
+            sequencer.launch_track(
+                launch.track,
+                launch.notes.clone(),
+                launch.length_beats,
+                launch.kind,
+                launch.gain,
+            );
+        }
+
+        let scene_start = clock.beat_position;
+        let scene_end = scene_start + scene_beats as f64;
+        let fade_beats = 0.125f64;
+
+        while clock.beat_position < scene_end {
+            clock.advance(1);
+            scratch.fill(0.0);
+            sequencer.process_tracks(clock.beat_position, &mut scratch);
+            let (l, _r) = mixer.mix_mono(&scratch);
+
+            // Short edge fades so scene cuts aren't clicks.
+            let into = clock.beat_position - scene_start;
+            let left = scene_end - clock.beat_position;
+            let fade_in = (into / fade_beats).clamp(0.0, 1.0) as f32;
+            let fade_out = (left / fade_beats).clamp(0.0, 1.0) as f32;
+            pcm.push(l * fade_in * fade_out);
+        }
+    }
+
+    pcm
+}
+
+/// Write mono f32 samples as 16-bit PCM WAV.
+pub fn write_wav(path: &Path, sample_rate: u32, samples: &[f32]) -> std::io::Result<()> {
+    let mut file = BufWriter::new(File::create(path)?);
+    let channels: u16 = 1;
+    let bits_per_sample: u16 = 16;
+    let byte_rate = sample_rate * u32::from(channels) * u32::from(bits_per_sample) / 8;
+    let block_align = channels * bits_per_sample / 8;
+    let data_len = (samples.len() * 2) as u32;
+    let riff_chunk_size = 36 + data_len;
+
+    file.write_all(b"RIFF")?;
+    file.write_all(&riff_chunk_size.to_le_bytes())?;
+    file.write_all(b"WAVE")?;
+    file.write_all(b"fmt ")?;
+    file.write_all(&16u32.to_le_bytes())?; // PCM fmt chunk size
+    file.write_all(&1u16.to_le_bytes())?; // audio format = PCM
+    file.write_all(&channels.to_le_bytes())?;
+    file.write_all(&sample_rate.to_le_bytes())?;
+    file.write_all(&byte_rate.to_le_bytes())?;
+    file.write_all(&block_align.to_le_bytes())?;
+    file.write_all(&bits_per_sample.to_le_bytes())?;
+    file.write_all(b"data")?;
+    file.write_all(&data_len.to_le_bytes())?;
+
+    for &s in samples {
+        let clamped = s.clamp(-1.0, 1.0);
+        let i = (clamped * i16::MAX as f32).round() as i16;
+        file.write_all(&i.to_le_bytes())?;
+    }
+    file.flush()?;
+    Ok(())
+}
+
+/// Bounce the demo (or any) project progression to a WAV file.
+pub fn bounce_project_wav(
+    project: &Project,
+    path: &Path,
+    sample_rate: f32,
+) -> std::io::Result<usize> {
+    let pcm = render_progression(project, sample_rate, None);
+    write_wav(path, sample_rate as u32, &pcm)?;
+    Ok(pcm.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn demo_progression_has_energy() {
+        let project = Project::demo();
+        let pcm = render_progression(&project, 48_000.0, Some(2.0));
+        assert!(!pcm.is_empty());
+        let energy: f32 = pcm.iter().map(|s| s.abs()).sum();
+        assert!(energy > 1.0, "expected audible energy, got {energy}");
+    }
+
+    #[test]
+    fn writes_readable_wav_header() {
+        let project = Project::demo();
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("nsr-render-test-{stamp}.wav"));
+        let n = bounce_project_wav(&project, &path, 48_000.0).unwrap();
+        assert!(n > 1000);
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(&bytes[0..4], b"RIFF");
+        assert_eq!(&bytes[8..12], b"WAVE");
+        let _ = std::fs::remove_file(&path);
+    }
+}

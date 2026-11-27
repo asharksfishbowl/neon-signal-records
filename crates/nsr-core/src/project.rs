@@ -50,9 +50,11 @@ impl Project {
         let pad = instruments[0].id;
         let lead = instruments[1].id;
         let bass = instruments[2].id;
+        let bell = instruments[3].id;
         let kick = instruments[4].id;
 
-        let scene_names = ["Intro Glow", "Drive Pulse", "Chorus Rise", "Breakdown"];
+        // Four scenes = one full Am → F → C → G progression (vi–IV–I–V in C).
+        let scene_names = ["Am — Intro", "F — Drive", "C — Chorus", "G — Breakdown"];
         let scenes: Vec<Scene> = scene_names
             .iter()
             .enumerate()
@@ -61,26 +63,109 @@ impl Project {
         let n = scenes.len();
 
         let mut tracks = vec![
+            Track::midi("Progression", n),
             Track::midi("Pads", n),
             Track::midi("Lead", n),
             Track::midi("Bass", n),
             Track::midi("Drums", n),
         ];
 
-        tracks[0].instrument = Some(pad);
-        tracks[1].instrument = Some(lead);
-        tracks[2].instrument = Some(bass);
-        tracks[3].instrument = Some(kick);
+        tracks[0].instrument = Some(bell);
+        tracks[1].instrument = Some(pad);
+        tracks[2].instrument = Some(lead);
+        tracks[3].instrument = Some(bass);
+        tracks[4].instrument = Some(kick);
 
-        // Seed a few launchable MIDI clips
-        fill_clip(&mut tracks[0], 0, "Pad A", pad, vec![48, 55, 60], [0xb9, 0x67, 0xff]);
-        fill_clip(&mut tracks[0], 1, "Pad B", pad, vec![50, 57, 62], [0x9a, 0x4d, 0xe8]);
-        fill_clip(&mut tracks[1], 1, "Lead Hook", lead, vec![72, 74, 76, 79], [0xff, 0x6b, 0xc9]);
-        fill_clip(&mut tracks[1], 2, "Lead Rise", lead, vec![76, 79, 81, 84], [0xff, 0x8a, 0xd8]);
-        fill_clip(&mut tracks[2], 0, "Bass Root", bass, vec![36, 36, 43, 36], [0x67, 0xb9, 0xff]);
-        fill_clip(&mut tracks[2], 1, "Bass Drive", bass, vec![38, 38, 45, 38], [0x4d, 0x9a, 0xe8]);
-        fill_clip(&mut tracks[3], 0, "Kick Pulse", kick, vec![36, 0, 36, 0], [0xff, 0xb9, 0x67]);
-        fill_clip(&mut tracks[3], 2, "Full Kit", kick, vec![36, 42, 38, 42], [0xe8, 0x9a, 0x4d]);
+        // Progression track: 8-step arpeggios for Am → F → C → G across all scenes.
+        // MIDI: Am(A2 C3 E3 A3), F(F2 A2 C3 F3), C(C3 E3 G3 C4), G(G2 B2 D3 G3)
+        fill_clip_len(
+            &mut tracks[0],
+            0,
+            "Am Arp",
+            bell,
+            vec![45, 48, 52, 57, 52, 48, 45, 52],
+            [0xb9, 0x67, 0xff],
+            8.0,
+        );
+        fill_clip_len(
+            &mut tracks[0],
+            1,
+            "F Arp",
+            bell,
+            vec![41, 45, 48, 53, 48, 45, 41, 48],
+            [0xd4, 0x7a, 0xff],
+            8.0,
+        );
+        fill_clip_len(
+            &mut tracks[0],
+            2,
+            "C Arp",
+            bell,
+            vec![48, 52, 55, 60, 55, 52, 48, 55],
+            [0xff, 0x8a, 0xd8],
+            8.0,
+        );
+        fill_clip_len(
+            &mut tracks[0],
+            3,
+            "G Arp",
+            bell,
+            vec![43, 47, 50, 55, 50, 47, 43, 50],
+            [0x9a, 0x4d, 0xe8],
+            8.0,
+        );
+
+        // Pads follow the same harmonic roots (held triad shapes).
+        fill_clip(&mut tracks[1], 0, "Pad Am", pad, vec![45, 52, 57], [0xb9, 0x67, 0xff]);
+        fill_clip(&mut tracks[1], 1, "Pad F", pad, vec![41, 48, 53], [0x9a, 0x4d, 0xe8]);
+        fill_clip(&mut tracks[1], 2, "Pad C", pad, vec![48, 55, 60], [0xc9, 0x7a, 0xff]);
+        fill_clip(&mut tracks[1], 3, "Pad G", pad, vec![43, 50, 55], [0x88, 0x55, 0xd0]);
+
+        // Lead hooks that outline each chord of the progression.
+        fill_clip(
+            &mut tracks[2],
+            0,
+            "Lead Am",
+            lead,
+            vec![69, 72, 76, 72],
+            [0xff, 0x6b, 0xc9],
+        );
+        fill_clip(
+            &mut tracks[2],
+            1,
+            "Lead F",
+            lead,
+            vec![72, 73, 77, 72],
+            [0xff, 0x7a, 0xd0],
+        );
+        fill_clip(
+            &mut tracks[2],
+            2,
+            "Lead C",
+            lead,
+            vec![72, 76, 79, 84],
+            [0xff, 0x8a, 0xd8],
+        );
+        fill_clip(
+            &mut tracks[2],
+            3,
+            "Lead G",
+            lead,
+            vec![71, 74, 79, 74],
+            [0xff, 0x55, 0xb0],
+        );
+
+        // Bass roots for each chord (A → F → C → G).
+        fill_clip(&mut tracks[3], 0, "Bass A", bass, vec![33, 33, 40, 33], [0x67, 0xb9, 0xff]);
+        fill_clip(&mut tracks[3], 1, "Bass F", bass, vec![29, 29, 36, 29], [0x4d, 0x9a, 0xe8]);
+        fill_clip(&mut tracks[3], 2, "Bass C", bass, vec![36, 36, 43, 36], [0x55, 0xaa, 0xff]);
+        fill_clip(&mut tracks[3], 3, "Bass G", bass, vec![31, 31, 38, 31], [0x3d, 0x88, 0xd0]);
+
+        // Drums: build energy across the progression.
+        fill_clip(&mut tracks[4], 0, "Kick Soft", kick, vec![36, 0, 0, 0], [0xff, 0xb9, 0x67]);
+        fill_clip(&mut tracks[4], 1, "Kick Pulse", kick, vec![36, 0, 36, 0], [0xff, 0xaa, 0x55]);
+        fill_clip(&mut tracks[4], 2, "Full Kit", kick, vec![36, 42, 38, 42], [0xe8, 0x9a, 0x4d]);
+        fill_clip(&mut tracks[4], 3, "Half-time", kick, vec![36, 0, 38, 0], [0xd0, 0x88, 0x40]);
 
         Self {
             name: "Neon Signal Demo".into(),
@@ -89,7 +174,12 @@ impl Project {
             scenes,
             tracks,
             instruments,
-            arrangement_markers: vec!["Intro".into(), "Drop".into(), "Outro".into()],
+            arrangement_markers: vec![
+                "Am Intro".into(),
+                "F Drive".into(),
+                "C Chorus".into(),
+                "G Breakdown".into(),
+            ],
         }
     }
 
@@ -256,8 +346,21 @@ fn fill_clip(
     notes: Vec<u8>,
     color: [u8; 3],
 ) {
+    fill_clip_len(track, scene, name, instrument, notes, color, 4.0);
+}
+
+fn fill_clip_len(
+    track: &mut Track,
+    scene: usize,
+    name: &str,
+    instrument: InstrumentId,
+    notes: Vec<u8>,
+    color: [u8; 3],
+    length_beats: f32,
+) {
     if let Some(slot) = track.clips.get_mut(scene) {
         *slot = Clip::midi(name, instrument, notes, color);
+        slot.length_beats = length_beats;
     }
 }
 
@@ -271,7 +374,7 @@ mod tests {
         let json = p.to_json().unwrap();
         let back = Project::from_json(&json).unwrap();
         assert_eq!(back.name, p.name);
-        assert_eq!(back.tracks.len(), 4);
+        assert_eq!(back.tracks.len(), 5);
         assert_eq!(back.scenes.len(), 4);
     }
 
@@ -281,6 +384,36 @@ mod tests {
         p.launch_scene(0).unwrap();
         assert_eq!(p.transport, TransportState::Playing);
         assert!(p.tracks[0].clips[0].is_playing);
+    }
+
+    #[test]
+    fn progression_track_covers_full_am_f_c_g() {
+        let p = Project::demo();
+        let prog = &p.tracks[0];
+        assert_eq!(prog.name, "Progression");
+        assert_eq!(prog.clips.len(), 4);
+
+        let expected = [
+            ("Am Arp", vec![45u8, 48, 52, 57, 52, 48, 45, 52]),
+            ("F Arp", vec![41, 45, 48, 53, 48, 45, 41, 48]),
+            ("C Arp", vec![48, 52, 55, 60, 55, 52, 48, 55]),
+            ("G Arp", vec![43, 47, 50, 55, 50, 47, 43, 50]),
+        ];
+        for (i, (name, notes)) in expected.iter().enumerate() {
+            let clip = &prog.clips[i];
+            assert_eq!(clip.name, *name);
+            assert_eq!(clip.kind, crate::ClipKind::Midi);
+            assert_eq!(clip.notes, *notes);
+            assert_eq!(clip.length_beats, 8.0);
+        }
+
+        // Every scene of the arrangement has supporting clips too.
+        for track in &p.tracks {
+            for clip in &track.clips {
+                assert_eq!(clip.kind, crate::ClipKind::Midi);
+                assert!(!clip.notes.is_empty());
+            }
+        }
     }
 
     #[test]

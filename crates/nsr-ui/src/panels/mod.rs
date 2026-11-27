@@ -6,7 +6,7 @@ mod session;
 mod teach;
 mod transport;
 
-pub use browser::{draw_browser, BrowserAction};
+pub use browser::draw_browser;
 pub use device_rack::draw_device_rack;
 pub use midi_editor::draw_midi_editor;
 pub use push_pads::draw_virtual_push;

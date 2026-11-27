@@ -4,6 +4,8 @@ Desktop music creation + teaching tool for the **Neon Signal Records** synthwave
 
 Built in Rust with an Ableton-inspired **Session View** (original Neon Signal product — not a clone or pirate of Ableton Live).
 
+Cross-platform desktop app: **macOS**, **Windows**, and **Linux** (via `eframe` / `cpal` / `midir`).
+
 ## Crates
 
 | Crate | Role |
@@ -14,7 +16,43 @@ Built in Rust with an Ableton-inspired **Session View** (original Neon Signal pr
 | `nsr-plugins` | Plugin host API + simple DSP plugin stubs |
 | `nsr-collab` | Share/collab stubs (JSON export, invite placeholder) |
 | `nsr-ui` | egui Session View, Arrangement stub, Device rack, Browser, Teach mode |
-| `nsr-app` | Binary entrypoint |
+| `nsr-app` | Binary entrypoint (`nsr-app`) + offline bounce (`nsr-render`) |
+
+## Prerequisites
+
+Install a recent [Rust stable](https://rustup.rs/) toolchain (`rust-toolchain.toml` pins `stable`).
+
+### macOS
+
+```bash
+xcode-select --install   # if needed for clang / SDK
+# Rust:
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+Audio uses Core Audio through `cpal`; MIDI uses CoreMIDI through `midir`. No extra brew packages required for a basic build.
+
+### Windows
+
+1. Install [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the **Desktop development with C++** workload (MSVC + Windows SDK).
+2. Install Rust with the `x86_64-pc-windows-msvc` default host from [rustup.rs](https://rustup.rs/).
+
+Audio uses WASAPI through `cpal`; MIDI uses WinMM through `midir`.
+
+### Linux
+
+You need ALSA and X11/Wayland OpenGL headers to link the desktop binary:
+
+```bash
+# Debian / Ubuntu
+sudo apt-get install -y \
+  build-essential pkg-config \
+  libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 \
+  libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+  libx11-dev libxi-dev libgl1-mesa-dev
+```
+
+`nsr-render` (offline WAV bounce) only needs a Rust toolchain — no audio device or GUI libs at runtime.
 
 ## Run
 
@@ -22,15 +60,29 @@ Built in Rust with an Ableton-inspired **Session View** (original Neon Signal pr
 cargo run -p nsr-app
 ```
 
+Bounce the demo Am→F→C→G progression to a WAV (works on every OS, no sound card required):
+
+```bash
+cargo run -p nsr-app --bin nsr-render -- neon-signal-progression.wav
+```
+
+Then open the WAV with QuickTime / Music (macOS), Windows Media Player, VLC, etc.
+
 Check the workspace:
 
 ```bash
-cargo check
+cargo test --workspace
+cargo build -p nsr-app --bins
 ```
+
+## CI
+
+GitHub Actions builds and tests on **ubuntu-latest**, **macos-latest**, and **windows-latest** (see `.github/workflows/ci.yml`).
 
 ## Features
 
 - Session grid (scenes × tracks) with launchable clips
+- **Progression track** — demo Am → F → C → G arpeggios across Intro / Drive / Chorus / Breakdown
 - **Add / remove tracks** and **create / assign instruments** from the browser
 - **MIDI clip editor** — right-click a clip (or double-click empty) to edit steps, length, name
 - **Session sequencer** — launched clips step MIDI note patterns (sine/saw/drum stubs) in tempo
@@ -40,6 +92,7 @@ cargo check
 - **Virtual Push** 8×8 pad grid (row→scene, col→track)
 - Push Connect: midir hardware backend with stub fallback
 - JSON project export for sharing (`nsr-collab`)
+- Offline WAV bounce (`nsr-render`) for headless / CI listening
 
 ## Research
 

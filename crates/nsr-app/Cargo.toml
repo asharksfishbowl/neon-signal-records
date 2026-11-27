@@ -9,8 +9,14 @@ license.workspace = true
 name = "nsr-app"
 path = "src/main.rs"
 
+[[bin]]
+name = "nsr-render"
+path = "src/bin/nsr-render.rs"
+
 [dependencies]
 nsr-ui = { workspace = true }
+nsr-core = { workspace = true }
+nsr-audio = { workspace = true }
 eframe = { workspace = true }
 env_logger = { workspace = true }
 log = { workspace = true }

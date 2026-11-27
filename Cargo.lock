@@ -2234,6 +2234,8 @@ dependencies = [
  "eframe",
  "env_logger",
  "log",
+ "nsr-audio",
+ "nsr-core",
  "nsr-ui",
 ]
 
