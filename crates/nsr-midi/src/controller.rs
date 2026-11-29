@@ -1,0 +1,358 @@
+//! Generic MIDI controller input — any midir-visible device (keys, pads, knobs).
+//!
+//! Native CoreMIDI / WinMM / ALSA via midir. Not Web MIDI.
+
+use midir::{Ignore, MidiInput, MidiInputConnection};
+use parking_lot::Mutex;
+use std::sync::Arc;
+
+use crate::MidiError;
+
+/// Parsed MIDI events from a connected controller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControllerEvent {
+    NoteOn {
+        channel: u8,
+        note: u8,
+        velocity: u8,
+    },
+    NoteOff {
+        channel: u8,
+        note: u8,
+    },
+    ControlChange {
+        channel: u8,
+        controller: u8,
+        value: u8,
+    },
+    Connected,
+    Disconnected,
+}
+
+/// Open MIDI input on a user-selected (or first available) port.
+pub struct MidiController {
+    connected: bool,
+    port_name: Option<String>,
+    port_index: Option<usize>,
+    events: Arc<Mutex<Vec<ControllerEvent>>>,
+    /// Running-status state shared with the midir callback.
+    parse_state: Arc<Mutex<ParseState>>,
+    _input: Option<MidiInputConnection<()>>,
+}
+
+#[derive(Debug, Default)]
+struct ParseState {
+    running_status: u8,
+}
+
+impl Default for MidiController {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MidiController {
+    pub fn new() -> Self {
+        Self {
+            connected: false,
+            port_name: None,
+            port_index: None,
+            events: Arc::new(Mutex::new(Vec::new())),
+            parse_state: Arc::new(Mutex::new(ParseState::default())),
+            _input: None,
+        }
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.connected
+    }
+
+    pub fn port_name(&self) -> Option<&str> {
+        self.port_name.as_deref()
+    }
+
+    pub fn port_index(&self) -> Option<usize> {
+        self.port_index
+    }
+
+    /// Connect to the input at `index` from a fresh midir scan.
+    pub fn connect_index(&mut self, index: usize) -> Result<(), MidiError> {
+        self.disconnect();
+
+        let mut midi_in = MidiInput::new("neon-signal-controller-in")
+            .map_err(|e| MidiError::Init(e.to_string()))?;
+        midi_in.ignore(Ignore::None);
+        let ports = midi_in.ports();
+        let port = ports.get(index).cloned().ok_or(MidiError::NoPorts)?;
+        let name = midi_in
+            .port_name(&port)
+            .unwrap_or_else(|_| format!("MIDI In {index}"));
+
+        self.finish_connect(midi_in, port, index, name)
+    }
+
+    /// Connect by exact port name (preferred — indices can shift after re-plug).
+    pub fn connect_name(&mut self, want: &str) -> Result<(), MidiError> {
+        self.disconnect();
+
+        let mut midi_in = MidiInput::new("neon-signal-controller-in")
+            .map_err(|e| MidiError::Init(e.to_string()))?;
+        midi_in.ignore(Ignore::None);
+        let ports = midi_in.ports();
+
+        let mut found: Option<(usize, midir::MidiInputPort, String)> = None;
+        for (i, p) in ports.iter().enumerate() {
+            if let Ok(name) = midi_in.port_name(p) {
+                if name == want {
+                    found = Some((i, p.clone(), name));
+                    break;
+                }
+            }
+        }
+        if found.is_none() {
+            let want_l = want.to_lowercase();
+            for (i, p) in ports.iter().enumerate() {
+                if let Ok(name) = midi_in.port_name(p) {
+                    if name.to_lowercase().contains(&want_l) {
+                        found = Some((i, p.clone(), name));
+                        break;
+                    }
+                }
+            }
+        }
+
+        let (index, port, name) = found.ok_or(MidiError::NoPorts)?;
+        self.finish_connect(midi_in, port, index, name)
+    }
+
+    fn finish_connect(
+        &mut self,
+        midi_in: MidiInput,
+        port: midir::MidiInputPort,
+        index: usize,
+        name: String,
+    ) -> Result<(), MidiError> {
+        let events = Arc::clone(&self.events);
+        let parse_state = Arc::clone(&self.parse_state);
+        parse_state.lock().running_status = 0;
+
+        let conn = midi_in
+            .connect(
+                &port,
+                "nsr-controller",
+                move |_stamp, message, _| {
+                    let mut state = parse_state.lock();
+                    for ev in parse_midi_stream(message, &mut state) {
+                        events.lock().push(ev);
+                    }
+                },
+                (),
+            )
+            .map_err(|e| MidiError::Connect(e.to_string()))?;
+
+        self._input = Some(conn);
+        self.port_name = Some(name.clone());
+        self.port_index = Some(index);
+        self.connected = true;
+        self.events.lock().push(ControllerEvent::Connected);
+        log::info!("nsr-midi: controller connected ({name})");
+        Ok(())
+    }
+
+    /// Connect by substring match on port name (case-insensitive), else first input.
+    pub fn connect_named_or_first(&mut self, hint: Option<&str>) -> Result<(), MidiError> {
+        let mut midi_in = MidiInput::new("neon-signal-controller-scan")
+            .map_err(|e| MidiError::Init(e.to_string()))?;
+        midi_in.ignore(Ignore::None);
+        let ports = midi_in.ports();
+        if ports.is_empty() {
+            return Err(MidiError::NoPorts);
+        }
+
+        let mut chosen = 0usize;
+        if let Some(hint) = hint {
+            let h = hint.to_lowercase();
+            for (i, p) in ports.iter().enumerate() {
+                if let Ok(name) = midi_in.port_name(p) {
+                    if name.to_lowercase().contains(&h) {
+                        chosen = i;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Drop the scan client before opening the real connection.
+        drop(midi_in);
+        self.connect_index(chosen)
+    }
+
+    pub fn disconnect(&mut self) {
+        if self.connected {
+            self.events.lock().push(ControllerEvent::Disconnected);
+        }
+        self._input = None;
+        self.connected = false;
+        self.port_name = None;
+        self.port_index = None;
+        self.parse_state.lock().running_status = 0;
+    }
+
+    pub fn poll(&mut self) -> Vec<ControllerEvent> {
+        std::mem::take(&mut *self.events.lock())
+    }
+}
+
+fn status_data_len(status: u8) -> usize {
+    match status & 0xF0 {
+        0xC0 | 0xD0 => 1,
+        0xF0 => match status {
+            0xF1 | 0xF3 => 1,
+            0xF2 => 2,
+            _ => 0,
+        },
+        _ => 2,
+    }
+}
+
+fn parse_midi_stream(message: &[u8], state: &mut ParseState) -> Vec<ControllerEvent> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < message.len() {
+        let mut status = message[i];
+        if status < 0x80 {
+            // Running status — reuse previous channel voice status.
+            if state.running_status == 0 {
+                i += 1;
+                continue;
+            }
+            status = state.running_status;
+        } else {
+            i += 1;
+            if status < 0xF0 {
+                state.running_status = status;
+            } else if status == 0xFF || status == 0xF7 {
+                state.running_status = 0;
+            }
+            // Real-time messages (0xF8–0xFD) don't clear running status.
+            if (0xF8..=0xFD).contains(&status) {
+                continue;
+            }
+        }
+
+        let need = status_data_len(status);
+        if i + need > message.len() {
+            break;
+        }
+        let mut buf = Vec::with_capacity(1 + need);
+        buf.push(status);
+        buf.extend_from_slice(&message[i..i + need]);
+        i += need;
+
+        if let Some(ev) = event_from_complete(&buf) {
+            out.push(ev);
+        }
+    }
+    out
+}
+
+fn event_from_complete(message: &[u8]) -> Option<ControllerEvent> {
+    if message.is_empty() {
+        return None;
+    }
+    let status = message[0];
+    let kind = status & 0xF0;
+    let channel = status & 0x0F;
+
+    match kind {
+        0x90 if message.len() >= 3 => {
+            let note = message[1];
+            let velocity = message[2];
+            if velocity == 0 {
+                Some(ControllerEvent::NoteOff { channel, note })
+            } else {
+                Some(ControllerEvent::NoteOn {
+                    channel,
+                    note,
+                    velocity,
+                })
+            }
+        }
+        0x80 if message.len() >= 3 => Some(ControllerEvent::NoteOff {
+            channel,
+            note: message[1],
+        }),
+        0xB0 if message.len() >= 3 => Some(ControllerEvent::ControlChange {
+            channel,
+            controller: message[1],
+            value: message[2],
+        }),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_note_on_off_and_cc() {
+        let mut state = ParseState::default();
+        assert_eq!(
+            parse_midi_stream(&[0x90, 60, 100], &mut state),
+            vec![ControllerEvent::NoteOn {
+                channel: 0,
+                note: 60,
+                velocity: 100
+            }]
+        );
+        assert_eq!(
+            parse_midi_stream(&[0x90, 60, 0], &mut state),
+            vec![ControllerEvent::NoteOff {
+                channel: 0,
+                note: 60
+            }]
+        );
+        assert_eq!(
+            parse_midi_stream(&[0x80, 64, 0], &mut state),
+            vec![ControllerEvent::NoteOff {
+                channel: 0,
+                note: 64
+            }]
+        );
+        assert_eq!(
+            parse_midi_stream(&[0xB0, 7, 90], &mut state),
+            vec![ControllerEvent::ControlChange {
+                channel: 0,
+                controller: 7,
+                value: 90
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_running_status_notes() {
+        let mut state = ParseState::default();
+        let events = parse_midi_stream(&[0x90, 60, 100, 64, 90, 67, 80], &mut state);
+        assert_eq!(
+            events,
+            vec![
+                ControllerEvent::NoteOn {
+                    channel: 0,
+                    note: 60,
+                    velocity: 100
+                },
+                ControllerEvent::NoteOn {
+                    channel: 0,
+                    note: 64,
+                    velocity: 90
+                },
+                ControllerEvent::NoteOn {
+                    channel: 0,
+                    note: 67,
+                    velocity: 80
+                },
+            ]
+        );
+    }
+}

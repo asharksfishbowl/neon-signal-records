@@ -6,17 +6,23 @@
 mod clock;
 mod engine;
 mod instruments;
+mod live;
 mod mixer;
+mod piano;
 mod record;
 mod render;
+mod section;
 mod sequencer;
 
 pub use clock::TransportClock;
 pub use engine::{AudioEngine, AudioError, ClipLaunch, EngineStatus};
 pub use instruments::{SawVoice, SineVoice, Voice};
-pub use mixer::Mixer;
+pub use live::{LivePlay, LiveTrackVoice};
+pub use mixer::{MeterLevels, Mixer};
+pub use piano::{PianoPoly, PianoVoice};
 pub use record::RecordBuffer;
 pub use render::{
     bounce_project_wav, launches_for_scene, render_progression, write_wav, RenderLaunch,
 };
+pub use section::{SectionPoly, SectionVoice};
 pub use sequencer::{SessionSequencer, TrackClipPlayer};

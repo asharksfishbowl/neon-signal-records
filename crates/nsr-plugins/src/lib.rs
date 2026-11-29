@@ -3,5 +3,7 @@
 mod dsp;
 mod host;
 
-pub use dsp::{GainPlugin, SimpleDelay, SoftClip, DspPlugin};
+pub use dsp::{
+    GainPlugin, SimpleChorus, SimpleDelay, SimpleReverb, SoftClip, DspPlugin,
+};
 pub use host::{PluginHost, PluginHostError, GeneratedPlugin};

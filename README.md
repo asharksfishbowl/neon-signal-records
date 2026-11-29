@@ -12,7 +12,7 @@ Cross-platform desktop app: **macOS**, **Windows**, and **Linux** (via `eframe` 
 |-------|------|
 | `nsr-core` | Project model: tracks, clips, scenes, instruments, plugins |
 | `nsr-audio` | Engine: clock, mixer, record buffer, sine/saw synth stubs |
-| `nsr-midi` | MIDI I/O + Push 2/3 device layer (trait + stub) |
+| `nsr-midi` | Native MIDI I/O (any controller via midir) + Push 2/3 adapters |
 | `nsr-plugins` | Plugin host API + simple DSP plugin stubs |
 | `nsr-collab` | Share/collab stubs (JSON export, invite placeholder) |
 | `nsr-ui` | egui Session View, Arrangement stub, Device rack, Browser, Teach mode |
@@ -89,6 +89,14 @@ GitHub Actions builds and tests on **ubuntu-latest**, **macos-latest**, and **wi
 - Transport: play / stop / record / tempo
 - Device rack with instrument picker + built-in FX stubs
 - Teach mode lesson steps for music production
+- **Levels** — per-track + master faders (wired into the realtime mixer)
+- **Settings** — Audio / MIDI / Push / Interface / About (shows buffer + latency)
+- **Low-latency audio** — requests 128-frame buffers via cpal / Core Audio
+- **Grand Piano** + Neon Rhodes (polyphonic additive keys)
+- Device rack FX: Gain, Soft Clip, Delay, **Reverb**, **Chorus**
+- **Any MIDI controller** — port picker + Connect (native midir: CoreMIDI / WinMM / ALSA)
+- Live notes play the selected or armed track’s instrument
+- Optional pad notes (36–99) → Session clip launch
 - **Virtual Push** 8×8 pad grid (row→scene, col→track)
 - Push Connect: midir hardware backend with stub fallback
 - JSON project export for sharing (`nsr-collab`)

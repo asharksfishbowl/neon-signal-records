@@ -4,6 +4,21 @@ use nsr_core::InstrumentKind;
 use std::f32::consts::TAU;
 
 use crate::instruments::{SawVoice, SineVoice, Voice};
+use crate::piano::PianoVoice;
+use crate::section::SectionVoice;
+
+fn is_section(kind: InstrumentKind) -> bool {
+    matches!(
+        kind,
+        InstrumentKind::Organ
+            | InstrumentKind::Clav
+            | InstrumentKind::Brass
+            | InstrumentKind::Strings
+            | InstrumentKind::WindFlute
+            | InstrumentKind::WindReed
+            | InstrumentKind::PercussionTuned
+    )
+}
 
 /// A launched clip pattern playing on one track.
 #[derive(Debug)]
@@ -16,6 +31,8 @@ pub struct TrackClipPlayer {
     step: usize,
     voice_sine: SineVoice,
     voice_saw: SawVoice,
+    voice_piano: PianoVoice,
+    voice_section: SectionVoice,
     /// Transient envelope for drum stubs (samples remaining).
     drum_samples_left: u32,
     drum_amp: f32,
@@ -34,6 +51,8 @@ impl TrackClipPlayer {
             step: usize::MAX,
             voice_sine: SineVoice::new(sample_rate),
             voice_saw: SawVoice::new(sample_rate),
+            voice_piano: PianoVoice::new(sample_rate),
+            voice_section: SectionVoice::new(sample_rate),
             drum_samples_left: 0,
             drum_amp: 0.0,
             drum_phase: 0.0,
@@ -47,9 +66,11 @@ impl TrackClipPlayer {
         self.kind = kind;
         self.gain = gain.clamp(0.0, 1.0);
         self.active = !self.notes.is_empty();
-        self.step = usize::MAX; // force note_on on next tick
+        self.step = usize::MAX;
         self.voice_sine.note_off();
         self.voice_saw.note_off();
+        self.voice_piano.force_off();
+        self.voice_section.force_off();
         self.drum_samples_left = 0;
     }
 
@@ -57,6 +78,8 @@ impl TrackClipPlayer {
         self.active = false;
         self.voice_sine.note_off();
         self.voice_saw.note_off();
+        self.voice_piano.force_off();
+        self.voice_section.force_off();
         self.drum_samples_left = 0;
         self.step = usize::MAX;
     }
@@ -64,39 +87,62 @@ impl TrackClipPlayer {
     fn trigger_step(&mut self, note: u8) {
         match self.kind {
             InstrumentKind::SineSynth => {
+                self.voice_saw.note_off();
+                self.voice_piano.force_off();
+                self.voice_section.force_off();
                 if note == 0 {
                     self.voice_sine.note_off();
                 } else {
                     self.voice_sine.note_on(note, self.gain);
                 }
-                self.voice_saw.note_off();
             }
             InstrumentKind::SawSynth => {
+                self.voice_sine.note_off();
+                self.voice_piano.force_off();
+                self.voice_section.force_off();
                 if note == 0 {
                     self.voice_saw.note_off();
                 } else {
                     self.voice_saw.note_on(note, self.gain);
                 }
+            }
+            InstrumentKind::GrandPiano | InstrumentKind::ElectricPiano => {
                 self.voice_sine.note_off();
+                self.voice_saw.note_off();
+                self.voice_section.force_off();
+                if note == 0 {
+                    self.voice_piano.note_off();
+                } else {
+                    self.voice_piano.note_on(note, self.gain);
+                }
+            }
+            k if is_section(k) => {
+                self.voice_sine.note_off();
+                self.voice_saw.note_off();
+                self.voice_piano.force_off();
+                if note == 0 {
+                    self.voice_section.note_off();
+                } else {
+                    self.voice_section.note_on(k, note, self.gain);
+                }
             }
             InstrumentKind::SamplerStub => {
                 self.voice_sine.note_off();
                 self.voice_saw.note_off();
+                self.voice_piano.force_off();
+                self.voice_section.force_off();
                 if note == 0 {
                     self.drum_samples_left = 0;
                 } else {
-                    // Short pitched click / kick-ish burst from MIDI note.
                     let hz = 440.0 * 2f32.powf((note as f32 - 69.0) / 12.0);
                     self.drum_phase = 0.0;
                     self.drum_amp = self.gain * 0.9;
-                    // ~80ms burst scaled by pitch (lower = longer)
                     let ms = (90.0 * (60.0 / hz.max(40.0))).clamp(40.0, 160.0);
                     self.drum_samples_left = (self.sample_rate * ms / 1000.0) as u32;
-                    // stash freq in phase increment via drum_phase reuse — keep hz in amp side channel
-                    // Use sine voice freq path: store in voice_sine.freq by note_on then read via process
                     self.voice_sine.note_on(note, self.gain);
                 }
             }
+            _ => {}
         }
     }
 
@@ -119,6 +165,10 @@ impl TrackClipPlayer {
         match self.kind {
             InstrumentKind::SineSynth => self.voice_sine.process(),
             InstrumentKind::SawSynth => self.voice_saw.process(),
+            InstrumentKind::GrandPiano | InstrumentKind::ElectricPiano => {
+                self.voice_piano.process()
+            }
+            k if is_section(k) => self.voice_section.process(),
             InstrumentKind::SamplerStub => {
                 if self.drum_samples_left == 0 {
                     return 0.0;
@@ -126,16 +176,14 @@ impl TrackClipPlayer {
                 self.drum_samples_left -= 1;
                 let note = self.notes.get(self.step).copied().unwrap_or(36);
                 let hz = 440.0 * 2f32.powf((note as f32 - 69.0) / 12.0);
-                // Pitch drops slightly for kick feel
-                let env = self.drum_samples_left as f32
-                    / (self.sample_rate * 0.09).max(1.0);
+                let env = self.drum_samples_left as f32 / (self.sample_rate * 0.09).max(1.0);
                 let env = env.clamp(0.0, 1.0);
                 let s = self.drum_phase.sin() * self.drum_amp * env;
                 self.drum_phase = (self.drum_phase + TAU * hz / self.sample_rate) % TAU;
-                // Also decay the sine voice if used
                 let _ = self.voice_sine.process();
                 s
             }
+            _ => 0.0,
         }
     }
 }

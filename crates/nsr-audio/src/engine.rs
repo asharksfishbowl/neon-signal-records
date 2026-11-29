@@ -4,7 +4,7 @@ use parking_lot::Mutex;
 use std::sync::Arc;
 use thiserror::Error;
 
-use crate::{Mixer, RecordBuffer, SessionSequencer, TransportClock};
+use crate::{LivePlay, MeterLevels, Mixer, RecordBuffer, SessionSequencer, TransportClock};
 
 #[derive(Debug, Error)]
 pub enum AudioError {
@@ -32,6 +32,7 @@ pub struct EngineShared {
     pub mixer: Mixer,
     pub record: RecordBuffer,
     pub sequencer: SessionSequencer,
+    pub live: LivePlay,
     /// Scratch buffer for per-track samples (sized to track count).
     pub track_scratch: Vec<f32>,
 }
@@ -43,6 +44,7 @@ impl EngineShared {
             mixer: Mixer::new(tracks),
             record: RecordBuffer::new((sample_rate as usize) * 30),
             sequencer: SessionSequencer::new(tracks, sample_rate),
+            live: LivePlay::new(tracks, sample_rate),
             track_scratch: vec![0.0; tracks],
         }
     }
@@ -65,6 +67,8 @@ pub struct AudioEngine {
     /// Keep stream alive.
     _stream: Option<cpal::Stream>,
     sample_rate: f32,
+    /// Requested / negotiated callback buffer size in frames.
+    buffer_frames: u32,
 }
 
 impl AudioEngine {
@@ -80,48 +84,96 @@ impl AudioEngine {
                     status: EngineStatus::Stub,
                     _stream: None,
                     sample_rate: sr,
+                    buffer_frames: 0,
                 });
             }
         };
 
-        let config = device
+        let supported = device
             .default_output_config()
             .map_err(|e| AudioError::Config(e.to_string()))?;
-        let sample_rate = config.sample_rate().0 as f32;
-        let channels = config.channels() as usize;
+        let sample_rate = supported.sample_rate().0 as f32;
+        let channels = supported.channels() as usize;
+        let sample_format = supported.sample_format();
         let shared = Arc::new(Mutex::new(EngineShared::new(sample_rate, tracks)));
-        let shared_cb = Arc::clone(&shared);
 
-        let stream = match config.sample_format() {
-            cpal::SampleFormat::F32 => {
-                build_stream::<f32>(&device, &config.into(), channels, shared_cb)?
+        // Prefer low-latency fixed buffers; fall back if the device rejects them.
+        let candidates: &[u32] = &[128, 256, 512];
+        let mut last_err = None;
+        for &frames in candidates {
+            let shared_cb = Arc::clone(&shared);
+            let mut config: cpal::StreamConfig = supported.clone().into();
+            config.buffer_size = cpal::BufferSize::Fixed(frames);
+
+            let built = match sample_format {
+                cpal::SampleFormat::F32 => {
+                    build_stream::<f32>(&device, &config, channels, shared_cb)
+                }
+                cpal::SampleFormat::I16 => {
+                    build_stream::<i16>(&device, &config, channels, shared_cb)
+                }
+                cpal::SampleFormat::U16 => {
+                    build_stream::<u16>(&device, &config, channels, shared_cb)
+                }
+                other => {
+                    log::warn!("nsr-audio: unsupported sample format {other:?} — stub mode");
+                    return Ok(Self {
+                        shared,
+                        status: EngineStatus::Stub,
+                        _stream: None,
+                        sample_rate,
+                        buffer_frames: 0,
+                    });
+                }
+            };
+
+            match built {
+                Ok(stream) => {
+                    stream
+                        .play()
+                        .map_err(|e| AudioError::Stream(e.to_string()))?;
+                    let latency_ms = (frames as f32 / sample_rate) * 1000.0;
+                    log::info!(
+                        "nsr-audio: low-latency stream {frames} frames (~{latency_ms:.1} ms @ {sample_rate:.0} Hz)"
+                    );
+                    return Ok(Self {
+                        shared,
+                        status: EngineStatus::Running,
+                        _stream: Some(stream),
+                        sample_rate,
+                        buffer_frames: frames,
+                    });
+                }
+                Err(e) => {
+                    log::warn!("nsr-audio: buffer {frames} rejected ({e}) — trying larger");
+                    last_err = Some(e);
+                }
             }
-            cpal::SampleFormat::I16 => {
-                build_stream::<i16>(&device, &config.into(), channels, shared_cb)?
-            }
-            cpal::SampleFormat::U16 => {
-                build_stream::<u16>(&device, &config.into(), channels, shared_cb)?
-            }
+        }
+
+        // Last resort: device default buffer size.
+        let shared_cb = Arc::clone(&shared);
+        let config: cpal::StreamConfig = supported.into();
+        let stream = match sample_format {
+            cpal::SampleFormat::F32 => build_stream::<f32>(&device, &config, channels, shared_cb)?,
+            cpal::SampleFormat::I16 => build_stream::<i16>(&device, &config, channels, shared_cb)?,
+            cpal::SampleFormat::U16 => build_stream::<u16>(&device, &config, channels, shared_cb)?,
             _ => {
-                log::warn!("nsr-audio: unsupported sample format — stub mode");
-                return Ok(Self {
-                    shared,
-                    status: EngineStatus::Stub,
-                    _stream: None,
-                    sample_rate,
-                });
+                return Err(last_err.unwrap_or(AudioError::Config(
+                    "unsupported sample format".into(),
+                )));
             }
         };
-
         stream
             .play()
             .map_err(|e| AudioError::Stream(e.to_string()))?;
-
+        log::info!("nsr-audio: using device default buffer size");
         Ok(Self {
             shared,
             status: EngineStatus::Running,
             _stream: Some(stream),
             sample_rate,
+            buffer_frames: 0,
         })
     }
 
@@ -137,6 +189,7 @@ impl AudioEngine {
                     status: EngineStatus::Stub,
                     _stream: None,
                     sample_rate: sr,
+                    buffer_frames: 0,
                 }
             }
         }
@@ -148,6 +201,18 @@ impl AudioEngine {
 
     pub fn sample_rate(&self) -> f32 {
         self.sample_rate
+    }
+
+    pub fn buffer_frames(&self) -> u32 {
+        self.buffer_frames
+    }
+
+    /// One-way buffer latency estimate in milliseconds (0 if unknown / default).
+    pub fn latency_ms(&self) -> f32 {
+        if self.buffer_frames == 0 || self.sample_rate <= 0.0 {
+            return 0.0;
+        }
+        (self.buffer_frames as f32 / self.sample_rate) * 1000.0
     }
 
     pub fn shared(&self) -> Arc<Mutex<EngineShared>> {
@@ -202,8 +267,58 @@ impl AudioEngine {
     pub fn stop_all_clips(&self) {
         let mut s = self.shared.lock();
         s.sequencer.stop_all();
+        s.live.all_notes_off();
         s.clock.playing = false;
         s.clock.reset();
+    }
+
+    /// Live MIDI note from a connected controller onto a track.
+    pub fn live_note_on(
+        &self,
+        track: usize,
+        note: u8,
+        velocity: f32,
+        kind: InstrumentKind,
+        gain: f32,
+    ) {
+        let mut s = self.shared.lock();
+        s.live.ensure_tracks(track + 1);
+        s.mixer.ensure_channels(track + 1);
+        if s.track_scratch.len() <= track {
+            s.track_scratch.resize(track + 1, 0.0);
+        }
+        s.live.note_on(track, note, velocity, kind, gain);
+    }
+
+    pub fn live_note_off(&self, track: usize, note: u8) {
+        self.shared.lock().live.note_off(track, note);
+    }
+
+    pub fn live_all_notes_off(&self) {
+        self.shared.lock().live.all_notes_off();
+    }
+
+    /// Push project track volumes / mutes + master into the realtime mixer.
+    pub fn sync_levels(&self, track_volumes: &[(f32, bool)], master: f32) {
+        let mut s = self.shared.lock();
+        s.mixer.ensure_channels(track_volumes.len());
+        for (i, &(vol, muted)) in track_volumes.iter().enumerate() {
+            s.mixer.set_channel_level(i, vol, muted);
+        }
+        s.mixer.set_master(master);
+    }
+
+    pub fn set_master_level(&self, gain: f32) {
+        self.shared.lock().mixer.set_master(gain);
+    }
+
+    pub fn set_track_level(&self, track: usize, gain: f32, muted: bool) {
+        self.shared.lock().mixer.set_channel_level(track, gain, muted);
+    }
+
+    /// Peak meters for the Levels UI (green→red gauges). Applies release ballistics.
+    pub fn meter_snapshot(&self) -> MeterLevels {
+        self.shared.lock().mixer.snapshot_meters(0.82)
     }
 }
 
@@ -233,7 +348,8 @@ where
                     let mut scratch = std::mem::take(&mut state.track_scratch);
                     scratch.fill(0.0);
                     state.sequencer.process_tracks(beat, &mut scratch);
-                    let (l, r) = state.mixer.mix_mono(&scratch);
+                    state.live.mix_into(&mut scratch);
+                    let (l, r) = state.mixer.mix_mono(&mut scratch);
                     let sample = (l + r) * 0.5;
                     state.track_scratch = scratch;
 

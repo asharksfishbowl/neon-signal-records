@@ -114,9 +114,8 @@ impl Voice for SawVoice {
 #[allow(dead_code)]
 pub fn voice_for(kind: InstrumentKind, sample_rate: f32) -> Box<dyn Voice> {
     match kind {
-        InstrumentKind::SineSynth | InstrumentKind::SamplerStub => {
-            Box::new(SineVoice::new(sample_rate))
-        }
         InstrumentKind::SawSynth => Box::new(SawVoice::new(sample_rate)),
+        // Dedicated engines live in piano/section modules — sine is a safe fallback.
+        _ => Box::new(SineVoice::new(sample_rate)),
     }
 }

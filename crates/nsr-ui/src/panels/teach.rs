@@ -1,6 +1,6 @@
 use egui::{RichText, Ui};
 
-use crate::theme::BRAND_PURPLE_EGUI;
+use crate::theme::{BRAND_PURPLE_EGUI, NEON_CYAN, NEON_MAGENTA};
 
 #[derive(Debug, Clone)]
 pub struct TeachState {
@@ -27,43 +27,44 @@ fn default_lessons() -> Vec<LessonStep> {
     vec![
         LessonStep {
             title: "Welcome to Neon Signal".into(),
-            body: "This is a Session View: scenes (rows) × tracks (columns). Each cell is a clip you can launch live — like painting a set in real time.".into(),
+            body: "Session View is scenes (rows) × tracks (columns). Launch clips live — then watch the neon piano light up as you play.".into(),
+        },
+        LessonStep {
+            title: "Play the glowing keys".into(),
+            body: "Use your MiniLab or the A–K computer keys. Each note paints the piano overlay in synthwave cyan / magenta / sunset. That’s your teach mirror.".into(),
         },
         LessonStep {
             title: "Launch a clip".into(),
-            body: "Click a colored clip cell to start it. Only one clip plays per track. Use the ▶ on the left to launch an entire scene at once.".into(),
+            body: "Switch to Session, click a colored clip to start it. One clip per track. Use ▶ on the left to fire a whole scene.".into(),
         },
         LessonStep {
-            title: "Transport & tempo".into(),
-            body: "Use Play / Stop / Record in the top bar. Drag the BPM value to match your synthwave pulse — 100–140 BPM is a classic range.".into(),
+            title: "Generate a progression".into(),
+            body: "Open the Generate view, pick Am→F→C→G (or Neon Drive), hit Generate onto your Piano track, then Play and follow along on the keys.".into(),
         },
         LessonStep {
-            title: "Instruments & devices".into(),
-            body: "The Browser lists preset instruments (sine/saw stubs). Select a track and load effects into the Device Rack to shape the tone.".into(),
+            title: "Levels & tone".into(),
+            body: "Ride the Levels strip — green→red meters show peaks. Dial Master down if chords clip. Add Reverb on the Device Rack for space.".into(),
         },
         LessonStep {
-            title: "Push & performance".into(),
-            body: "Connect a Push-class pad controller (stub for now) to launch clips from hardware. Pads map to the session grid for stage performance.".into(),
-        },
-        LessonStep {
-            title: "Next steps".into(),
-            body: "Export your project JSON via collab tools, sketch arrangement markers, and grow Neon Signal into your label’s teaching + production home.".into(),
+            title: "Controllers".into(),
+            body: "Settings → MIDI connects any controller. Arm a track (R) so live notes hit the right instrument — Grand Piano is ready by default.".into(),
         },
     ]
 }
 
+/// Full Teach workspace (lesson copy + tips). Piano overlay is drawn by the app below.
 pub fn draw_teach_mode(ui: &mut Ui, teach: &mut TeachState) {
     ui.label(
         RichText::new("Teach Mode")
-            .strong()
-            .color(BRAND_PURPLE_EGUI),
+            .heading()
+            .color(NEON_MAGENTA),
     );
     ui.label(
-        RichText::new("Music production lessons")
+        RichText::new("Learn the box · watch the neon keys answer every note")
             .small()
-            .weak(),
+            .color(NEON_CYAN),
     );
-    ui.add_space(6.0);
+    ui.add_space(8.0);
 
     if teach.lessons.is_empty() {
         return;
@@ -98,13 +99,12 @@ pub fn draw_teach_mode(ui: &mut Ui, teach: &mut TeachState) {
         }
     });
 
-    // Progress dots
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         for i in 0..n {
             let filled = i <= teach.step;
             let c = if filled {
-                BRAND_PURPLE_EGUI
+                NEON_MAGENTA
             } else {
                 egui::Color32::from_rgb(0x40, 0x30, 0x50)
             };

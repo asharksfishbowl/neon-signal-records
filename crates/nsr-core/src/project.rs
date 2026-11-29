@@ -33,8 +33,15 @@ pub struct Project {
     pub scenes: Vec<Scene>,
     pub tracks: Vec<Track>,
     pub instruments: Vec<InstrumentPreset>,
+    /// Master output level 0.0–1.0 (applied in the audio mixer).
+    #[serde(default = "default_master_volume")]
+    pub master_volume: f32,
     /// Arrangement view stub — ordered clip launch history / timeline markers.
     pub arrangement_markers: Vec<String>,
+}
+
+fn default_master_volume() -> f32 {
+    0.75
 }
 
 impl Default for Project {
@@ -47,11 +54,19 @@ impl Project {
     /// Starter session with synthwave-flavored demo clips.
     pub fn demo() -> Self {
         let instruments = InstrumentPreset::factory_bank();
-        let pad = instruments[0].id;
-        let lead = instruments[1].id;
-        let bass = instruments[2].id;
-        let bell = instruments[3].id;
-        let kick = instruments[4].id;
+        let by_name = |name: &str| {
+            instruments
+                .iter()
+                .find(|i| i.name == name)
+                .map(|i| i.id)
+                .expect(name)
+        };
+        let piano = by_name("Grand Piano");
+        let pad = by_name("String Section");
+        let lead = by_name("Signal Lead");
+        let bass = by_name("Sunset Bass");
+        let bell = by_name("Glow Bell");
+        let kick = by_name("Kick Stub");
 
         // Four scenes = one full Am → F → C → G progression (vi–IV–I–V in C).
         let scene_names = ["Am — Intro", "F — Drive", "C — Chorus", "G — Breakdown"];
@@ -63,14 +78,16 @@ impl Project {
         let n = scenes.len();
 
         let mut tracks = vec![
-            Track::midi("Progression", n),
+            Track::midi("Piano", n),
             Track::midi("Pads", n),
             Track::midi("Lead", n),
             Track::midi("Bass", n),
             Track::midi("Drums", n),
         ];
 
-        tracks[0].instrument = Some(bell);
+        // Live MIDI targets the armed Piano track by default.
+        tracks[0].instrument = Some(piano);
+        tracks[0].armed = true;
         tracks[1].instrument = Some(pad);
         tracks[2].instrument = Some(lead);
         tracks[3].instrument = Some(bass);
@@ -174,6 +191,7 @@ impl Project {
             scenes,
             tracks,
             instruments,
+            master_volume: 0.75,
             arrangement_markers: vec![
                 "Am Intro".into(),
                 "F Drive".into(),
@@ -282,6 +300,15 @@ impl Project {
             InstrumentKind::SineSynth => InstrumentPreset::sine(name),
             InstrumentKind::SawSynth => InstrumentPreset::saw(name),
             InstrumentKind::SamplerStub => InstrumentPreset::sampler_stub(name),
+            InstrumentKind::GrandPiano => InstrumentPreset::grand_piano(name),
+            InstrumentKind::ElectricPiano => InstrumentPreset::electric_piano(name),
+            InstrumentKind::Organ => InstrumentPreset::organ(name),
+            InstrumentKind::Clav => InstrumentPreset::clav(name),
+            InstrumentKind::Brass => InstrumentPreset::brass(name),
+            InstrumentKind::Strings => InstrumentPreset::strings(name),
+            InstrumentKind::WindFlute => InstrumentPreset::flute(name),
+            InstrumentKind::WindReed => InstrumentPreset::reed(name),
+            InstrumentKind::PercussionTuned => InstrumentPreset::perc_tuned(name),
         };
         self.instruments.push(preset);
         self.instruments.len() - 1
@@ -390,7 +417,7 @@ mod tests {
     fn progression_track_covers_full_am_f_c_g() {
         let p = Project::demo();
         let prog = &p.tracks[0];
-        assert_eq!(prog.name, "Progression");
+        assert_eq!(prog.name, "Piano");
         assert_eq!(prog.clips.len(), 4);
 
         let expected = [

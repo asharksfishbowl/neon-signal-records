@@ -172,3 +172,152 @@ impl DspPlugin for SimpleDelay {
         self.write = 0;
     }
 }
+
+/// Lightweight stereo-ish room reverb (mono comb + allpass stub).
+pub struct SimpleReverb {
+    desc: PluginDescriptor,
+    comb: Vec<f32>,
+    comb_i: usize,
+    allpass: Vec<f32>,
+    allpass_i: usize,
+    mix: f32,
+    size: f32,
+}
+
+impl SimpleReverb {
+    pub fn new(sample_rate: f32) -> Self {
+        let comb_len = ((sample_rate * 0.045) as usize).max(8);
+        let ap_len = ((sample_rate * 0.012) as usize).max(4);
+        Self {
+            desc: PluginDescriptor::neon("NSR Reverb", "effect"),
+            comb: vec![0.0; comb_len],
+            comb_i: 0,
+            allpass: vec![0.0; ap_len],
+            allpass_i: 0,
+            mix: 0.28,
+            size: 0.55,
+        }
+    }
+}
+
+impl DspPlugin for SimpleReverb {
+    fn descriptor(&self) -> &PluginDescriptor {
+        &self.desc
+    }
+
+    fn set_param(&mut self, name: &str, value: f32) {
+        match name.to_ascii_lowercase().as_str() {
+            "mix" => self.mix = value.clamp(0.0, 1.0),
+            "size" | "drive" | "feedback" => self.size = value.clamp(0.0, 0.95),
+            _ => {}
+        }
+    }
+
+    fn param(&self, name: &str) -> Option<f32> {
+        match name.to_ascii_lowercase().as_str() {
+            "mix" => Some(self.mix),
+            "size" | "drive" | "feedback" => Some(self.size),
+            _ => None,
+        }
+    }
+
+    fn process(&mut self, buffer: &mut [f32]) {
+        let fb = 0.55 + self.size * 0.35;
+        let cn = self.comb.len();
+        let an = self.allpass.len();
+        for s in buffer.iter_mut() {
+            let c = self.comb[self.comb_i];
+            self.comb[self.comb_i] = *s + c * fb;
+            self.comb_i = (self.comb_i + 1) % cn;
+
+            let a = self.allpass[self.allpass_i];
+            let ap_in = c;
+            let ap_out = -ap_in + a;
+            self.allpass[self.allpass_i] = ap_in + a * 0.5;
+            self.allpass_i = (self.allpass_i + 1) % an;
+
+            *s = *s * (1.0 - self.mix) + ap_out * self.mix;
+        }
+    }
+
+    fn reset(&mut self) {
+        self.comb.fill(0.0);
+        self.allpass.fill(0.0);
+        self.comb_i = 0;
+        self.allpass_i = 0;
+    }
+}
+
+/// Simple chorus (modulated delay).
+pub struct SimpleChorus {
+    desc: PluginDescriptor,
+    buffer: Vec<f32>,
+    write: usize,
+    phase: f32,
+    sample_rate: f32,
+    mix: f32,
+    depth: f32,
+    rate: f32,
+}
+
+impl SimpleChorus {
+    pub fn new(sample_rate: f32) -> Self {
+        let len = ((sample_rate * 0.03) as usize).max(16);
+        Self {
+            desc: PluginDescriptor::neon("NSR Chorus", "effect"),
+            buffer: vec![0.0; len],
+            write: 0,
+            phase: 0.0,
+            sample_rate,
+            mix: 0.35,
+            depth: 0.45,
+            rate: 0.35,
+        }
+    }
+}
+
+impl DspPlugin for SimpleChorus {
+    fn descriptor(&self) -> &PluginDescriptor {
+        &self.desc
+    }
+
+    fn set_param(&mut self, name: &str, value: f32) {
+        match name.to_ascii_lowercase().as_str() {
+            "mix" => self.mix = value.clamp(0.0, 1.0),
+            "depth" | "drive" => self.depth = value.clamp(0.0, 1.0),
+            "rate" | "feedback" => self.rate = value.clamp(0.05, 1.0),
+            _ => {}
+        }
+    }
+
+    fn param(&self, name: &str) -> Option<f32> {
+        match name.to_ascii_lowercase().as_str() {
+            "mix" => Some(self.mix),
+            "depth" | "drive" => Some(self.depth),
+            "rate" | "feedback" => Some(self.rate),
+            _ => None,
+        }
+    }
+
+    fn process(&mut self, buffer: &mut [f32]) {
+        use std::f32::consts::TAU;
+        let n = self.buffer.len() as f32;
+        let len = self.buffer.len();
+        let lfo_hz = 0.2 + self.rate * 1.8;
+        for s in buffer.iter_mut() {
+            self.buffer[self.write] = *s;
+            let mod_samples = (2.0 + self.depth * 10.0) * (1.0 + self.phase.sin()) * 0.5;
+            let read = (self.write as f32 - mod_samples).rem_euclid(n) as usize % len;
+            let wet = self.buffer[read];
+            *s = *s * (1.0 - self.mix) + wet * self.mix;
+            self.write = (self.write + 1) % len;
+            self.phase = (self.phase + TAU * lfo_hz / self.sample_rate) % TAU;
+        }
+    }
+
+    fn reset(&mut self) {
+        self.buffer.fill(0.0);
+        self.write = 0;
+        self.phase = 0.0;
+    }
+}

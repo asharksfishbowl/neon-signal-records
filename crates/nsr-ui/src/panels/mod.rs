@@ -1,15 +1,31 @@
+mod arrangement;
 mod browser;
 mod device_rack;
+mod generate;
+mod levels;
 mod midi_editor;
+mod midi_ports;
+mod piano_overlay;
 mod push_pads;
 mod session;
+mod settings;
 mod teach;
 mod transport;
+mod views;
 
+pub use arrangement::draw_arrangement_view;
 pub use browser::draw_browser;
 pub use device_rack::draw_device_rack;
+pub use generate::{apply_generate, draw_generate_view, GeneratePreset};
+pub use levels::draw_levels;
 pub use midi_editor::draw_midi_editor;
+pub use midi_ports::MidiPortAction;
+pub use piano_overlay::{
+    draw_piano_overlay, note_glow_off, note_glow_on, tick_note_glow,
+};
 pub use push_pads::draw_virtual_push;
 pub use session::{draw_session_view, SessionAction, SessionLaunch};
+pub use settings::{draw_settings, SettingsState, SettingsView};
 pub use teach::{draw_teach_mode, TeachState};
 pub use transport::{draw_transport, TransportAction};
+pub use views::{draw_view_switcher, AppView};

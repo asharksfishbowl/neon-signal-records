@@ -2,13 +2,17 @@ use eframe::egui;
 use nsr_audio::{AudioEngine, ClipLaunch, EngineStatus};
 use nsr_core::{ClipKind, InstrumentKind, Project, TransportState};
 use nsr_midi::{
-    MidiHub, PadColor, PushDevice, PushEvent, PushMidir, PushModel, PushStub,
+    ControllerEvent, MidiController, MidiHub, PadColor, PadCoord, PushDevice, PushEvent,
+    PushMidir, PushModel, PushStub,
 };
 use nsr_plugins::PluginHost;
 
 use crate::panels::{
-    draw_browser, draw_device_rack, draw_midi_editor, draw_session_view, draw_teach_mode,
-    draw_transport, draw_virtual_push, SessionAction, SessionLaunch, TeachState, TransportAction,
+    apply_generate, draw_arrangement_view, draw_browser, draw_device_rack, draw_generate_view,
+    draw_levels, draw_midi_editor, draw_piano_overlay, draw_session_view, draw_settings,
+    draw_teach_mode, draw_transport, draw_view_switcher, draw_virtual_push, note_glow_off,
+    note_glow_on, tick_note_glow, AppView, GeneratePreset, MidiPortAction, SessionAction,
+    SessionLaunch, SettingsState, SettingsView, TeachState, TransportAction,
 };
 use crate::theme::{neon_visuals, BRAND_PURPLE_EGUI};
 
@@ -47,7 +51,14 @@ pub struct NeonSignalApp {
     project: Project,
     audio: AudioEngine,
     push: PushBackend,
+    /// Scanned MIDI ports (refreshed from UI).
     midi: MidiHub,
+    /// Generic native MIDI controller (any device).
+    controller: MidiController,
+    /// Selected MIDI input index in `midi.inputs`.
+    midi_input_index: Option<usize>,
+    /// When true, notes 36–99 also launch session clips (Push-style grid).
+    map_pads_to_session: bool,
     plugin_host: PluginHost,
     teach: TeachState,
     selected_track: usize,
@@ -57,6 +68,14 @@ pub struct NeonSignalApp {
     show_teach: bool,
     show_virtual_push: bool,
     show_midi_editor: bool,
+    show_levels: bool,
+    view: AppView,
+    /// Synthwave piano key glow intensities (MIDI note → 0..1).
+    note_glow: [f32; 128],
+    /// Mouse-held key on the neon piano overlay.
+    piano_pointer_note: Option<u8>,
+    generate_preset: GeneratePreset,
+    settings: SettingsState,
     new_track_name: String,
     new_instrument_name: String,
     new_instrument_kind: InstrumentKind,
@@ -72,11 +91,51 @@ impl NeonSignalApp {
         let audio = AudioEngine::start_or_stub(tracks);
         let sample_rate = audio.sample_rate();
 
+        let midi = MidiHub::scan_or_empty();
+        let mut midi_input_index = midi.default_input_index(None);
+
+        // Arm first track so live MIDI has a clear target.
+        let mut project = project;
+        if let Some(t) = project.tracks.get_mut(0) {
+            t.armed = true;
+        }
+
+        let mut controller = MidiController::new();
+        let mut status_message =
+            "Ready — play MiniLab keys, or A–K on the computer keyboard.".to_string();
+
+        // Auto-connect the best playable port (e.g. "Minilab3 MIDI", not MCU/HUI).
+        if let Some(port) = midi.best_playable_input() {
+            let name = port.name.clone();
+            let index = port.index;
+            match controller.connect_name(&name) {
+                Ok(()) => {
+                    midi_input_index = Some(index);
+                    status_message = format!(
+                        "MIDI auto-connected: {name} — play keys (or A–K on the computer keyboard)"
+                    );
+                }
+                Err(e) => {
+                    status_message = format!(
+                        "MIDI port “{name}” found but open failed: {e}. Open Settings → MIDI."
+                    );
+                    log::warn!("nsr-ui: auto-connect failed for {name}: {e}");
+                }
+            }
+        } else if midi.inputs.is_empty() {
+            status_message =
+                "No MIDI inputs — plug in MiniLab 3, then Settings → MIDI → Refresh/Connect."
+                    .into();
+        }
+
         Self {
             project,
             audio,
             push: PushBackend::Stub(PushStub::new(PushModel::Push2)),
-            midi: MidiHub::scan_or_empty(),
+            midi,
+            controller,
+            midi_input_index,
+            map_pads_to_session: false,
             plugin_host: PluginHost::new(sample_rate),
             teach: TeachState::default(),
             selected_track: 0,
@@ -85,10 +144,92 @@ impl NeonSignalApp {
             show_teach: false,
             show_virtual_push: true,
             show_midi_editor: true,
+            show_levels: true,
+            view: AppView::Session,
+            note_glow: [0.0; 128],
+            piano_pointer_note: None,
+            generate_preset: GeneratePreset::AmFCG,
+            settings: SettingsState::default(),
             new_track_name: String::new(),
             new_instrument_name: String::new(),
-            new_instrument_kind: InstrumentKind::SineSynth,
-            status_message: "Ready — add tracks, assign instruments, edit MIDI.".into(),
+            new_instrument_kind: InstrumentKind::GrandPiano,
+            status_message,
+        }
+    }
+
+    fn apply_midi_port_action(&mut self, action: MidiPortAction) {
+        if action.refresh {
+            self.midi.refresh();
+            if self.midi_input_index.is_none() {
+                self.midi_input_index = self.midi.default_input_index(None);
+            }
+            let best = self
+                .midi
+                .best_playable_input()
+                .map(|p| format!(" — try “{}”", p.name))
+                .unwrap_or_default();
+            self.status_message = format!(
+                "MIDI ports: {} in / {} out{best}",
+                self.midi.inputs.len(),
+                self.midi.outputs.len()
+            );
+        }
+        if let Some(i) = action.select_index {
+            self.midi_input_index = Some(i);
+            if self.controller.is_connected() {
+                self.controller.disconnect();
+                self.audio.live_all_notes_off();
+                self.connect_controller();
+            }
+        }
+        if action.connect {
+            self.connect_controller();
+        }
+        if action.disconnect {
+            self.controller.disconnect();
+            self.audio.live_all_notes_off();
+            self.status_message = "MIDI controller disconnected".into();
+        }
+    }
+
+    /// Computer keyboard → MIDI notes (same live path as the hardware controller).
+    fn handle_computer_keyboard(&mut self, ctx: &egui::Context) {
+        // Skip when typing into a text field.
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        let map: &[(egui::Key, u8)] = &[
+            (egui::Key::A, 60), // C4
+            (egui::Key::W, 61),
+            (egui::Key::S, 62),
+            (egui::Key::E, 63),
+            (egui::Key::D, 64),
+            (egui::Key::F, 65),
+            (egui::Key::T, 66),
+            (egui::Key::G, 67),
+            (egui::Key::Y, 68),
+            (egui::Key::H, 69),
+            (egui::Key::U, 70),
+            (egui::Key::J, 71),
+            (egui::Key::K, 72), // C5
+        ];
+        let mut ons = Vec::new();
+        let mut offs = Vec::new();
+        ctx.input(|input| {
+            for &(key, note) in map {
+                if input.key_pressed(key) {
+                    ons.push(note);
+                }
+                if input.key_released(key) {
+                    offs.push(note);
+                }
+            }
+        });
+        for note in ons {
+            self.handle_live_note_on(note, 100);
+        }
+        for note in offs {
+            self.handle_live_note_off(note);
         }
     }
 
@@ -205,7 +346,7 @@ impl NeonSignalApp {
         self.status_message = format!("Scene “{name}” launched");
     }
 
-    fn handle_pad_coord(&mut self, coord: nsr_midi::PadCoord) {
+    fn handle_pad_coord(&mut self, coord: PadCoord) {
         let track = coord.col as usize;
         let scene = coord.row as usize;
         if track < self.project.tracks.len() && scene < self.project.scenes.len() {
@@ -218,6 +359,141 @@ impl NeonSignalApp {
                 self.project.scenes.len(),
                 self.project.tracks.len()
             );
+        }
+    }
+
+    /// Prefer first armed track, else the UI selection.
+    fn live_target_track(&self) -> usize {
+        self.project
+            .tracks
+            .iter()
+            .position(|t| t.armed)
+            .unwrap_or(self.selected_track)
+            .min(self.project.tracks.len().saturating_sub(1))
+    }
+
+    fn track_instrument(&self, track: usize) -> (InstrumentKind, f32) {
+        let track_ref = self.project.tracks.get(track);
+        let preset = track_ref
+            .and_then(|t| t.instrument)
+            .and_then(|id| self.project.instrument(id));
+        (
+            preset.map(|i| i.kind).unwrap_or(InstrumentKind::SineSynth),
+            preset.map(|i| i.gain).unwrap_or(0.35),
+        )
+    }
+
+    fn sync_mixer_levels(&self) {
+        let levels: Vec<(f32, bool)> = self
+            .project
+            .tracks
+            .iter()
+            .map(|t| (t.volume, t.muted))
+            .collect();
+        self.audio
+            .sync_levels(&levels, self.project.master_volume);
+    }
+
+    fn handle_live_note_on(&mut self, note: u8, velocity: u8) {
+        note_glow_on(&mut self.note_glow, note);
+        let track = self.live_target_track();
+        let (kind, gain) = self.track_instrument(track);
+        let vel = (velocity as f32 / 127.0).max(0.2);
+        self.audio.live_note_on(track, note, vel, kind, gain);
+
+        let track_name = self
+            .project
+            .tracks
+            .get(track)
+            .map(|t| t.name.as_str())
+            .unwrap_or("?");
+        self.status_message = format!(
+            "♪ {} vel {velocity} → {track_name}",
+            midi_note_label(note)
+        );
+
+        if self.map_pads_to_session {
+            if let Some(coord) = PadCoord::from_note(note) {
+                self.handle_pad_coord(coord);
+            }
+        }
+    }
+
+    fn handle_live_note_off(&mut self, note: u8) {
+        note_glow_off(&mut self.note_glow, note);
+        let track = self.live_target_track();
+        self.audio.live_note_off(track, note);
+    }
+
+    fn handle_controller_events(&mut self) {
+        let events = self.controller.poll();
+        for ev in events {
+            match ev {
+                ControllerEvent::NoteOn {
+                    note, velocity, ..
+                } => {
+                    self.handle_live_note_on(note, velocity);
+                }
+                ControllerEvent::NoteOff { note, .. } => {
+                    self.handle_live_note_off(note);
+                }
+                ControllerEvent::ControlChange {
+                    controller,
+                    value,
+                    ..
+                } => {
+                    // CC7 → selected track volume (basic DAW convention).
+                    if controller == 7 {
+                        let track = self.live_target_track();
+                        if let Some(t) = self.project.tracks.get_mut(track) {
+                            t.volume = value as f32 / 127.0;
+                        }
+                    }
+                }
+                ControllerEvent::Connected => {
+                    let name = self.controller.port_name().unwrap_or("MIDI");
+                    self.status_message = format!("MIDI controller connected ({name})");
+                }
+                ControllerEvent::Disconnected => {
+                    self.audio.live_all_notes_off();
+                    self.status_message = "MIDI controller disconnected".into();
+                }
+            }
+        }
+    }
+
+    fn connect_controller(&mut self) {
+        self.midi.refresh();
+        let index = self
+            .midi_input_index
+            .or_else(|| self.midi.default_input_index(None));
+        let Some(index) = index else {
+            self.status_message = "No MIDI inputs — plug in a controller and Refresh.".into();
+            return;
+        };
+        self.midi_input_index = Some(index);
+
+        let result = if let Some(name) = self.midi.input_name(index).map(|s| s.to_string()) {
+            self.controller.connect_name(&name)
+        } else {
+            self.controller.connect_index(index)
+        };
+
+        match result {
+            Ok(()) => {
+                let name = self.controller.port_name().unwrap_or("MIDI").to_string();
+                let warn = if name.to_lowercase().contains("mcu")
+                    || name.to_lowercase().contains("hui")
+                {
+                    " — warning: MCU/HUI won’t play keys; pick “Minilab3 MIDI”"
+                } else {
+                    ""
+                };
+                self.status_message = format!("MIDI connected: {name}{warn}");
+            }
+            Err(e) => {
+                self.status_message = format!("MIDI connect failed: {e}");
+            }
         }
     }
 
@@ -317,25 +593,56 @@ impl NeonSignalApp {
     }
 }
 
+fn midi_note_label(note: u8) -> String {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    let name = NAMES[(note % 12) as usize];
+    let octave = (note as i16 / 12) - 1;
+    format!("{name}{octave}")
+}
+
 impl eframe::App for NeonSignalApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.handle_controller_events();
         self.handle_push_events();
+        self.handle_computer_keyboard(ctx);
+        self.sync_mixer_levels();
+
+        let dt = ctx.input(|i| i.stable_dt).clamp(1.0 / 120.0, 0.05);
+        tick_note_glow(&mut self.note_glow, dt);
 
         if self.project.transport == TransportState::Playing
             || self.project.transport == TransportState::Recording
+            || self.controller.is_connected()
+            || self.show_levels
+            || self.view == AppView::Teach
+            || self.note_glow.iter().any(|g| *g > 0.01)
         {
+            // Keep meters / piano glow / live MIDI animating smoothly.
             ctx.request_repaint();
         }
 
         egui::TopBottomPanel::top("transport").show(ctx, |ui| {
             let action = draw_transport(ui, &mut self.project);
             self.apply_transport(action);
+            ui.add_space(2.0);
+            if draw_view_switcher(ui, &mut self.view) {
+                self.status_message = format!("View → {}", self.view.label());
+            }
         });
 
+        // Bottom stack (first = bottommost): status → levels → neon piano
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label(&self.status_message);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("⚙ Settings").clicked() {
+                        self.settings.open = true;
+                    }
+
+                    ui.separator();
+
                     let audio_label = match self.audio.status() {
                         EngineStatus::Running => "Audio: Running",
                         EngineStatus::Stub => "Audio: Stub",
@@ -345,29 +652,22 @@ impl eframe::App for NeonSignalApp {
 
                     ui.separator();
 
-                    let connected = match &self.push {
-                        PushBackend::Stub(s) => s.is_connected(),
-                        PushBackend::Midir(m) => m.is_connected(),
+                    let midi_status = if let Some(name) = self.controller.port_name() {
+                        format!("MIDI: {name}")
+                    } else {
+                        "MIDI: Off".into()
                     };
                     ui.label(
-                        egui::RichText::new(self.push.label()).color(if connected {
+                        egui::RichText::new(midi_status).color(if self.controller.is_connected() {
                             BRAND_PURPLE_EGUI
                         } else {
                             egui::Color32::GRAY
                         }),
                     );
 
-                    if connected {
-                        if ui.button("Disconnect").clicked() {
-                            self.push.as_device().disconnect();
-                            self.push = PushBackend::Stub(PushStub::new(PushModel::Push2));
-                            self.status_message = "Push disconnected".into();
-                        }
-                    } else if ui.button("Connect").clicked() {
-                        self.connect_push();
-                    }
-
                     ui.separator();
+                    ui.checkbox(&mut self.show_levels, "Levels");
+                    ui.checkbox(&mut self.show_midi_editor, "MIDI");
                     if ui.button("Export JSON").clicked() {
                         let path = std::env::temp_dir().join("neon-signal-demo.nsrshare.json");
                         match nsr_collab::export_project(&self.project, &path) {
@@ -379,12 +679,43 @@ impl eframe::App for NeonSignalApp {
                             }
                         }
                     }
-                    ui.checkbox(&mut self.show_midi_editor, "MIDI");
-                    ui.checkbox(&mut self.show_virtual_push, "Pads");
-                    ui.checkbox(&mut self.show_teach, "Teach");
                 });
             });
         });
+
+        let push_connected = match &self.push {
+            PushBackend::Stub(s) => s.is_connected(),
+            PushBackend::Midir(m) => m.is_connected(),
+        };
+        let push_label = self.push.label();
+        let settings_action = draw_settings(
+            ctx,
+            &mut self.settings,
+            SettingsView {
+                audio_status: self.audio.status(),
+                sample_rate: self.audio.sample_rate(),
+                buffer_frames: self.audio.buffer_frames(),
+                latency_ms: self.audio.latency_ms(),
+                midi: &self.midi,
+                midi_input_index: self.midi_input_index,
+                controller_name: self.controller.port_name(),
+                map_pads_to_session: &mut self.map_pads_to_session,
+                push_label,
+                push_connected,
+                show_midi_editor: &mut self.show_midi_editor,
+                show_virtual_push: &mut self.show_virtual_push,
+                show_teach: &mut self.show_teach,
+            },
+        );
+        self.apply_midi_port_action(settings_action.midi);
+        if settings_action.push_connect {
+            self.connect_push();
+        }
+        if settings_action.push_disconnect {
+            self.push.as_device().disconnect();
+            self.push = PushBackend::Stub(PushStub::new(PushModel::Push2));
+            self.status_message = "Push disconnected".into();
+        }
 
         let mut pad_press = None;
         let mut stub_simulate = None;
@@ -542,49 +873,125 @@ impl eframe::App for NeonSignalApp {
                     }
                 }
 
-                if self.show_teach {
-                    ui.add_space(12.0);
-                    ui.separator();
-                    draw_teach_mode(ui, &mut self.teach);
-                }
             });
 
+        // Bottom stack above status: levels, then neon piano (egui stacks later panels higher).
+        if self.show_levels {
+            let meters = self.audio.meter_snapshot();
+            egui::TopBottomPanel::bottom("levels")
+                .default_height(200.0)
+                .resizable(true)
+                .show(ctx, |ui| {
+                    egui::ScrollArea::horizontal().show(ui, |ui| {
+                        if let Some(i) =
+                            draw_levels(ui, &mut self.project, self.selected_track, &meters)
+                        {
+                            self.selected_track = i;
+                        }
+                    });
+                });
+        }
+
+        if self.view == AppView::Teach || self.view == AppView::Session {
+            egui::TopBottomPanel::bottom("piano_overlay")
+                .exact_height(if self.view == AppView::Teach {
+                    148.0
+                } else {
+                    128.0
+                })
+                .show(ctx, |ui| {
+                    let held = draw_piano_overlay(ui, &self.note_glow);
+                    match (self.piano_pointer_note, held) {
+                        (None, Some(note)) => {
+                            self.handle_live_note_on(note, 100);
+                            self.piano_pointer_note = Some(note);
+                        }
+                        (Some(prev), Some(note)) if prev != note => {
+                            self.handle_live_note_off(prev);
+                            self.handle_live_note_on(note, 100);
+                            self.piano_pointer_note = Some(note);
+                        }
+                        (Some(prev), None) => {
+                            self.handle_live_note_off(prev);
+                            self.piano_pointer_note = None;
+                        }
+                        _ => {}
+                    }
+                });
+        } else if let Some(prev) = self.piano_pointer_note.take() {
+            self.handle_live_note_off(prev);
+        }
+
         egui::CentralPanel::default().show(ctx, |ui| {
-            if let Some(action) = draw_session_view(ui, &mut self.project) {
-                match action {
-                    SessionAction::Launch(SessionLaunch::Clip { track, scene }) => {
-                        self.on_clip_launch(track, scene);
-                    }
-                    SessionAction::Launch(SessionLaunch::Scene { scene }) => {
-                        self.on_scene_launch(scene);
-                    }
-                    SessionAction::Select { track, scene } => {
-                        self.selected_track = track;
-                        self.selected_clip = Some((track, scene));
-                        self.show_midi_editor = true;
-                        self.status_message =
-                            format!("Editing clip — track {}, scene {}", track + 1, scene + 1);
-                    }
-                    SessionAction::CreateAndSelect { track, scene } => {
-                        let name = self.project.tracks[track].name.clone();
-                        match self.project.ensure_midi_clip(
-                            track,
-                            scene,
-                            format!("{name} Clip"),
-                        ) {
-                            Ok(()) => {
+            match self.view {
+                AppView::Session => {
+                    if let Some(action) = draw_session_view(ui, &mut self.project) {
+                        match action {
+                            SessionAction::Launch(SessionLaunch::Clip { track, scene }) => {
+                                self.on_clip_launch(track, scene);
+                            }
+                            SessionAction::Launch(SessionLaunch::Scene { scene }) => {
+                                self.on_scene_launch(scene);
+                            }
+                            SessionAction::Select { track, scene } => {
                                 self.selected_track = track;
                                 self.selected_clip = Some((track, scene));
                                 self.show_midi_editor = true;
                                 self.status_message = format!(
-                                    "Created MIDI clip — track {}, scene {}",
+                                    "Editing clip — track {}, scene {}",
                                     track + 1,
                                     scene + 1
                                 );
                             }
-                            Err(e) => {
-                                self.status_message = format!("Create clip failed: {e}");
+                            SessionAction::CreateAndSelect { track, scene } => {
+                                let name = self.project.tracks[track].name.clone();
+                                match self.project.ensure_midi_clip(
+                                    track,
+                                    scene,
+                                    format!("{name} Clip"),
+                                ) {
+                                    Ok(()) => {
+                                        self.selected_track = track;
+                                        self.selected_clip = Some((track, scene));
+                                        self.show_midi_editor = true;
+                                        self.status_message = format!(
+                                            "Created MIDI clip — track {}, scene {}",
+                                            track + 1,
+                                            scene + 1
+                                        );
+                                    }
+                                    Err(e) => {
+                                        self.status_message = format!("Create clip failed: {e}");
+                                    }
+                                }
                             }
+                        }
+                    }
+                }
+                AppView::Arrangement => {
+                    draw_arrangement_view(ui, &mut self.project);
+                }
+                AppView::Teach => {
+                    draw_teach_mode(ui, &mut self.teach);
+                }
+                AppView::Generate => {
+                    let action = draw_generate_view(
+                        ui,
+                        &mut self.project,
+                        self.selected_track,
+                        &mut self.generate_preset,
+                    );
+                    if action.apply {
+                        match apply_generate(
+                            &mut self.project,
+                            self.selected_track,
+                            self.generate_preset,
+                        ) {
+                            Ok(msg) => {
+                                self.status_message = msg;
+                                self.view = AppView::Session;
+                            }
+                            Err(e) => self.status_message = format!("Generate failed: {e}"),
                         }
                     }
                 }

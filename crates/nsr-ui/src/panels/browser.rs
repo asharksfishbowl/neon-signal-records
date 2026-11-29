@@ -27,11 +27,11 @@ pub fn draw_browser(
     let mut action = BrowserAction::default();
 
     ui.label(RichText::new("Browser").strong().color(BRAND_PURPLE_EGUI));
-    ui.label(RichText::new("Preset instruments").small().weak());
+    ui.label(RichText::new("Keys · Brass · Strings · Wind · Percussion").small().weak());
     ui.add_space(4.0);
 
     egui::ScrollArea::vertical()
-        .max_height(160.0)
+        .max_height(220.0)
         .show(ui, |ui| {
             let mut last_cat = String::new();
             for (i, inst) in project.instruments.iter().enumerate() {
@@ -40,14 +40,12 @@ pub fn draw_browser(
                     ui.label(RichText::new(&inst.category).small().strong());
                     last_cat = inst.category.clone();
                 }
-                let kind = match inst.kind {
-                    InstrumentKind::SineSynth => "sine",
-                    InstrumentKind::SawSynth => "saw",
-                    InstrumentKind::SamplerStub => "smp",
-                };
                 let selected_here = *selected == Some(i);
                 if ui
-                    .selectable_label(selected_here, format!("{}  [{}]", inst.name, kind))
+                    .selectable_label(
+                        selected_here,
+                        format!("{}  [{}]", inst.name, inst.kind.short()),
+                    )
                     .clicked()
                 {
                     *selected = Some(i);
@@ -64,15 +62,24 @@ pub fn draw_browser(
                 .hint_text("Name"),
         );
         egui::ComboBox::from_id_salt("new_inst_kind")
-            .selected_text(match *new_kind {
-                InstrumentKind::SineSynth => "Sine",
-                InstrumentKind::SawSynth => "Saw",
-                InstrumentKind::SamplerStub => "Sampler",
-            })
+            .selected_text(new_kind.label())
             .show_ui(ui, |ui| {
-                ui.selectable_value(new_kind, InstrumentKind::SineSynth, "Sine");
-                ui.selectable_value(new_kind, InstrumentKind::SawSynth, "Saw");
-                ui.selectable_value(new_kind, InstrumentKind::SamplerStub, "Sampler");
+                for kind in [
+                    InstrumentKind::GrandPiano,
+                    InstrumentKind::ElectricPiano,
+                    InstrumentKind::Organ,
+                    InstrumentKind::Clav,
+                    InstrumentKind::Brass,
+                    InstrumentKind::Strings,
+                    InstrumentKind::WindFlute,
+                    InstrumentKind::WindReed,
+                    InstrumentKind::SamplerStub,
+                    InstrumentKind::PercussionTuned,
+                    InstrumentKind::SineSynth,
+                    InstrumentKind::SawSynth,
+                ] {
+                    ui.selectable_value(new_kind, kind, kind.label());
+                }
             });
     });
     if ui.button("+ Add instrument").clicked() {
@@ -86,17 +93,13 @@ pub fn draw_browser(
         new_name.clear();
     }
 
-    if let Some(i) = *selected {
-        if i < project.instruments.len() && selected_track < project.tracks.len() {
-            let name = project.instruments[i].name.clone();
-            if ui
-                .button(format!("Assign “{name}” → track"))
-                .on_hover_text("Assign selected instrument to the selected track")
-                .clicked()
-            {
-                action.assign_to_track = Some(i);
-            }
-        }
+    ui.add_space(4.0);
+    if ui
+        .add_enabled(selected.is_some(), egui::Button::new("Assign to track"))
+        .clicked()
+    {
+        action.assign_to_track = *selected;
+        let _ = selected_track;
     }
 
     action

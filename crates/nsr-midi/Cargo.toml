@@ -1,6 +1,6 @@
 [package]
 name = "nsr-midi"
-description = "Neon Signal Records MIDI I/O and Push 2/3 device layer stubs"
+description = "Neon Signal Records native MIDI I/O (any controller) and Push 2/3 adapters"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

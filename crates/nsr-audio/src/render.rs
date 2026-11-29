@@ -53,7 +53,7 @@ pub fn render_progression(
     let tracks = project.tracks.len().max(1);
     let mut clock = TransportClock::new(project.tempo_bpm, sample_rate);
     let mut sequencer = SessionSequencer::new(tracks, sample_rate);
-    let mixer = Mixer::new(tracks);
+    let mut mixer = Mixer::new(tracks);
     let mut scratch = vec![0.0f32; tracks];
     let mut pcm = Vec::new();
 
@@ -92,7 +92,7 @@ pub fn render_progression(
             clock.advance(1);
             scratch.fill(0.0);
             sequencer.process_tracks(clock.beat_position, &mut scratch);
-            let (l, _r) = mixer.mix_mono(&scratch);
+            let (l, _r) = mixer.mix_mono(&mut scratch);
 
             // Short edge fades so scene cuts aren't clicks.
             let into = clock.beat_position - scene_start;

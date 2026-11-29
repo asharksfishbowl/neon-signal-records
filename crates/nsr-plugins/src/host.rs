@@ -2,7 +2,7 @@ use nsr_core::{PluginDescriptor, PluginSlot};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{DspPlugin, GainPlugin, SimpleDelay, SoftClip};
+use crate::{DspPlugin, GainPlugin, SimpleChorus, SimpleDelay, SimpleReverb, SoftClip};
 
 #[derive(Debug, Error)]
 pub enum PluginHostError {
@@ -64,7 +64,13 @@ impl PluginHost {
     }
 
     pub fn available(&self) -> Vec<&'static str> {
-        vec!["NSR Gain", "NSR Soft Clip", "NSR Delay"]
+        vec![
+            "NSR Gain",
+            "NSR Soft Clip",
+            "NSR Delay",
+            "NSR Reverb",
+            "NSR Chorus",
+        ]
     }
 
     pub fn load(&mut self, name: &str) -> Result<usize, PluginHostError> {
@@ -72,6 +78,8 @@ impl PluginHost {
             "NSR Gain" => Box::new(GainPlugin::new()),
             "NSR Soft Clip" => Box::new(SoftClip::new()),
             "NSR Delay" => Box::new(SimpleDelay::new(self.sample_rate)),
+            "NSR Reverb" => Box::new(SimpleReverb::new(self.sample_rate)),
+            "NSR Chorus" => Box::new(SimpleChorus::new(self.sample_rate)),
             other => return Err(PluginHostError::Unknown(other.into())),
         };
         self.instances.push(plugin);

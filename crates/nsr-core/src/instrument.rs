@@ -17,12 +17,66 @@ impl Default for InstrumentId {
     }
 }
 
-/// Built-in instrument families for the starter.
+/// Built-in instrument families / section engines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InstrumentKind {
     SineSynth,
     SawSynth,
     SamplerStub,
+    /// Additive polyphonic grand piano (procedural).
+    GrandPiano,
+    /// Soft Rhodes-ish electric piano.
+    ElectricPiano,
+    /// Hammond-ish drawbar organ.
+    Organ,
+    /// Bright clavinet / pluck keys.
+    Clav,
+    /// Brass section (trumpet / horns ensemble).
+    Brass,
+    /// String section (pads / ensemble).
+    Strings,
+    /// Flute / open wind.
+    WindFlute,
+    /// Clarinet / reed wind.
+    WindReed,
+    /// Tuned percussion (timpani / tom-ish).
+    PercussionTuned,
+}
+
+impl InstrumentKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SineSynth => "Sine",
+            Self::SawSynth => "Saw",
+            Self::SamplerStub => "Drum Hit",
+            Self::GrandPiano => "Grand Piano",
+            Self::ElectricPiano => "Electric Piano",
+            Self::Organ => "Organ",
+            Self::Clav => "Clav",
+            Self::Brass => "Brass",
+            Self::Strings => "Strings",
+            Self::WindFlute => "Flute",
+            Self::WindReed => "Reed",
+            Self::PercussionTuned => "Tuned Perc",
+        }
+    }
+
+    pub fn short(self) -> &'static str {
+        match self {
+            Self::SineSynth => "sine",
+            Self::SawSynth => "saw",
+            Self::SamplerStub => "hit",
+            Self::GrandPiano => "piano",
+            Self::ElectricPiano => "ep",
+            Self::Organ => "org",
+            Self::Clav => "clav",
+            Self::Brass => "brass",
+            Self::Strings => "str",
+            Self::WindFlute => "flt",
+            Self::WindReed => "reed",
+            Self::PercussionTuned => "timp",
+        }
+    }
 }
 
 /// A browser-facing instrument preset.
@@ -37,45 +91,101 @@ pub struct InstrumentPreset {
 }
 
 impl InstrumentPreset {
-    pub fn sine(name: impl Into<String>) -> Self {
+    fn make(
+        name: impl Into<String>,
+        kind: InstrumentKind,
+        category: impl Into<String>,
+        gain: f32,
+    ) -> Self {
         Self {
             id: InstrumentId::new(),
             name: name.into(),
-            kind: InstrumentKind::SineSynth,
-            category: "Synths".into(),
-            gain: 0.35,
+            kind,
+            category: category.into(),
+            gain,
         }
+    }
+
+    pub fn sine(name: impl Into<String>) -> Self {
+        Self::make(name, InstrumentKind::SineSynth, "Synths", 0.35)
     }
 
     pub fn saw(name: impl Into<String>) -> Self {
-        Self {
-            id: InstrumentId::new(),
-            name: name.into(),
-            kind: InstrumentKind::SawSynth,
-            category: "Synths".into(),
-            gain: 0.28,
-        }
+        Self::make(name, InstrumentKind::SawSynth, "Synths", 0.28)
     }
 
     pub fn sampler_stub(name: impl Into<String>) -> Self {
-        Self {
-            id: InstrumentId::new(),
-            name: name.into(),
-            kind: InstrumentKind::SamplerStub,
-            category: "Drums".into(),
-            gain: 0.5,
-        }
+        Self::make(name, InstrumentKind::SamplerStub, "Percussion", 0.5)
     }
 
-    /// Factory presets shipped with Neon Signal Records.
+    pub fn grand_piano(name: impl Into<String>) -> Self {
+        Self::make(name, InstrumentKind::GrandPiano, "Keys", 0.55)
+    }
+
+    pub fn electric_piano(name: impl Into<String>) -> Self {
+        Self::make(name, InstrumentKind::ElectricPiano, "Keys", 0.45)
+    }
+
+    pub fn organ(name: impl Into<String>) -> Self {
+        Self::make(name, InstrumentKind::Organ, "Keys", 0.4)
+    }
+
+    pub fn clav(name: impl Into<String>) -> Self {
+        Self::make(name, InstrumentKind::Clav, "Keys", 0.42)
+    }
+
+    pub fn brass(name: impl Into<String>) -> Self {
+        Self::make(name, InstrumentKind::Brass, "Brass", 0.4)
+    }
+
+    pub fn strings(name: impl Into<String>) -> Self {
+        Self::make(name, InstrumentKind::Strings, "Strings", 0.38)
+    }
+
+    pub fn flute(name: impl Into<String>) -> Self {
+        Self::make(name, InstrumentKind::WindFlute, "Wind", 0.36)
+    }
+
+    pub fn reed(name: impl Into<String>) -> Self {
+        Self::make(name, InstrumentKind::WindReed, "Wind", 0.38)
+    }
+
+    pub fn perc_tuned(name: impl Into<String>) -> Self {
+        Self::make(name, InstrumentKind::PercussionTuned, "Percussion", 0.48)
+    }
+
+    /// Factory presets shipped with Neon Signal Records — grouped by section.
     pub fn factory_bank() -> Vec<Self> {
         vec![
+            // Keys
+            Self::grand_piano("Grand Piano"),
+            Self::electric_piano("Neon Rhodes"),
+            Self::organ("Signal Organ"),
+            Self::clav("Clav Pulse"),
+            // Brass
+            Self::brass("Brass Section"),
+            Self::brass("Neon Trumpet"),
+            Self::brass("Warm Horns"),
+            // Strings
+            Self::strings("String Section"),
+            Self::strings("Velvet Ensemble"),
+            Self::strings("Cinema Strings"),
+            // Wind
+            Self::flute("Concert Flute"),
+            Self::flute("Airy Wind"),
+            Self::reed("Clarinet Soft"),
+            Self::reed("Reed Ensemble"),
+            // Percussion
+            Self::sampler_stub("Kick Stub"),
+            Self::sampler_stub("Snare Stub"),
+            Self::sampler_stub("Hat Stub"),
+            Self::perc_tuned("Timpani"),
+            Self::perc_tuned("Deep Tom"),
+            // Synths (legacy / utility)
             Self::sine("Neon Pad"),
             Self::saw("Signal Lead"),
             Self::saw("Sunset Bass"),
             Self::sine("Glow Bell"),
-            Self::sampler_stub("Kick Stub"),
-            Self::sampler_stub("Snare Stub"),
         ]
     }
 }

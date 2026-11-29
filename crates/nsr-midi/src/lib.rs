@@ -1,11 +1,13 @@
-//! Neon Signal Records — MIDI I/O and Ableton Push 2/3 protocol adapter stubs.
+//! Neon Signal Records — native MIDI I/O (midir) and Ableton Push 2/3 adapters.
 //!
-//! Clean-room device layer: trait + stub + midir backend. No proprietary firmware.
+//! Generic controllers + clean-room Push layer. No Web MIDI; no proprietary firmware.
 
+mod controller;
 mod port;
 mod push;
 mod push_midir;
 
+pub use controller::{ControllerEvent, MidiController};
 pub use port::{MidiError, MidiHub, MidiPortInfo};
 pub use push::{
     PadColor, PadCoord, PushDevice, PushEvent, PushModel, PushStub, PUSH_GRID_SIZE,

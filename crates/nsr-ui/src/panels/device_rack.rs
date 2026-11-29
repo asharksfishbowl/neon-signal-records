@@ -59,10 +59,15 @@ pub fn draw_device_rack(
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.label("Volume");
-        ui.add(egui::Slider::new(&mut track.volume, 0.0..=1.0));
+        ui.add(egui::Slider::new(&mut track.volume, 0.0..=1.0).show_value(true));
         ui.checkbox(&mut track.muted, "Mute");
         ui.checkbox(&mut track.armed, "Arm");
     });
+    ui.label(
+        RichText::new("Faders also in the Levels strip (synced to audio).")
+            .small()
+            .weak(),
+    );
 
     ui.add_space(8.0);
     ui.label(RichText::new("Plugins").small().strong());
@@ -87,16 +92,28 @@ pub fn draw_device_rack(
     }
 
     ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        for name in host.available() {
-            if ui.button(format!("+ {name}")).clicked() {
-                if let Ok(_) = host.load(name) {
-                    use nsr_core::{PluginDescriptor, PluginSlot};
-                    track
-                        .device_rack
-                        .push(PluginSlot::new(PluginDescriptor::neon(name, "effect")));
-                }
+    ui.label(RichText::new("Add effect").small().weak());
+    for name in host.available() {
+        if ui.button(format!("+ {name}")).clicked() {
+            if host.load(name).is_ok() {
+                use nsr_core::{PluginDescriptor, PluginSlot};
+                let mut slot = PluginSlot::new(PluginDescriptor::neon(name, "effect"));
+                slot.params = match name {
+                    "NSR Reverb" => vec![("Mix".into(), 0.28), ("Size".into(), 0.55)],
+                    "NSR Chorus" => {
+                        vec![
+                            ("Mix".into(), 0.35),
+                            ("Depth".into(), 0.45),
+                            ("Rate".into(), 0.35),
+                        ]
+                    }
+                    "NSR Delay" => vec![("Mix".into(), 0.25), ("Feedback".into(), 0.35)],
+                    "NSR Soft Clip" => vec![("Drive".into(), 0.25), ("Mix".into(), 1.0)],
+                    "NSR Gain" => vec![("Gain".into(), 1.0)],
+                    _ => slot.params,
+                };
+                track.device_rack.push(slot);
             }
         }
-    });
+    }
 }
