@@ -13,9 +13,12 @@ mod record;
 mod render;
 mod section;
 mod sequencer;
+mod sf_piano;
 
 pub use clock::TransportClock;
-pub use engine::{AudioEngine, AudioError, ClipLaunch, EngineStatus};
+pub use engine::{
+    list_output_devices, AudioDeviceInfo, AudioEngine, AudioError, ClipLaunch, EngineStatus,
+};
 pub use instruments::{SawVoice, SineVoice, Voice};
 pub use live::{LivePlay, LiveTrackVoice};
 pub use mixer::{MeterLevels, Mixer};
@@ -26,3 +29,4 @@ pub use render::{
 };
 pub use section::{SectionPoly, SectionVoice};
 pub use sequencer::{SessionSequencer, TrackClipPlayer};
+pub use sf_piano::SampledPiano;

@@ -31,15 +31,15 @@ fn default_lessons() -> Vec<LessonStep> {
         },
         LessonStep {
             title: "Play the glowing keys".into(),
-            body: "Use your MiniLab or the A–K computer keys. Each note paints the piano overlay in synthwave cyan / magenta / sunset. That’s your teach mirror.".into(),
+            body: "Live keys (MiniLab / A–K) and playing clips both light the neon piano. Launch a scene, watch the track paint cyan / magenta / sunset as each step fires.".into(),
         },
         LessonStep {
             title: "Launch a clip".into(),
-            body: "Switch to Session, click a colored clip to start it. One clip per track. Use ▶ on the left to fire a whole scene.".into(),
+            body: "Switch to Session, click a colored clip to start it. One clip per track. Use ▶ on the left to fire a whole scene — Teach mirrors whatever the track is playing.".into(),
         },
         LessonStep {
             title: "Generate a progression".into(),
-            body: "Open the Generate view, pick Am→F→C→G (or Neon Drive), hit Generate onto your Piano track, then Play and follow along on the keys.".into(),
+            body: "Open Generate, pick a key + scale (or Random in key), hit Generate onto your Piano track, Play a scene, and follow the glowing keys.".into(),
         },
         LessonStep {
             title: "Levels & tone".into(),

@@ -199,3 +199,30 @@ pub fn note_glow_off(glow: &mut [f32; 128], note: u8) {
         *g = (*g * 0.55).max(0.35);
     }
 }
+
+/// Current step index for a playing clip (matches sequencer math).
+pub fn clip_step_at(beat_position: f64, length_beats: f32, step_count: usize) -> Option<usize> {
+    if step_count == 0 || length_beats <= 0.0 {
+        return None;
+    }
+    let len = length_beats as f64;
+    let local = beat_position.rem_euclid(len);
+    Some(((local / len) * step_count as f64).floor() as usize % step_count)
+}
+
+/// Light keys for notes currently sounding from playing session clips.
+pub fn glow_from_clip_notes(
+    glow: &mut [f32; 128],
+    beat_position: f64,
+    clips: impl Iterator<Item = (f32, Vec<u8>)>,
+) {
+    for (length_beats, notes) in clips {
+        let Some(step) = clip_step_at(beat_position, length_beats, notes.len()) else {
+            continue;
+        };
+        let note = notes[step];
+        if note != 0 {
+            note_glow_on(glow, note);
+        }
+    }
+}

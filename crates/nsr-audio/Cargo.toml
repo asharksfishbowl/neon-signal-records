@@ -11,3 +11,4 @@ cpal = { workspace = true }
 parking_lot = { workspace = true }
 thiserror = { workspace = true }
 log = { workspace = true }
+oxisynth = { workspace = true }

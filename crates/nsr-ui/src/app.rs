@@ -1,5 +1,7 @@
 use eframe::egui;
-use nsr_audio::{AudioEngine, ClipLaunch, EngineStatus};
+use nsr_audio::{
+    list_output_devices, AudioDeviceInfo, AudioEngine, ClipLaunch, EngineStatus,
+};
 use nsr_core::{ClipKind, InstrumentKind, Project, TransportState};
 use nsr_midi::{
     ControllerEvent, MidiController, MidiHub, PadColor, PadCoord, PushDevice, PushEvent,
@@ -8,11 +10,12 @@ use nsr_midi::{
 use nsr_plugins::PluginHost;
 
 use crate::panels::{
-    apply_generate, draw_arrangement_view, draw_browser, draw_device_rack, draw_generate_view,
-    draw_levels, draw_midi_editor, draw_piano_overlay, draw_session_view, draw_settings,
-    draw_teach_mode, draw_transport, draw_view_switcher, draw_virtual_push, note_glow_off,
-    note_glow_on, tick_note_glow, AppView, GeneratePreset, MidiPortAction, SessionAction,
-    SessionLaunch, SettingsState, SettingsView, TeachState, TransportAction,
+    apply_generate, clip_step_at, draw_arrangement_view, draw_browser, draw_device_rack,
+    draw_generate_view, draw_levels, draw_midi_editor, draw_piano_overlay, draw_session_view,
+    draw_settings, draw_teach_mode, draw_transport, draw_view_switcher, draw_virtual_push,
+    glow_from_clip_notes, note_glow_off, note_glow_on, tick_note_glow, AppView, GenerateState,
+    MidiPortAction, SessionAction, SessionLaunch, SettingsState, SettingsView, TeachState,
+    TransportAction,
 };
 use crate::theme::{neon_visuals, BRAND_PURPLE_EGUI};
 
@@ -50,6 +53,8 @@ impl PushBackend {
 pub struct NeonSignalApp {
     project: Project,
     audio: AudioEngine,
+    /// Cached Core Audio outputs (auto-scanned; Rescan in Settings → Audio).
+    audio_devices: Vec<AudioDeviceInfo>,
     push: PushBackend,
     /// Scanned MIDI ports (refreshed from UI).
     midi: MidiHub,
@@ -74,7 +79,7 @@ pub struct NeonSignalApp {
     note_glow: [f32; 128],
     /// Mouse-held key on the neon piano overlay.
     piano_pointer_note: Option<u8>,
-    generate_preset: GeneratePreset,
+    generate: GenerateState,
     settings: SettingsState,
     new_track_name: String,
     new_instrument_name: String,
@@ -90,6 +95,7 @@ impl NeonSignalApp {
         let tracks = project.tracks.len();
         let audio = AudioEngine::start_or_stub(tracks);
         let sample_rate = audio.sample_rate();
+        let audio_devices = list_output_devices();
 
         let midi = MidiHub::scan_or_empty();
         let mut midi_input_index = midi.default_input_index(None);
@@ -103,6 +109,13 @@ impl NeonSignalApp {
         let mut controller = MidiController::new();
         let mut status_message =
             "Ready — play MiniLab keys, or A–K on the computer keyboard.".to_string();
+        // AudioEngine::start_or_stub already tried to load/fetch FluidR3.
+        let piano_status = audio.sampled_piano_status();
+        if audio.sampled_piano_ready() {
+            status_message = format!("{status_message} · {piano_status}");
+        } else {
+            status_message = format!("{status_message} · Piano: {piano_status}");
+        }
 
         // Auto-connect the best playable port (e.g. "Minilab3 MIDI", not MCU/HUI).
         if let Some(port) = midi.best_playable_input() {
@@ -111,8 +124,13 @@ impl NeonSignalApp {
             match controller.connect_name(&name) {
                 Ok(()) => {
                     midi_input_index = Some(index);
+                    let piano = if audio.sampled_piano_ready() {
+                        " · Sampled grand ready"
+                    } else {
+                        ""
+                    };
                     status_message = format!(
-                        "MIDI auto-connected: {name} — play keys (or A–K on the computer keyboard)"
+                        "MIDI auto-connected: {name} — play keys{piano}"
                     );
                 }
                 Err(e) => {
@@ -131,6 +149,7 @@ impl NeonSignalApp {
         Self {
             project,
             audio,
+            audio_devices,
             push: PushBackend::Stub(PushStub::new(PushModel::Push2)),
             midi,
             controller,
@@ -148,7 +167,7 @@ impl NeonSignalApp {
             view: AppView::Session,
             note_glow: [0.0; 128],
             piano_pointer_note: None,
-            generate_preset: GeneratePreset::AmFCG,
+            generate: GenerateState::default(),
             settings: SettingsState::default(),
             new_track_name: String::new(),
             new_instrument_name: String::new(),
@@ -383,22 +402,50 @@ impl NeonSignalApp {
         )
     }
 
-    fn sync_mixer_levels(&self) {
-        let levels: Vec<(f32, bool)> = self
+    fn sync_mixer_levels(&mut self) {
+        let levels: Vec<(f32, bool, f32)> = self
             .project
             .tracks
             .iter()
-            .map(|t| (t.volume, t.muted))
+            .map(|t| (t.volume, t.muted, t.controls.pan))
             .collect();
         self.audio
             .sync_levels(&levels, self.project.master_volume);
+
+        // Instrument dials → sampled piano / SF bus (selected track's Device Rack).
+        let track = self
+            .selected_track
+            .min(self.project.tracks.len().saturating_sub(1));
+        if let Some(t) = self.project.tracks.get(track) {
+            let c = &t.controls;
+            self.audio.sync_tone(
+                track,
+                c.attack,
+                c.hardness,
+                c.brightness,
+                c.release,
+                c.cutoff,
+                c.resonance,
+                c.tone_gain,
+                c.pan,
+            );
+        }
     }
 
     fn handle_live_note_on(&mut self, note: u8, velocity: u8) {
         note_glow_on(&mut self.note_glow, note);
         let track = self.live_target_track();
         let (kind, gain) = self.track_instrument(track);
-        let vel = (velocity as f32 / 127.0).max(0.2);
+        let ctrl = self
+            .project
+            .tracks
+            .get(track)
+            .map(|t| t.controls.clone())
+            .unwrap_or_default();
+        let vel = ((velocity as f32 / 127.0).max(0.2)
+            * (0.55 + ctrl.hardness * 0.45)
+            * ctrl.tone_gain.clamp(0.2, 1.5))
+        .clamp(0.05, 1.0);
         self.audio.live_note_on(track, note, vel, kind, gain);
 
         let track_name = self
@@ -553,6 +600,42 @@ impl NeonSignalApp {
         cells
     }
 
+    /// Mirror sequencer steps onto the neon piano so Teach shows clip playback.
+    fn sync_clip_note_glow(&mut self) {
+        if self.project.transport != TransportState::Playing
+            && self.project.transport != TransportState::Recording
+        {
+            return;
+        }
+        let beat = self.audio.beat_position();
+        let clips = self.playing_cells().into_iter().filter_map(|(t, s)| {
+            let clip = self.project.tracks.get(t)?.clips.get(s)?;
+            if clip.notes.is_empty() {
+                return None;
+            }
+            Some((clip.length_beats, clip.notes.clone()))
+        });
+        glow_from_clip_notes(&mut self.note_glow, beat, clips);
+    }
+
+    fn playhead_step_for_selected_clip(&self) -> Option<usize> {
+        let (t, s) = self.selected_clip?;
+        let clip = self.project.tracks.get(t)?.clips.get(s)?;
+        if !clip.is_playing || clip.notes.is_empty() {
+            return None;
+        }
+        if self.project.transport != TransportState::Playing
+            && self.project.transport != TransportState::Recording
+        {
+            return None;
+        }
+        clip_step_at(
+            self.audio.beat_position(),
+            clip.length_beats,
+            clip.notes.len(),
+        )
+    }
+
     fn add_track(&mut self) {
         let name = if self.new_track_name.trim().is_empty() {
             format!("Track {}", self.project.tracks.len() + 1)
@@ -611,12 +694,14 @@ impl eframe::App for NeonSignalApp {
 
         let dt = ctx.input(|i| i.stable_dt).clamp(1.0 / 120.0, 0.05);
         tick_note_glow(&mut self.note_glow, dt);
+        self.sync_clip_note_glow();
 
         if self.project.transport == TransportState::Playing
             || self.project.transport == TransportState::Recording
             || self.controller.is_connected()
             || self.show_levels
             || self.view == AppView::Teach
+            || self.view == AppView::Arrangement
             || self.note_glow.iter().any(|g| *g > 0.01)
         {
             // Keep meters / piano glow / live MIDI animating smoothly.
@@ -644,9 +729,16 @@ impl eframe::App for NeonSignalApp {
                     ui.separator();
 
                     let audio_label = match self.audio.status() {
-                        EngineStatus::Running => "Audio: Running",
-                        EngineStatus::Stub => "Audio: Stub",
-                        EngineStatus::Error => "Audio: Error",
+                        EngineStatus::Running => {
+                            let dev = self.audio.device_name();
+                            if dev.is_empty() {
+                                "Audio: Running".into()
+                            } else {
+                                format!("Audio: {dev}")
+                            }
+                        }
+                        EngineStatus::Stub => "Audio: Stub".into(),
+                        EngineStatus::Error => "Audio: Error".into(),
                     };
                     ui.label(audio_label);
 
@@ -696,6 +788,8 @@ impl eframe::App for NeonSignalApp {
                 sample_rate: self.audio.sample_rate(),
                 buffer_frames: self.audio.buffer_frames(),
                 latency_ms: self.audio.latency_ms(),
+                audio_device_name: self.audio.device_name(),
+                audio_devices: &self.audio_devices,
                 midi: &self.midi,
                 midi_input_index: self.midi_input_index,
                 controller_name: self.controller.port_name(),
@@ -708,6 +802,27 @@ impl eframe::App for NeonSignalApp {
             },
         );
         self.apply_midi_port_action(settings_action.midi);
+        if settings_action.audio_refresh {
+            self.audio_devices = list_output_devices();
+            self.status_message = format!(
+                "Audio rescan — {} output(s)",
+                self.audio_devices.len()
+            );
+        }
+        if let Some(name) = settings_action.audio_select {
+            match self.audio.set_output_device(Some(&name)) {
+                Ok(()) => {
+                    self.audio_devices = list_output_devices();
+                    self.status_message = format!(
+                        "Audio output → {} · use interface monitor knob for listen volume",
+                        self.audio.device_name()
+                    );
+                }
+                Err(e) => {
+                    self.status_message = format!("Audio device switch failed: {e}");
+                }
+            }
+        }
         if settings_action.push_connect {
             self.connect_push();
         }
@@ -969,7 +1084,35 @@ impl eframe::App for NeonSignalApp {
                     }
                 }
                 AppView::Arrangement => {
-                    draw_arrangement_view(ui, &mut self.project);
+                    let playhead = self.playhead_step_for_selected_clip();
+                    let dirty = draw_arrangement_view(
+                        ui,
+                        &mut self.project,
+                        &mut self.selected_track,
+                        &mut self.selected_clip,
+                        playhead,
+                    );
+                    if dirty {
+                        if let Some((t, s)) = self.selected_clip {
+                            if self
+                                .project
+                                .tracks
+                                .get(t)
+                                .and_then(|tr| tr.clips.get(s))
+                                .map(|c| c.is_playing)
+                                .unwrap_or(false)
+                            {
+                                if let Some(launch) = self.clip_launch_for(t, s) {
+                                    self.audio.launch_clip(launch);
+                                }
+                            }
+                            self.status_message = format!(
+                                "Arrangement MIDI updated — track {}, scene {}",
+                                t + 1,
+                                s + 1
+                            );
+                        }
+                    }
                 }
                 AppView::Teach => {
                     draw_teach_mode(ui, &mut self.teach);
@@ -979,13 +1122,13 @@ impl eframe::App for NeonSignalApp {
                         ui,
                         &mut self.project,
                         self.selected_track,
-                        &mut self.generate_preset,
+                        &mut self.generate,
                     );
                     if action.apply {
                         match apply_generate(
                             &mut self.project,
                             self.selected_track,
-                            self.generate_preset,
+                            &self.generate,
                         ) {
                             Ok(msg) => {
                                 self.status_message = msg;

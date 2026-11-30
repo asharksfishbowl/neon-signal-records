@@ -54,6 +54,7 @@ pub fn render_progression(
     let mut clock = TransportClock::new(project.tempo_bpm, sample_rate);
     let mut sequencer = SessionSequencer::new(tracks, sample_rate);
     let mut mixer = Mixer::new(tracks);
+    let mut sampled = crate::SampledPiano::try_load(sample_rate);
     let mut scratch = vec![0.0f32; tracks];
     let mut pcm = Vec::new();
 
@@ -72,7 +73,7 @@ pub fn render_progression(
                 .fold(4.0f32, f32::max)
         });
 
-        sequencer.stop_all();
+        sequencer.stop_all(&mut sampled);
         for launch in &launches {
             sequencer.ensure_tracks(launch.track + 1, sample_rate);
             sequencer.launch_track(
@@ -91,15 +92,16 @@ pub fn render_progression(
         while clock.beat_position < scene_end {
             clock.advance(1);
             scratch.fill(0.0);
-            sequencer.process_tracks(clock.beat_position, &mut scratch);
+            sequencer.process_tracks(clock.beat_position, &mut scratch, &mut sampled);
             let (l, _r) = mixer.mix_mono(&mut scratch);
+            let sf = sampled.process_mono();
 
             // Short edge fades so scene cuts aren't clicks.
             let into = clock.beat_position - scene_start;
             let left = scene_end - clock.beat_position;
             let fade_in = (into / fade_beats).clamp(0.0, 1.0) as f32;
             let fade_out = (left / fade_beats).clamp(0.0, 1.0) as f32;
-            pcm.push(l * fade_in * fade_out);
+            pcm.push((l + sf) * fade_in * fade_out);
         }
     }
 

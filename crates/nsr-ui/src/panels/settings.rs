@@ -1,7 +1,7 @@
 //! Settings page — audio, MIDI, Push, and interface options.
 
 use egui::{RichText, Ui};
-use nsr_audio::EngineStatus;
+use nsr_audio::{AudioDeviceInfo, EngineStatus};
 use nsr_midi::MidiHub;
 
 use crate::panels::midi_ports::{draw_midi_ports, MidiPortAction};
@@ -54,12 +54,16 @@ impl Default for SettingsState {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct SettingsAction {
     pub midi: MidiPortAction,
     pub push_connect: bool,
     pub push_disconnect: bool,
     pub close: bool,
+    /// Rescan Core Audio output devices.
+    pub audio_refresh: bool,
+    /// Switch DAW output to this device name.
+    pub audio_select: Option<String>,
 }
 
 /// Snapshot of live values the Settings page needs to render.
@@ -68,6 +72,8 @@ pub struct SettingsView<'a> {
     pub sample_rate: f32,
     pub buffer_frames: u32,
     pub latency_ms: f32,
+    pub audio_device_name: &'a str,
+    pub audio_devices: &'a [AudioDeviceInfo],
     pub midi: &'a MidiHub,
     pub midi_input_index: Option<usize>,
     pub controller_name: Option<&'a str>,
@@ -95,6 +101,8 @@ pub fn draw_settings(
         sample_rate,
         buffer_frames,
         latency_ms,
+        audio_device_name,
+        audio_devices,
         midi,
         midi_input_index,
         controller_name,
@@ -139,7 +147,17 @@ pub fn draw_settings(
                     ui.set_min_width(320.0);
                     match state.tab {
                         SettingsTab::Audio => {
-                            draw_audio_tab(ui, audio_status, sample_rate, buffer_frames, latency_ms);
+                            let audio_action = draw_audio_tab(
+                                ui,
+                                audio_status,
+                                sample_rate,
+                                buffer_frames,
+                                latency_ms,
+                                audio_device_name,
+                                audio_devices,
+                            );
+                            action.audio_refresh = audio_action.refresh;
+                            action.audio_select = audio_action.select;
                         }
                         SettingsTab::Midi => {
                             action.midi = draw_midi_ports(
@@ -195,22 +213,34 @@ pub fn draw_settings(
     action
 }
 
+#[derive(Debug, Clone, Default)]
+struct AudioTabAction {
+    refresh: bool,
+    select: Option<String>,
+}
+
 fn draw_audio_tab(
     ui: &mut Ui,
     audio_status: EngineStatus,
     sample_rate: f32,
     buffer_frames: u32,
     latency_ms: f32,
-) {
+    device_name: &str,
+    devices: &[AudioDeviceInfo],
+) -> AudioTabAction {
+    let mut action = AudioTabAction::default();
+
     ui.label(
         RichText::new("Audio")
             .strong()
             .color(BRAND_PURPLE_EGUI),
     );
     ui.label(
-        RichText::new("Native output via cpal (Core Audio on macOS).")
-            .small()
-            .weak(),
+        RichText::new(
+            "Auto-scans Core Audio outputs and prefers USB interfaces (Scarlett, MOTU, RME, …).",
+        )
+        .small()
+        .weak(),
     );
     ui.add_space(8.0);
 
@@ -222,6 +252,18 @@ fn draw_audio_tab(
     ui.horizontal(|ui| {
         ui.label("Engine");
         ui.label(RichText::new(status_label).color(color));
+    });
+    ui.horizontal(|ui| {
+        ui.label("Active device");
+        ui.label(
+            RichText::new(if device_name.is_empty() {
+                "(none)"
+            } else {
+                device_name
+            })
+            .strong()
+            .color(BRAND_PURPLE_EGUI),
+        );
     });
     ui.horizontal(|ui| {
         ui.label("Sample rate");
@@ -246,14 +288,55 @@ fn draw_audio_tab(
             ui.label("unknown");
         }
     });
+
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Output devices").strong());
+        if ui.button("↻ Rescan").clicked() {
+            action.refresh = true;
+        }
+    });
+    ui.label(
+        RichText::new(format!(
+            "{} device(s) found — click one to switch. Hardware monitor knob controls listen level on most interfaces.",
+            devices.len()
+        ))
+        .small()
+        .weak(),
+    );
+    ui.add_space(4.0);
+
+    egui::ScrollArea::vertical()
+        .max_height(180.0)
+        .show(ui, |ui| {
+            for d in devices {
+                let selected = d.name == device_name;
+                let mut label = d.name.clone();
+                if d.is_default {
+                    label.push_str("  · system default");
+                }
+                if d.score >= 80 {
+                    label.push_str("  · interface");
+                }
+                if ui.selectable_label(selected, label).clicked() && !selected {
+                    action.select = Some(d.name.clone());
+                }
+            }
+            if devices.is_empty() {
+                ui.label(RichText::new("No outputs — plug in an interface and Rescan.").weak());
+            }
+        });
+
     ui.add_space(8.0);
     ui.label(
         RichText::new(
-            "Requests 128→256→512 frame buffers for low MIDI latency. Scarlett / Core Audio usually takes 128 (~2.7 ms @ 48 kHz).",
+            "DAW Levels master is software gain before the interface. Use the Scarlett (or other) big knob for speaker/headphone volume once this device is selected.",
         )
         .small()
         .weak(),
     );
+
+    action
 }
 
 fn draw_push_tab(

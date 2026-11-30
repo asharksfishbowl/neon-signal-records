@@ -4,6 +4,7 @@ use egui::{Color32, Pos2, Rect, RichText, Sense, Ui, Vec2};
 use nsr_audio::MeterLevels;
 use nsr_core::Project;
 
+use super::dial::{dial_beside_gauge, format_pan};
 use crate::theme::BRAND_PURPLE_EGUI;
 
 /// Draw the Levels mixer with animated peak gauges.
@@ -38,7 +39,7 @@ pub fn draw_levels(
             let selected = selected_track == i;
             let peak = meters.tracks.get(i).copied().unwrap_or(0.0);
             ui.vertical(|ui| {
-                ui.set_min_width(58.0);
+                ui.set_min_width(96.0);
                 let header = if selected {
                     RichText::new(&name).strong().color(BRAND_PURPLE_EGUI)
                 } else {
@@ -51,6 +52,15 @@ pub fn draw_levels(
                 ui.horizontal(|ui| {
                     draw_level_gauge(ui, peak, 14.0, 110.0);
                     let track = &mut project.tracks[i];
+                    dial_beside_gauge(
+                        ui,
+                        "L/R",
+                        &mut track.controls.pan,
+                        -1.0..=1.0,
+                        0.0,
+                        format_pan,
+                        BRAND_PURPLE_EGUI,
+                    );
                     ui.add(
                         egui::Slider::new(&mut track.volume, 0.0..=1.0)
                             .vertical()
@@ -89,6 +99,7 @@ pub fn draw_levels(
                 for t in &mut project.tracks {
                     t.volume = 0.8;
                     t.muted = false;
+                    t.controls.pan = 0.0;
                 }
             }
         });
@@ -110,7 +121,8 @@ fn draw_level_gauge(ui: &mut Ui, level: f32, width: f32, height: f32) {
         egui::Stroke::new(1.0_f32, Color32::from_rgb(0x3a, 0x2a, 0x4e)),
     );
 
-    let n = level.clamp(0.0, 1.2);
+    // Visual boost so soft SF piano still paints the strip.
+    let n = (level * 1.35).clamp(0.0, 1.25);
     let fill_h = (rect.height() - 4.0) * (n / 1.05).min(1.0);
     if fill_h > 0.5 {
         let top = rect.bottom() - 2.0 - fill_h;

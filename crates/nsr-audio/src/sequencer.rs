@@ -6,6 +6,7 @@ use std::f32::consts::TAU;
 use crate::instruments::{SawVoice, SineVoice, Voice};
 use crate::piano::PianoVoice;
 use crate::section::SectionVoice;
+use crate::sf_piano::SampledPiano;
 
 fn is_section(kind: InstrumentKind) -> bool {
     matches!(
@@ -38,6 +39,8 @@ pub struct TrackClipPlayer {
     drum_amp: f32,
     drum_phase: f32,
     sample_rate: f32,
+    /// Last MIDI note sent to the shared SoundFont piano (for clip playback).
+    sf_note: Option<u8>,
 }
 
 impl TrackClipPlayer {
@@ -57,6 +60,7 @@ impl TrackClipPlayer {
             drum_amp: 0.0,
             drum_phase: 0.0,
             sample_rate,
+            sf_note: None,
         }
     }
 
@@ -67,6 +71,7 @@ impl TrackClipPlayer {
         self.gain = gain.clamp(0.0, 1.0);
         self.active = !self.notes.is_empty();
         self.step = usize::MAX;
+        self.sf_note = None;
         self.voice_sine.note_off();
         self.voice_saw.note_off();
         self.voice_piano.force_off();
@@ -74,14 +79,45 @@ impl TrackClipPlayer {
         self.drum_samples_left = 0;
     }
 
-    pub fn stop(&mut self) {
+    pub fn stop(&mut self, sampled: &mut SampledPiano) {
         self.active = false;
+        self.release_sf(sampled);
         self.voice_sine.note_off();
         self.voice_saw.note_off();
         self.voice_piano.force_off();
         self.voice_section.force_off();
         self.drum_samples_left = 0;
         self.step = usize::MAX;
+    }
+
+    fn release_sf(&mut self, sampled: &mut SampledPiano) {
+        if let Some(n) = self.sf_note.take() {
+            match self.kind {
+                InstrumentKind::GrandPiano => sampled.note_off_grand(n),
+                InstrumentKind::ElectricPiano => sampled.note_off_ep(n),
+                _ => {}
+            }
+        }
+    }
+
+    fn trigger_sf(&mut self, note: u8, sampled: &mut SampledPiano) {
+        self.release_sf(sampled);
+        if note == 0 || !sampled.is_ready() {
+            return;
+        }
+        match self.kind {
+            InstrumentKind::GrandPiano => {
+                let vel = (self.gain.max(0.55) * 1.25).clamp(0.25, 1.0);
+                sampled.note_on_grand(note, vel);
+                self.sf_note = Some(note);
+            }
+            InstrumentKind::ElectricPiano => {
+                let vel = self.gain.clamp(0.2, 1.0);
+                sampled.note_on_ep(note, vel);
+                self.sf_note = Some(note);
+            }
+            _ => {}
+        }
     }
 
     fn trigger_step(&mut self, note: u8) {
@@ -147,7 +183,7 @@ impl TrackClipPlayer {
     }
 
     /// Advance pattern to the step for `beat_position` and render one sample.
-    pub fn process(&mut self, beat_position: f64) -> f32 {
+    pub fn process(&mut self, beat_position: f64, sampled: &mut SampledPiano) -> f32 {
         if !self.active || self.notes.is_empty() {
             return 0.0;
         }
@@ -159,14 +195,29 @@ impl TrackClipPlayer {
 
         if step != self.step {
             self.step = step;
-            self.trigger_step(self.notes[step]);
+            let note = self.notes[step];
+            let use_sf = sampled.is_ready()
+                && matches!(
+                    self.kind,
+                    InstrumentKind::GrandPiano | InstrumentKind::ElectricPiano
+                );
+            if use_sf {
+                self.trigger_sf(note, sampled);
+            } else {
+                self.trigger_step(note);
+            }
         }
 
         match self.kind {
             InstrumentKind::SineSynth => self.voice_sine.process(),
             InstrumentKind::SawSynth => self.voice_saw.process(),
             InstrumentKind::GrandPiano | InstrumentKind::ElectricPiano => {
-                self.voice_piano.process()
+                if sampled.is_ready() {
+                    // Audio comes from the shared SoundFont bus.
+                    0.0
+                } else {
+                    self.voice_piano.process()
+                }
             }
             k if is_section(k) => self.voice_section.process(),
             InstrumentKind::SamplerStub => {
@@ -222,23 +273,28 @@ impl SessionSequencer {
         }
     }
 
-    pub fn stop_track(&mut self, track: usize) {
+    pub fn stop_track(&mut self, track: usize, sampled: &mut SampledPiano) {
         if let Some(t) = self.tracks.get_mut(track) {
-            t.stop();
+            t.stop(sampled);
         }
     }
 
-    pub fn stop_all(&mut self) {
+    pub fn stop_all(&mut self, sampled: &mut SampledPiano) {
         for t in &mut self.tracks {
-            t.stop();
+            t.stop(sampled);
         }
     }
 
     /// Render one mono frame of all active clip players (pre-mixer).
-    pub fn process_tracks(&mut self, beat_position: f64, out: &mut [f32]) {
+    pub fn process_tracks(
+        &mut self,
+        beat_position: f64,
+        out: &mut [f32],
+        sampled: &mut SampledPiano,
+    ) {
         for (i, track) in self.tracks.iter_mut().enumerate() {
             if let Some(slot) = out.get_mut(i) {
-                *slot = track.process(beat_position);
+                *slot = track.process(beat_position, sampled);
             }
         }
     }
@@ -251,15 +307,16 @@ mod tests {
     #[test]
     fn launches_and_steps_notes() {
         let mut seq = SessionSequencer::new(1, 48_000.0);
+        let mut sf = SampledPiano::try_load(48_000.0);
         seq.launch_track(0, vec![60, 0, 64, 0], 4.0, InstrumentKind::SineSynth, 0.4);
         assert!(seq.tracks[0].active);
         let mut buf = [0.0f32; 1];
-        seq.process_tracks(0.0, &mut buf);
+        seq.process_tracks(0.0, &mut buf, &mut sf);
         // First step is note 60 — should produce some energy eventually
         let mut energy = 0.0f32;
         for i in 0..2000 {
             let beat = i as f64 * (120.0 / 60.0) / 48_000.0; // at 120bpm
-            seq.process_tracks(beat, &mut buf);
+            seq.process_tracks(beat, &mut buf, &mut sf);
             energy += buf[0].abs();
         }
         assert!(energy > 0.0, "expected audible energy from sine clip");
@@ -268,10 +325,11 @@ mod tests {
     #[test]
     fn stop_silences_track() {
         let mut seq = SessionSequencer::new(1, 48_000.0);
+        let mut sf = SampledPiano::try_load(48_000.0);
         seq.launch_track(0, vec![60], 4.0, InstrumentKind::SawSynth, 0.5);
-        seq.stop_track(0);
+        seq.stop_track(0, &mut sf);
         let mut buf = [0.0f32; 1];
-        seq.process_tracks(0.1, &mut buf);
+        seq.process_tracks(0.1, &mut buf, &mut sf);
         assert_eq!(buf[0], 0.0);
     }
 }

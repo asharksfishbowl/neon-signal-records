@@ -15,7 +15,7 @@ pub use instrument::{InstrumentId, InstrumentKind, InstrumentPreset};
 pub use plugin::{PluginDescriptor, PluginId, PluginSlot};
 pub use project::{Project, ProjectError, TransportState};
 pub use scene::{Scene, SceneId};
-pub use track::{Track, TrackId, TrackKind};
+pub use track::{Track, TrackControls, TrackId, TrackKind};
 
 /// Brand accent color (RGB) — Neon Signal purple `#b967ff`.
 pub const BRAND_PURPLE: [u8; 3] = [0xb9, 0x67, 0xff];

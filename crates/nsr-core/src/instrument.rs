@@ -119,7 +119,7 @@ impl InstrumentPreset {
     }
 
     pub fn grand_piano(name: impl Into<String>) -> Self {
-        Self::make(name, InstrumentKind::GrandPiano, "Keys", 0.55)
+        Self::make(name, InstrumentKind::GrandPiano, "Keys", 0.85)
     }
 
     pub fn electric_piano(name: impl Into<String>) -> Self {

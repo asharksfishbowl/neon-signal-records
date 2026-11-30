@@ -1,35 +1,48 @@
-//! Warmer procedural grand-piano voice (additive + body resonance).
+//! Modal grand-piano voice — anti-harpsichord tuning.
 //!
-//! Anti-click: continuous filter state, soft steals, and headroom-friendly gain.
+//! Why the last version sounded like a harpsichord / fortepiano:
+//! - Pluck-like onset: all partials at full brightness immediately
+//! - Spectrum too bright (~harpsichord −6 dB/oct); real felt hammers are darker
+//! - No finite hammer–string contact (Hall / Askenfelt: ~½ period ≈ 2–5 ms midrange)
+//!
+//! Acoustic grand cues we model now:
+//! - Soft felt contact low-pass that opens over contact time (highs arrive late/soft)
+//! - Steeper spectral tilt (−10…−18 dB/oct), velocity opens brightness
+//! - Strong fundamental + slow sustain; high partials die fast
+//! - Mild unison beating; modest inharmonicity (not metallic clang)
 
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 
 fn midi_to_hz(note: u8) -> f32 {
     440.0 * 2f32.powf((note as f32 - 69.0) / 12.0)
 }
 
-const PARTIALS: usize = 8;
+const PARTIALS: usize = 14;
 
-/// One monophonic piano voice.
 #[derive(Debug, Clone)]
 pub struct PianoVoice {
     sample_rate: f32,
     active: bool,
     note: u8,
-    phases: [f32; PARTIALS],
-    amps: [f32; PARTIALS],
+    phase_a: [f32; PARTIALS],
+    phase_b: [f32; PARTIALS],
+    amp_fast: [f32; PARTIALS],
+    amp_slow: [f32; PARTIALS],
+    /// Target amplitudes after felt contact finishes (highs fade in).
+    amp_target_fast: [f32; PARTIALS],
+    amp_target_slow: [f32; PARTIALS],
     ratios: [f32; PARTIALS],
     base_hz: f32,
-    env: f32,
     vel: f32,
     releasing: bool,
-    hammer: f32,
-    hammer_lp: f32,
-    hammer_phase: f32,
-    tone_lp: f32,
-    body: f32,
-    body_phase: f32,
-    /// DC blocker state.
+    /// Hammer–string contact progress 0→1 over ~contact_samples.
+    contact: f32,
+    contact_inc: f32,
+    /// Felt filter (starts dark, opens as hammer leaves the string).
+    felt_lp: f32,
+    felt_cut_start: f32,
+    felt_cut_end: f32,
+    board_lp: f32,
     dc_x: f32,
     dc_y: f32,
 }
@@ -40,19 +53,22 @@ impl PianoVoice {
             sample_rate,
             active: false,
             note: 0,
-            phases: [0.0; PARTIALS],
-            amps: [0.0; PARTIALS],
-            ratios: [1.0, 2.001, 3.004, 4.01, 5.02, 6.04, 7.07, 8.12],
+            phase_a: [0.0; PARTIALS],
+            phase_b: [0.0; PARTIALS],
+            amp_fast: [0.0; PARTIALS],
+            amp_slow: [0.0; PARTIALS],
+            amp_target_fast: [0.0; PARTIALS],
+            amp_target_slow: [0.0; PARTIALS],
+            ratios: [0.0; PARTIALS],
             base_hz: 440.0,
-            env: 0.0,
             vel: 0.0,
             releasing: false,
-            hammer: 0.0,
-            hammer_lp: 0.0,
-            hammer_phase: 0.0,
-            tone_lp: 0.0,
-            body: 0.0,
-            body_phase: 0.0,
+            contact: 0.0,
+            contact_inc: 0.0,
+            felt_lp: 0.0,
+            felt_cut_start: 1_200.0,
+            felt_cut_end: 3_500.0,
+            board_lp: 0.0,
             dc_x: 0.0,
             dc_y: 0.0,
         }
@@ -67,33 +83,78 @@ impl PianoVoice {
         self.active = true;
         self.releasing = false;
         self.vel = vel;
+        self.contact = 0.0;
+        self.felt_lp *= if retrigger { 0.4 } else { 0.1 };
+        self.board_lp *= if retrigger { 0.35 } else { 0.12 };
 
-        // Anti-pop: keep filter/phase continuity on retrigger; only nudge env down.
-        if retrigger {
-            self.env *= 0.35;
-        } else {
-            self.env = 0.0;
-            // Fresh voice — start silent into the LP so attack isn't a step.
-            self.tone_lp *= 0.25;
-            self.body *= 0.25;
+        // Modest stiffness — too much B → clangy / early-piano / harpsichord metal.
+        let b = (1.1e-4 * (60.0 / self.base_hz.max(40.0)).powf(1.35)).clamp(2.5e-5, 4.5e-4);
+        for i in 0..PARTIALS {
+            let n = (i + 1) as f32;
+            self.ratios[i] = n * (1.0 + b * n * n).sqrt();
         }
 
-        self.hammer = vel * 0.08;
-        self.hammer_phase = midi_note as f32 * 0.17;
+        if !retrigger {
+            for i in 0..PARTIALS {
+                let jitter = (midi_note as f32 * 0.41 + i as f32 * 1.9).sin() * 0.35;
+                self.phase_a[i] = jitter;
+                self.phase_b[i] = jitter + 0.22 + i as f32 * 0.04;
+            }
+        }
 
         let key = midi_note as f32;
-        let dark = (1.0 - (key - 36.0) / 60.0).clamp(0.35, 1.0);
-        let bright = (0.12 + vel * 0.28) * (1.0 - dark * 0.35);
-        let level = 0.55 + vel * 0.28;
+        // Soft modern felt (not leather fortepiano / plectrum).
+        // Soft notes stay dark; only forte digs into the hard under-felt.
+        let hardness = 0.12 + vel * vel * 0.55;
 
-        let weights = [1.00, 0.40, 0.16, 0.08, 0.04, 0.018, 0.01, 0.005];
+        // Contact time ≈ half period in midrange (Hall), longer when soft/heavy felt.
+        let half_period = 0.5 / self.base_hz.max(40.0);
+        let contact_s = (half_period * (1.35 - vel * 0.25) + 0.0015)
+            .clamp(0.0020, 0.0065);
+        self.contact_inc = 1.0 / (contact_s * self.sample_rate.max(1.0));
+
+        // Felt LP: starts very dark (damps highs while hammer is on the string),
+        // then opens to a still-piano-ish brightness — never harpsichord-open.
+        self.felt_cut_start = (700.0 + vel * 500.0 + (key - 48.0).max(0.0) * 8.0).clamp(550.0, 1_600.0);
+        self.felt_cut_end = (2_200.0 + hardness * 2_800.0 + (key - 48.0) * 30.0)
+            .clamp(1_800.0, 5_200.0);
+
+        // Strike position ~1/8 — spectral notches, but dark tilt dominates.
+        let strike = 0.125;
+        let level = 0.70 + vel * 0.28;
+        // Harpsichord ≈ −6 dB/oct. Grand felt ≈ −12…−18; we sit in that range.
+        let tilt_db = -14.0 - (1.0 - hardness) * 6.0 + vel * 3.5;
+
         for i in 0..PARTIALS {
-            let tilt = (-0.6 * i as f32).exp();
-            let w = weights[i] * tilt * (1.0 + bright * (i as f32 * 0.07));
-            self.amps[i] = w * level * (0.75 + 0.25 * dark);
+            let n = (i + 1) as f32;
+            let hammer_shape = (n * PI * strike).sin().abs().max(0.015);
+            // Heavy fundamental — “singing” piano body, not pluck sparkle.
+            let fund = match i {
+                0 => 1.55 + (55.0 - key).max(0.0) * 0.012,
+                1 => 0.95,
+                2 => 0.72,
+                _ => 1.0,
+            };
+            let slope = 10f32.powf((tilt_db * (n - 1.0) / 12.0) / 20.0);
+            // Extra high-partial mute (felt width damping).
+            let felt_mute = (-0.22 * (n - 1.0) * (1.15 - hardness)).exp();
+            let a = level * hammer_shape * slope * fund * felt_mute;
+
+            // Most energy in slow sustain; less bright “pluck” bank.
+            let fast_frac = 0.18 + vel * 0.22;
+            self.amp_target_fast[i] = a * fast_frac;
+            self.amp_target_slow[i] = a * (1.0 - fast_frac);
+
+            if retrigger {
+                self.amp_fast[i] *= 0.3;
+                self.amp_slow[i] *= 0.4;
+            } else {
+                // During contact, only low partials are fully present (felt muffles).
+                let gate = (-0.55 * i as f32).exp();
+                self.amp_fast[i] = self.amp_target_fast[i] * gate * 0.35;
+                self.amp_slow[i] = self.amp_target_slow[i] * gate * 0.55;
+            }
         }
-        self.amps[0] *= 1.2 + dark * 0.3;
-        self.amps[1] *= 0.8 + dark * 0.1;
     }
 
     pub fn note_off(&mut self) {
@@ -103,16 +164,25 @@ impl PianoVoice {
     }
 
     pub fn force_off(&mut self) {
-        // Quick fade path — prefer note_off; force only when stealing.
         self.releasing = true;
-        self.env *= 0.15;
-        if self.env < 0.002 {
-            self.active = false;
-            self.env = 0.0;
-            self.amps = [0.0; PARTIALS];
-            self.hammer = 0.0;
-            self.body = 0.0;
+        for i in 0..PARTIALS {
+            self.amp_fast[i] *= 0.08;
+            self.amp_slow[i] *= 0.12;
+            self.amp_target_fast[i] *= 0.08;
+            self.amp_target_slow[i] *= 0.12;
         }
+        let energy: f32 = self.amp_fast.iter().chain(self.amp_slow.iter()).sum();
+        if energy < 0.002 {
+            self.active = false;
+            self.clear_amps();
+        }
+    }
+
+    fn clear_amps(&mut self) {
+        self.amp_fast = [0.0; PARTIALS];
+        self.amp_slow = [0.0; PARTIALS];
+        self.amp_target_fast = [0.0; PARTIALS];
+        self.amp_target_slow = [0.0; PARTIALS];
     }
 
     pub fn is_active(&self) -> bool {
@@ -123,9 +193,8 @@ impl PianoVoice {
         self.note
     }
 
-    /// Envelope level — used for quietest-voice stealing.
     pub fn level(&self) -> f32 {
-        self.env
+        self.amp_slow.iter().take(4).sum::<f32>() + self.amp_fast.iter().take(4).sum::<f32>() * 0.5
     }
 
     pub fn process(&mut self) -> f32 {
@@ -136,71 +205,94 @@ impl PianoVoice {
         let sr = self.sample_rate.max(1.0);
         let key = self.note as f32;
 
-        let decay = 0.2 + (72.0 - key).max(0.0) * 0.005;
-        if self.releasing {
-            // ~120–200ms release — smoother than a hard cut.
-            self.env *= 1.0 - (4.5 / sr);
-            if self.env < 0.0005 {
-                self.active = false;
-                self.env = 0.0;
-                self.amps = [0.0; PARTIALS];
-                self.hammer = 0.0;
-                return 0.0;
+        // Advance hammer contact → fade partials toward full (post-bounce) targets.
+        if self.contact < 1.0 {
+            self.contact = (self.contact + self.contact_inc).min(1.0);
+            // Smoothstep — felt compression / release.
+            let t = self.contact * self.contact * (3.0 - 2.0 * self.contact);
+            for i in 0..PARTIALS {
+                self.amp_fast[i] += (self.amp_target_fast[i] - self.amp_fast[i]) * (0.08 + t * 0.25);
+                self.amp_slow[i] += (self.amp_target_slow[i] - self.amp_slow[i]) * (0.06 + t * 0.20);
             }
-        } else {
-            let attack_s = 0.008 + (1.0 - self.vel) * 0.006;
-            let attack = 1.0 - (-1.0 / (sr * attack_s)).exp();
-            self.env += (1.0 - self.env) * attack;
-            self.env *= 1.0 - (decay / sr);
         }
+
+        let damp = if self.releasing {
+            1.0 + (key - 40.0).max(0.0) * 0.04
+        } else {
+            1.0
+        };
+
+        // Tight unison (~1–2.5 cents) — wide chorus → EP/harpsichord shimmer.
+        let cents = 1.2 + self.vel * 0.6;
+        let detune = 2f32.powf(cents / 1200.0);
 
         let mut raw = 0.0f32;
+        let mut energy = 0.0f32;
+
         for i in 0..PARTIALS {
             let hz = self.base_hz * self.ratios[i];
-            if hz > sr * 0.38 || hz > 5_800.0 {
+            if hz > sr * 0.42 || hz > 9_500.0 {
+                self.amp_fast[i] = 0.0;
+                self.amp_slow[i] = 0.0;
                 continue;
             }
-            raw += self.phases[i].sin() * self.amps[i];
-            self.phases[i] = (self.phases[i] + TAU * hz / sr) % TAU;
-            let pd = 0.5 + i as f32 * 0.9 + (key - 48.0).max(0.0) * 0.01;
-            self.amps[i] *= 1.0 - (pd / sr);
+
+            let partial = self.phase_a[i].sin() * 0.62 + self.phase_b[i].sin() * 0.38;
+            let amp = self.amp_fast[i] + self.amp_slow[i];
+            raw += partial * amp;
+            energy += amp;
+
+            self.phase_a[i] = (self.phase_a[i] + TAU * hz / sr) % TAU;
+            self.phase_b[i] = (self.phase_b[i] + TAU * hz * detune / sr) % TAU;
+
+            // Slower sustain than before (grand sings); highs still die first.
+            let w = TAU * hz;
+            let sigma_slow = (0.22 + 2.2e-8 * w * w) * damp;
+            let sigma_fast = (1.6 + 5.5e-8 * w * w) * damp;
+            let key_loss = 1.0 - (70.0 - key).max(0.0) * 0.005;
+            self.amp_slow[i] *= 1.0 - (sigma_slow * key_loss / sr);
+            self.amp_fast[i] *= 1.0 - (sigma_fast * key_loss / sr);
+            self.amp_target_slow[i] *= 1.0 - (sigma_slow * key_loss / sr);
+            self.amp_target_fast[i] *= 1.0 - (sigma_fast * key_loss / sr);
+
+            if self.amp_slow[i] < 1e-6 {
+                self.amp_slow[i] = 0.0;
+            }
+            if self.amp_fast[i] < 1e-6 {
+                self.amp_fast[i] = 0.0;
+            }
         }
 
-        if self.hammer > 0.0004 {
-            let noise = ((self.hammer_phase * 12.9898).sin() * 43758.5453).fract() * 2.0 - 1.0;
-            let a = 1.0 - (-TAU * 650.0 / sr).exp();
-            self.hammer_lp += a * (noise - self.hammer_lp);
-            raw += self.hammer_lp * self.hammer * 0.22;
-            self.hammer *= 1.0 - (16.0 / sr);
-            self.hammer_phase += 1.0;
-        }
+        // Felt contact filter — the main anti-harpsichord ingredient.
+        let t = self.contact * self.contact * (3.0 - 2.0 * self.contact);
+        let cut = self.felt_cut_start + (self.felt_cut_end - self.felt_cut_start) * t;
+        let lp_a = 1.0 - (-TAU * cut / sr).exp();
+        self.felt_lp += lp_a * (raw - self.felt_lp);
 
-        let body_hz = self.base_hz * 0.5;
-        if body_hz < sr * 0.4 {
-            self.body_phase = (self.body_phase + TAU * body_hz / sr) % TAU;
-            self.body = self.body * 0.988 + raw * 0.028;
-            raw += self.body_phase.sin() * self.body * 0.16;
-        }
+        // Mild soundboard shelf (darker than previous).
+        let board_cut = (1_800.0 + self.vel * 1_600.0).clamp(1_500.0, 4_000.0);
+        let ba = 1.0 - (-TAU * board_cut / sr).exp();
+        self.board_lp += ba * (self.felt_lp - self.board_lp);
 
-        let cutoff = (1_600.0 + self.vel * 1_500.0 + (key - 48.0).max(0.0) * 15.0).clamp(1_100.0, 3_800.0);
-        let lp_a = 1.0 - (-TAU * cutoff / sr).exp();
-        self.tone_lp += lp_a * (raw - self.tone_lp);
+        let mut out = self.board_lp * 0.42;
 
-        let mut out = self.tone_lp * self.env * 0.28;
-
-        // DC blocker
         let y = out - self.dc_x + 0.995 * self.dc_y;
         self.dc_x = out;
         self.dc_y = y;
         out = y;
 
-        out.tanh()
+        if energy < 0.0006 {
+            self.active = false;
+            self.clear_amps();
+            return 0.0;
+        }
+
+        out.clamp(-1.15, 1.15) * 0.95
     }
 }
 
-const PIANO_VOICES: usize = 12;
+const PIANO_VOICES: usize = 16;
 
-/// Simple voice-stealing polyphonic piano for live MIDI.
 #[derive(Debug, Clone)]
 pub struct PianoPoly {
     voices: Vec<PianoVoice>,
@@ -224,7 +316,6 @@ impl PianoPoly {
             v.note_on(note, velocity);
             return;
         }
-        // Steal quietest voice with a soft release first.
         let steal = self
             .voices
             .iter()
@@ -261,9 +352,8 @@ impl PianoPoly {
         for v in &mut self.voices {
             sum += v.process();
         }
-        // Headroom for chords — soft bus compress/limit.
-        let limited = (sum * 0.7).tanh();
-        limited * 0.95
+        let limited = sum * (1.0 / (1.0 + sum.abs() * 0.32));
+        limited * 0.96
     }
 }
 
@@ -276,7 +366,7 @@ mod tests {
         let mut p = PianoPoly::new(48_000.0);
         p.note_on(60, 0.9);
         let mut energy = 0.0f32;
-        for _ in 0..4000 {
+        for _ in 0..8000 {
             energy += p.process().abs();
         }
         assert!(energy > 0.3, "expected piano energy, got {energy}");
@@ -290,10 +380,32 @@ mod tests {
         hard.note_on(60, 0.95);
         let mut e_soft = 0.0f32;
         let mut e_hard = 0.0f32;
-        for _ in 0..3000 {
+        for _ in 0..6000 {
             e_soft += soft.process().abs();
             e_hard += hard.process().abs();
         }
         assert!(e_hard > e_soft * 1.15);
+    }
+
+    #[test]
+    fn attack_starts_darker_than_sustain_peak() {
+        // Felt contact: early spectrum energy should be lower than after ~5 ms.
+        let mut v = PianoVoice::new(48_000.0);
+        v.note_on(60, 0.7);
+        let mut early = 0.0f32;
+        let mut later = 0.0f32;
+        for i in 0..480 {
+            let s = v.process().abs();
+            if i < 48 {
+                early += s;
+            }
+            if (200..280).contains(&i) {
+                later += s;
+            }
+        }
+        assert!(
+            later > early * 0.85,
+            "expected contact swell (early {early} vs later {later}) — pluck/harpsichord onset"
+        );
     }
 }

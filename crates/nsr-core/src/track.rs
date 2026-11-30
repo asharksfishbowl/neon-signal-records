@@ -27,6 +27,60 @@ pub enum TrackKind {
     Master,
 }
 
+/// Ableton-style instrument / mixer macros on a track.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrackControls {
+    /// Stereo pan −1 (L) … +1 (R).
+    #[serde(default)]
+    pub pan: f32,
+    /// Extra instrument gain (0…1.5).
+    #[serde(default = "default_tone_gain")]
+    pub tone_gain: f32,
+    /// Attack softness 0 (snappy) … 1 (slow).
+    #[serde(default = "default_mid")]
+    pub attack: f32,
+    /// Hammer / pluck hardness 0 (soft) … 1 (hard/bright).
+    #[serde(default = "default_mid")]
+    pub hardness: f32,
+    /// Timbre brightness 0 (dark) … 1 (bright).
+    #[serde(default = "default_bright")]
+    pub brightness: f32,
+    /// Note release 0 (short) … 1 (long).
+    #[serde(default = "default_mid")]
+    pub release: f32,
+    /// Filter / tone cutoff macro 0…1.
+    #[serde(default = "default_bright")]
+    pub cutoff: f32,
+    /// Resonance macro 0…1.
+    #[serde(default)]
+    pub resonance: f32,
+}
+
+fn default_tone_gain() -> f32 {
+    1.0
+}
+fn default_mid() -> f32 {
+    0.45
+}
+fn default_bright() -> f32 {
+    0.55
+}
+
+impl Default for TrackControls {
+    fn default() -> Self {
+        Self {
+            pan: 0.0,
+            tone_gain: 1.0,
+            attack: 0.35,
+            hardness: 0.45,
+            brightness: 0.55,
+            release: 0.45,
+            cutoff: 0.65,
+            resonance: 0.15,
+        }
+    }
+}
+
 /// A vertical column in the Session View.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Track {
@@ -41,6 +95,9 @@ pub struct Track {
     pub muted: bool,
     pub solo: bool,
     pub armed: bool,
+    /// Mixer + instrument dials (pan, attack, hardness, …).
+    #[serde(default)]
+    pub controls: TrackControls,
 }
 
 impl Track {
@@ -59,6 +116,7 @@ impl Track {
             muted: false,
             solo: false,
             armed: false,
+            controls: TrackControls::default(),
         }
     }
 

@@ -1,8 +1,10 @@
-/// Simple N-channel → stereo mixer with master gain, soft limiter, and peak meters.
+/// N-channel → stereo mixer with pan, master gain, soft limiter, and peak meters.
+
 #[derive(Debug, Clone)]
 pub struct Mixer {
     pub master_gain: f32,
     pub channel_gains: Vec<f32>,
+    pub channel_pans: Vec<f32>,
     pub channel_muted: Vec<bool>,
     /// Peak envelopes for UI meters (0..~1+).
     channel_peaks: Vec<f32>,
@@ -21,6 +23,7 @@ impl Mixer {
         Self {
             master_gain: 0.75,
             channel_gains: vec![0.8; channels],
+            channel_pans: vec![0.0; channels],
             channel_muted: vec![false; channels],
             channel_peaks: vec![0.0; channels],
             master_peak: 0.0,
@@ -30,6 +33,7 @@ impl Mixer {
     pub fn ensure_channels(&mut self, n: usize) {
         while self.channel_gains.len() < n {
             self.channel_gains.push(0.8);
+            self.channel_pans.push(0.0);
             self.channel_muted.push(false);
             self.channel_peaks.push(0.0);
         }
@@ -45,34 +49,67 @@ impl Mixer {
         }
     }
 
+    pub fn set_channel_pan(&mut self, index: usize, pan: f32) {
+        self.ensure_channels(index + 1);
+        if let Some(p) = self.channel_pans.get_mut(index) {
+            *p = pan.clamp(-1.0, 1.0);
+        }
+    }
+
     pub fn set_master(&mut self, gain: f32) {
         self.master_gain = gain.clamp(0.0, 1.5);
     }
 
-    /// Mix mono channel samples into a stereo frame (L=R) with soft limiting.
-    /// Updates peak meters for the Levels UI.
+    /// Bump a channel peak (e.g. sampled-piano bus that bypasses mix_mono).
+    pub fn bump_channel_peak(&mut self, index: usize, level: f32) {
+        self.ensure_channels(index + 1);
+        if let Some(p) = self.channel_peaks.get_mut(index) {
+            *p = (*p * 0.9995).max(level.abs());
+        }
+    }
+
+    /// Bump master peak from the final stereo bus.
+    pub fn bump_master_peak(&mut self, level: f32) {
+        self.master_peak = (self.master_peak * 0.9995).max(level.abs());
+    }
+
+    /// Constant-power pan: pan −1 = full L, 0 = center, +1 = full R.
+    pub fn pan_gains(pan: f32) -> (f32, f32) {
+        let p = (pan.clamp(-1.0, 1.0) + 1.0) * 0.5; // 0..1
+        let angle = p * std::f32::consts::FRAC_PI_2;
+        (angle.cos(), angle.sin())
+    }
+
+    /// Mix mono channel samples into a stereo frame with pan + soft limiting.
     pub fn mix_mono(&mut self, channel_samples: &[f32]) -> (f32, f32) {
         self.ensure_channels(channel_samples.len());
-        let mut sum = 0.0f32;
+        let mut left = 0.0f32;
+        let mut right = 0.0f32;
         for (i, &s) in channel_samples.iter().enumerate() {
             if self.channel_muted.get(i).copied().unwrap_or(false) {
                 if let Some(p) = self.channel_peaks.get_mut(i) {
-                    *p *= 0.999; // still decay while muted
+                    *p *= 0.999;
                 }
                 continue;
             }
             let g = self.channel_gains.get(i).copied().unwrap_or(0.8);
+            let pan = self.channel_pans.get(i).copied().unwrap_or(0.0);
+            let (gl, gr) = Self::pan_gains(pan);
             let wet = s * g;
-            sum += wet;
+            left += wet * gl;
+            right += wet * gr;
             if let Some(p) = self.channel_peaks.get_mut(i) {
-                let level = wet.abs();
+                // ×2.4 so soft piano / pads still light the gauge.
+                let level = wet.abs() * 2.4;
                 *p = (*p * 0.9995).max(level);
             }
         }
-        let driven = sum * self.master_gain * 1.15;
-        let out = (driven.tanh() * 0.92).clamp(-1.0, 1.0);
-        self.master_peak = (self.master_peak * 0.9995).max(out.abs());
-        (out, out)
+        let driven_l = left * self.master_gain * 1.15;
+        let driven_r = right * self.master_gain * 1.15;
+        let out_l = (driven_l.tanh() * 0.92).clamp(-1.0, 1.0);
+        let out_r = (driven_r.tanh() * 0.92).clamp(-1.0, 1.0);
+        self.master_peak = (self.master_peak * 0.9995).max(out_l.abs().max(out_r.abs()));
+        (out_l, out_r)
     }
 
     /// Copy current peaks for the UI, then apply release ballistics.

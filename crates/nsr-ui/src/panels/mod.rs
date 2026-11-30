@@ -1,6 +1,7 @@
 mod arrangement;
 mod browser;
 mod device_rack;
+mod dial;
 mod generate;
 mod levels;
 mod midi_editor;
@@ -16,12 +17,13 @@ mod views;
 pub use arrangement::draw_arrangement_view;
 pub use browser::draw_browser;
 pub use device_rack::draw_device_rack;
-pub use generate::{apply_generate, draw_generate_view, GeneratePreset};
+pub use generate::{apply_generate, draw_generate_view, GenerateState};
 pub use levels::draw_levels;
 pub use midi_editor::draw_midi_editor;
 pub use midi_ports::MidiPortAction;
 pub use piano_overlay::{
-    draw_piano_overlay, note_glow_off, note_glow_on, tick_note_glow,
+    clip_step_at, draw_piano_overlay, glow_from_clip_notes, note_glow_off, note_glow_on,
+    tick_note_glow,
 };
 pub use push_pads::draw_virtual_push;
 pub use session::{draw_session_view, SessionAction, SessionLaunch};
