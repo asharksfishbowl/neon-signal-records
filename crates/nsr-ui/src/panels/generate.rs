@@ -1130,6 +1130,7 @@ pub fn auto_role_for_track(project: &Project, track: usize) -> TrackRole {
         .map(|i| i.kind);
     match kind {
         Some(nsr_core::InstrumentKind::SamplerStub)
+        | Some(nsr_core::InstrumentKind::DrumKit)
         | Some(nsr_core::InstrumentKind::PercussionTuned) => TrackRole::Drums,
         Some(nsr_core::InstrumentKind::SawSynth) if track == 0 => TrackRole::Bass,
         Some(nsr_core::InstrumentKind::Strings)
@@ -1152,109 +1153,177 @@ pub fn auto_role_for_track(project: &Project, track: usize) -> TrackRole {
     }
 }
 
-/// GM-ish drum hits our stub sampler can pitch-map.
+/// GM drum map (FluidR3 / General MIDI percussion).
 const KICK: u8 = 36;
+const SIDE_STICK: u8 = 37;
 const SNARE: u8 = 38;
+const CLAP: u8 = 39;
+const TOM_L: u8 = 45;
+const TOM_M: u8 = 47;
+const TOM_H: u8 = 50;
 const HAT_C: u8 = 42;
+const HAT_P: u8 = 44; // pedal
 const HAT_O: u8 = 46;
-const TOM: u8 = 45;
 const CRASH: u8 = 49;
+const RIDE: u8 = 51;
+const RIDE_BELL: u8 = 53;
 
-fn render_drums(steps: usize, style: GenerateStyle, seed: &mut u32, wild: f32) -> Vec<u8> {
-    let mut out = vec![0u8; steps];
+fn push_hit(step: &mut Vec<u8>, note: u8) {
+    if note != 0 && !step.contains(&note) {
+        step.push(note);
+    }
+}
+
+/// Layered full-beat patterns — kick / snare / hats (and extras) can land together.
+fn render_drums(steps: usize, style: GenerateStyle, seed: &mut u32, wild: f32) -> Vec<Vec<u8>> {
+    let mut out = vec![Vec::<u8>::new(); steps];
     if steps == 0 {
         return out;
     }
     for i in 0..steps {
         let beat = i % 4;
-        let eighth = i;
-        let mut hit = 0u8;
+        let bar_step = i % steps.max(1);
         match style {
             GenerateStyle::House | GenerateStyle::Synthwave => {
-                // Four-on-floor kick, snare on 2 & 4, offbeat hats.
+                // Four-on-floor + backbeat snare + 8th hats.
                 if beat == 0 {
-                    hit = KICK;
-                } else if beat == 1 || beat == 3 {
-                    hit = SNARE;
-                } else if i % 2 == 1 {
-                    hit = if style == GenerateStyle::Synthwave && beat == 3 {
-                        HAT_O
-                    } else {
-                        HAT_C
-                    };
+                    push_hit(&mut out[i], KICK);
+                }
+                if beat == 1 || beat == 3 {
+                    push_hit(&mut out[i], SNARE);
+                    if style == GenerateStyle::House && rng_f32(seed) < 0.25 + wild * 0.2 {
+                        push_hit(&mut out[i], CLAP);
+                    }
+                }
+                if i % 2 == 0 {
+                    push_hit(&mut out[i], HAT_C);
+                } else if style == GenerateStyle::Synthwave && beat == 3 {
+                    push_hit(&mut out[i], HAT_O);
                 } else {
-                    hit = HAT_C;
+                    push_hit(&mut out[i], HAT_C);
+                }
+                if bar_step == 0 && rng_f32(seed) < 0.35 {
+                    push_hit(&mut out[i], CRASH);
                 }
             }
             GenerateStyle::HipHop => {
-                if beat == 0 || (beat == 2 && rng_f32(seed) < 0.55) {
-                    hit = KICK;
+                if beat == 0 || (beat == 2 && rng_f32(seed) < 0.6) {
+                    push_hit(&mut out[i], KICK);
                 }
                 if beat == 1 || beat == 3 {
-                    hit = SNARE;
+                    push_hit(&mut out[i], SNARE);
                 }
-                if i % 2 == 0 && hit == 0 && rng_f32(seed) < 0.7 {
-                    hit = HAT_C;
+                if i % 2 == 0 || rng_f32(seed) < 0.45 {
+                    push_hit(&mut out[i], HAT_C);
                 }
-                if rng_f32(seed) < 0.12 + wild * 0.2 {
-                    hit = TOM;
+                if rng_f32(seed) < 0.1 + wild * 0.15 {
+                    push_hit(&mut out[i], TOM_L);
+                }
+                if beat == 3 && rng_f32(seed) < 0.2 + wild * 0.2 {
+                    push_hit(&mut out[i], HAT_O);
                 }
             }
             GenerateStyle::Rock => {
                 if beat == 0 || beat == 2 {
-                    hit = KICK;
+                    push_hit(&mut out[i], KICK);
                 }
                 if beat == 1 || beat == 3 {
-                    hit = SNARE;
+                    push_hit(&mut out[i], SNARE);
                 }
-                if hit == 0 {
-                    hit = HAT_C;
+                push_hit(&mut out[i], HAT_C);
+                if bar_step == 0 {
+                    push_hit(&mut out[i], CRASH);
                 }
-                if i == 0 && rng_f32(seed) < 0.4 {
-                    hit = CRASH;
+                if beat == 3 && rng_f32(seed) < 0.3 + wild * 0.25 {
+                    push_hit(&mut out[i], TOM_M);
+                    push_hit(&mut out[i], TOM_H);
                 }
             }
             GenerateStyle::Ambient => {
                 if i % 8 == 0 {
-                    hit = KICK;
-                } else if i % 8 == 4 && rng_f32(seed) < 0.5 {
-                    hit = SNARE;
-                } else if rng_f32(seed) < 0.15 {
-                    hit = HAT_O;
+                    push_hit(&mut out[i], KICK);
+                }
+                if i % 8 == 4 && rng_f32(seed) < 0.55 {
+                    push_hit(&mut out[i], SNARE);
+                }
+                if i % 4 == 2 || rng_f32(seed) < 0.12 {
+                    push_hit(&mut out[i], HAT_O);
+                }
+                if rng_f32(seed) < 0.08 {
+                    push_hit(&mut out[i], RIDE);
                 }
             }
             GenerateStyle::Jazz => {
+                if i % 3 == 0 {
+                    push_hit(&mut out[i], RIDE);
+                } else if rng_f32(seed) < 0.35 {
+                    push_hit(&mut out[i], RIDE_BELL);
+                }
                 if beat == 1 || beat == 3 {
-                    if rng_f32(seed) < 0.65 {
-                        hit = SNARE;
+                    if rng_f32(seed) < 0.7 {
+                        push_hit(&mut out[i], SNARE);
+                    } else {
+                        push_hit(&mut out[i], SIDE_STICK);
                     }
                 }
-                if i % 3 == 0 {
-                    hit = HAT_C;
+                if beat == 0 || (beat == 2 && rng_f32(seed) < 0.4) {
+                    push_hit(&mut out[i], KICK);
                 }
-                if beat == 0 && rng_f32(seed) < 0.5 {
-                    hit = KICK;
+                if rng_f32(seed) < 0.15 {
+                    push_hit(&mut out[i], HAT_P);
                 }
             }
             GenerateStyle::Chaos => {
-                let pool = [KICK, SNARE, HAT_C, HAT_O, TOM, CRASH, 0, 0];
-                hit = pool[rng_usize(seed, pool.len())];
+                let pool = [
+                    KICK, SNARE, CLAP, HAT_C, HAT_O, TOM_L, TOM_M, CRASH, RIDE, 0, 0,
+                ];
+                let n = 1 + rng_usize(seed, 3);
+                for _ in 0..n {
+                    let hit = pool[rng_usize(seed, pool.len())];
+                    push_hit(&mut out[i], hit);
+                }
             }
         }
-        // Wild ghost notes / drops
-        if wild > 0.3 && rng_f32(seed) < wild * 0.2 {
-            hit = if hit == 0 {
-                [KICK, SNARE, HAT_C][rng_usize(seed, 3)]
-            } else if rng_f32(seed) < 0.4 {
-                0
-            } else {
-                hit
-            };
+        // Wild ghost notes / drops / fills
+        if wild > 0.25 && rng_f32(seed) < wild * 0.22 {
+            if out[i].is_empty() {
+                push_hit(
+                    &mut out[i],
+                    [KICK, SNARE, HAT_C, CLAP][rng_usize(seed, 4)],
+                );
+            } else if rng_f32(seed) < 0.35 {
+                out[i].clear();
+            } else if rng_f32(seed) < 0.5 {
+                push_hit(
+                    &mut out[i],
+                    [HAT_O, TOM_L, CLAP, RIDE][rng_usize(seed, 4)],
+                );
+            }
         }
-        let _ = (eighth, beat);
-        out[i] = hit;
     }
     out
+}
+
+fn prefer_drum_kit(project: &Project, style: GenerateStyle) -> Option<InstrumentId> {
+    let want = match style {
+        GenerateStyle::House | GenerateStyle::Synthwave => "Electronic Kit",
+        GenerateStyle::HipHop => "Analog 808 Kit",
+        GenerateStyle::Rock => "Power Kit",
+        GenerateStyle::Ambient => "Room Kit",
+        GenerateStyle::Jazz => "Jazz Kit",
+        GenerateStyle::Chaos => "Standard Kit",
+    };
+    project
+        .instruments
+        .iter()
+        .find(|i| i.name == want)
+        .or_else(|| {
+            project
+                .instruments
+                .iter()
+                .find(|i| i.kind == nsr_core::InstrumentKind::DrumKit)
+        })
+        .map(|i| i.id)
 }
 
 fn render_harmony(
@@ -1389,6 +1458,13 @@ fn apply_generate_with_role(
     let chord_count = progression.len().max(1);
     ensure_scenes(project, chord_count);
 
+    // For drum roles, prefer a real FluidR3 kit matched to the style.
+    if role == TrackRole::Drums {
+        if let Some(kit) = prefer_drum_kit(project, state.style) {
+            let _ = project.assign_instrument(track, kit);
+        }
+    }
+
     let instrument = project.tracks[track]
         .instrument
         .or_else(|| project.instruments.first().map(|i| i.id))
@@ -1414,9 +1490,20 @@ fn apply_generate_with_role(
             }
         }
 
-        let notes = match role {
-            TrackRole::Drums => render_drums(state.steps_per_chord, state.style, &mut seed, wild),
-            other => {
+        let label = match role {
+            TrackRole::Melody => format!("{name} Mel"),
+            TrackRole::Harmony => format!("{name} Harm"),
+            TrackRole::Bass => format!("{name} Bass"),
+            TrackRole::Drums => format!("{} Beat", state.style.label()),
+        };
+        let color = colors[i % colors.len()];
+
+        if let Some(clip) = project.tracks[track].clips.get_mut(i) {
+            if role == TrackRole::Drums {
+                let steps =
+                    render_drums(state.steps_per_chord, state.style, &mut seed, wild);
+                *clip = nsr_core::Clip::midi_poly(label, instrument, steps, color);
+            } else {
                 let root = spec.resolve_root(state.root, state.scale, octave_base);
                 let mut quality = spec.quality;
                 if state.include_sevenths && spec.abs_root.is_some() {
@@ -1442,7 +1529,7 @@ fn apply_generate_with_role(
                 } else {
                     state.rhythm
                 };
-                match other {
+                let notes = match role {
                     TrackRole::Melody => {
                         render_arp(&tones, state.steps_per_chord, pattern, rhythm, &mut seed, wild)
                     }
@@ -1453,19 +1540,9 @@ fn apply_generate_with_role(
                         render_bass(&tones, state.steps_per_chord, state.style, &mut seed, wild)
                     }
                     TrackRole::Drums => unreachable!(),
-                }
+                };
+                *clip = nsr_core::Clip::midi(label, instrument, notes, color);
             }
-        };
-
-        let label = match role {
-            TrackRole::Melody => format!("{name} Mel"),
-            TrackRole::Harmony => format!("{name} Harm"),
-            TrackRole::Bass => format!("{name} Bass"),
-            TrackRole::Drums => format!("{} Beat", state.style.label()),
-        };
-
-        if let Some(clip) = project.tracks[track].clips.get_mut(i) {
-            *clip = nsr_core::Clip::midi(label, instrument, notes, colors[i % colors.len()]);
             clip.length_beats = state.length_beats;
         }
     }

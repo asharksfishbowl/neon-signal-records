@@ -66,7 +66,7 @@ impl Project {
         let lead = by_name("Signal Lead");
         let bass = by_name("Sunset Bass");
         let bell = by_name("Glow Bell");
-        let kick = by_name("Kick Stub");
+        let kit = by_name("Standard Kit");
 
         // Four scenes = one full Am → F → C → G progression (vi–IV–I–V in C).
         let scene_names = ["Am — Intro", "F — Drive", "C — Chorus", "G — Breakdown"];
@@ -91,7 +91,7 @@ impl Project {
         tracks[1].instrument = Some(pad);
         tracks[2].instrument = Some(lead);
         tracks[3].instrument = Some(bass);
-        tracks[4].instrument = Some(kick);
+        tracks[4].instrument = Some(kit);
 
         // Progression track: 8-step arpeggios for Am → F → C → G across all scenes.
         // MIDI: Am(A2 C3 E3 A3), F(F2 A2 C3 F3), C(C3 E3 G3 C4), G(G2 B2 D3 G3)
@@ -178,11 +178,57 @@ impl Project {
         fill_clip(&mut tracks[3], 2, "Bass C", bass, vec![36, 36, 43, 36], [0x55, 0xaa, 0xff]);
         fill_clip(&mut tracks[3], 3, "Bass G", bass, vec![31, 31, 38, 31], [0x3d, 0x88, 0xd0]);
 
-        // Drums: build energy across the progression.
-        fill_clip(&mut tracks[4], 0, "Kick Soft", kick, vec![36, 0, 0, 0], [0xff, 0xb9, 0x67]);
-        fill_clip(&mut tracks[4], 1, "Kick Pulse", kick, vec![36, 0, 36, 0], [0xff, 0xaa, 0x55]);
-        fill_clip(&mut tracks[4], 2, "Full Kit", kick, vec![36, 42, 38, 42], [0xe8, 0x9a, 0x4d]);
-        fill_clip(&mut tracks[4], 3, "Half-time", kick, vec![36, 0, 38, 0], [0xd0, 0x88, 0x40]);
+        // Drums: layered GM kit beats (kick + hats + snare can hit together).
+        fill_clip_poly(
+            &mut tracks[4],
+            0,
+            "Kick Soft",
+            kit,
+            vec![vec![36, 42], vec![42], vec![36, 42], vec![42]],
+            [0xff, 0xb9, 0x67],
+        );
+        fill_clip_poly(
+            &mut tracks[4],
+            1,
+            "Kick Pulse",
+            kit,
+            vec![
+                vec![36, 42],
+                vec![42],
+                vec![36, 38, 42],
+                vec![42],
+                vec![36, 42],
+                vec![42],
+                vec![36, 38, 46],
+                vec![42],
+            ],
+            [0xff, 0xaa, 0x55],
+        );
+        fill_clip_poly(
+            &mut tracks[4],
+            2,
+            "Full Kit",
+            kit,
+            vec![
+                vec![36, 42, 49],
+                vec![42],
+                vec![38, 42],
+                vec![42],
+                vec![36, 42],
+                vec![42, 45],
+                vec![38, 46],
+                vec![42],
+            ],
+            [0xe8, 0x9a, 0x4d],
+        );
+        fill_clip_poly(
+            &mut tracks[4],
+            3,
+            "Half-time",
+            kit,
+            vec![vec![36, 42], vec![], vec![38, 42], vec![46]],
+            [0xd0, 0x88, 0x40],
+        );
 
         Self {
             name: "Neon Signal Demo".into(),
@@ -300,6 +346,7 @@ impl Project {
             InstrumentKind::SineSynth => InstrumentPreset::sine(name),
             InstrumentKind::SawSynth => InstrumentPreset::saw(name),
             InstrumentKind::SamplerStub => InstrumentPreset::sampler_stub(name),
+            InstrumentKind::DrumKit => InstrumentPreset::drum_kit(name, 0),
             InstrumentKind::GrandPiano => InstrumentPreset::grand_piano(name),
             InstrumentKind::ElectricPiano => InstrumentPreset::electric_piano(name),
             InstrumentKind::Organ => InstrumentPreset::organ(name),
@@ -388,6 +435,20 @@ fn fill_clip_len(
     if let Some(slot) = track.clips.get_mut(scene) {
         *slot = Clip::midi(name, instrument, notes, color);
         slot.length_beats = length_beats;
+    }
+}
+
+fn fill_clip_poly(
+    track: &mut Track,
+    scene: usize,
+    name: &str,
+    instrument: InstrumentId,
+    steps: Vec<Vec<u8>>,
+    color: [u8; 3],
+) {
+    if let Some(slot) = track.clips.get_mut(scene) {
+        *slot = Clip::midi_poly(name, instrument, steps, color);
+        slot.length_beats = 4.0;
     }
 }
 

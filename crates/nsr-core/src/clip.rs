@@ -41,8 +41,11 @@ pub struct Clip {
     pub color: [u8; 3],
     /// Whether this clip is currently armed / playing in the session.
     pub is_playing: bool,
-    /// Simple note pattern stub (MIDI note numbers) for demo launch.
+    /// Primary note pattern (MIDI note numbers; 0 = rest) for the step sequencer.
     pub notes: Vec<u8>,
+    /// Extra simultaneous hits per step (layered drums). Index-aligned with `notes`.
+    #[serde(default)]
+    pub poly: Vec<Vec<u8>>,
 }
 
 impl Clip {
@@ -56,6 +59,7 @@ impl Clip {
             color: [0x40, 0x40, 0x48],
             is_playing: false,
             notes: Vec::new(),
+            poly: Vec::new(),
         }
     }
 
@@ -74,11 +78,51 @@ impl Clip {
             color,
             is_playing: false,
             notes,
+            poly: Vec::new(),
+        }
+    }
+
+    /// MIDI clip with layered simultaneous hits (full drum beats).
+    pub fn midi_poly(
+        name: impl Into<String>,
+        instrument: InstrumentId,
+        steps: Vec<Vec<u8>>,
+        color: [u8; 3],
+    ) -> Self {
+        let (notes, poly) = split_poly_steps(&steps);
+        Self {
+            id: ClipId::new(),
+            name: name.into(),
+            kind: ClipKind::Midi,
+            length_beats: 4.0,
+            instrument: Some(instrument),
+            color,
+            is_playing: false,
+            notes,
+            poly,
         }
     }
 
     pub fn is_empty(&self) -> bool {
         matches!(self.kind, ClipKind::Empty) || self.notes.is_empty() && self.kind != ClipKind::Audio
+    }
+
+    /// All MIDI notes sounding on a step (primary + layered).
+    pub fn hits_at(&self, step: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        if let Some(&n) = self.notes.get(step) {
+            if n != 0 {
+                out.push(n);
+            }
+        }
+        if let Some(extra) = self.poly.get(step) {
+            for &n in extra {
+                if n != 0 && !out.contains(&n) {
+                    out.push(n);
+                }
+            }
+        }
+        out
     }
 
     /// Turn an empty (or existing) slot into a MIDI clip with the given pattern.
@@ -93,15 +137,27 @@ impl Clip {
         self.kind = ClipKind::Midi;
         self.instrument = Some(instrument);
         self.notes = notes;
+        self.poly.clear();
         self.color = color;
         if self.length_beats < 0.25 {
             self.length_beats = 4.0;
         }
     }
 
-    /// Set the full step pattern (0 = rest).
+    /// Set a layered drum/melody pattern (each step = 0+ MIDI notes).
+    pub fn set_poly_steps(&mut self, steps: Vec<Vec<u8>>) {
+        let (notes, poly) = split_poly_steps(&steps);
+        self.notes = notes;
+        self.poly = poly;
+        if self.kind == ClipKind::Empty && !self.notes.is_empty() {
+            self.kind = ClipKind::Midi;
+        }
+    }
+
+    /// Set the full step pattern (0 = rest). Clears layered hits.
     pub fn set_notes(&mut self, notes: Vec<u8>) {
         self.notes = notes;
+        self.poly.clear();
         if self.kind == ClipKind::Empty && !self.notes.is_empty() {
             self.kind = ClipKind::Midi;
         }
@@ -110,6 +166,9 @@ impl Clip {
     pub fn set_note_at(&mut self, index: usize, note: u8) -> bool {
         if let Some(slot) = self.notes.get_mut(index) {
             *slot = note;
+            if let Some(extra) = self.poly.get_mut(index) {
+                extra.clear();
+            }
             true
         } else {
             false
@@ -119,6 +178,9 @@ impl Clip {
     pub fn insert_step(&mut self, index: usize, note: u8) {
         let i = index.min(self.notes.len());
         self.notes.insert(i, note);
+        if i <= self.poly.len() {
+            self.poly.insert(i.min(self.poly.len()), Vec::new());
+        }
         if self.kind == ClipKind::Empty {
             self.kind = ClipKind::Midi;
         }
@@ -126,6 +188,7 @@ impl Clip {
 
     pub fn push_step(&mut self, note: u8) {
         self.notes.push(note);
+        self.poly.push(Vec::new());
         if self.kind == ClipKind::Empty {
             self.kind = ClipKind::Midi;
         }
@@ -133,6 +196,9 @@ impl Clip {
 
     pub fn remove_step(&mut self, index: usize) -> Option<u8> {
         if index < self.notes.len() {
+            if index < self.poly.len() {
+                self.poly.remove(index);
+            }
             Some(self.notes.remove(index))
         } else {
             None
@@ -141,5 +207,19 @@ impl Clip {
 
     pub fn clear_notes(&mut self) {
         self.notes.clear();
+        self.poly.clear();
     }
+}
+
+/// Split layered steps into primary `notes` + remaining `poly`.
+pub fn split_poly_steps(steps: &[Vec<u8>]) -> (Vec<u8>, Vec<Vec<u8>>) {
+    let mut notes = Vec::with_capacity(steps.len());
+    let mut poly = Vec::with_capacity(steps.len());
+    for step in steps {
+        let mut iter = step.iter().copied().filter(|&n| n != 0);
+        let primary = iter.next().unwrap_or(0);
+        notes.push(primary);
+        poly.push(iter.collect());
+    }
+    (notes, poly)
 }

@@ -89,9 +89,21 @@ pub fn draw_midi_editor(
                         *note = n.clamp(0, 127) as u8;
                         dirty = true;
                     }
-                    // Piano-ish quick picks
+                    // Quick picks — keys + GM drums
                     if ui.small_button("C3").clicked() {
                         *note = 60;
+                        dirty = true;
+                    }
+                    if ui.small_button("Kick").clicked() {
+                        *note = 36;
+                        dirty = true;
+                    }
+                    if ui.small_button("Snare").clicked() {
+                        *note = 38;
+                        dirty = true;
+                    }
+                    if ui.small_button("Hat").clicked() {
+                        *note = 42;
                         dirty = true;
                     }
                     if ui.small_button("Rest").clicked() {

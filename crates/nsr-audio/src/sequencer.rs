@@ -25,9 +25,13 @@ fn is_section(kind: InstrumentKind) -> bool {
 #[derive(Debug)]
 pub struct TrackClipPlayer {
     pub notes: Vec<u8>,
+    /// Extra simultaneous hits per step (layered drums).
+    pub poly: Vec<Vec<u8>>,
     pub length_beats: f32,
     pub kind: InstrumentKind,
     pub gain: f32,
+    /// GM drum kit program when `kind` is DrumKit.
+    pub drum_program: u8,
     pub active: bool,
     step: usize,
     voice_sine: SineVoice,
@@ -41,15 +45,19 @@ pub struct TrackClipPlayer {
     sample_rate: f32,
     /// Last MIDI note sent to the shared SoundFont piano (for clip playback).
     sf_note: Option<u8>,
+    /// Active SoundFont drum notes this step (for note-offs).
+    sf_drum_notes: Vec<u8>,
 }
 
 impl TrackClipPlayer {
     pub fn new(sample_rate: f32) -> Self {
         Self {
             notes: Vec::new(),
+            poly: Vec::new(),
             length_beats: 4.0,
             kind: InstrumentKind::SineSynth,
             gain: 0.35,
+            drum_program: 0,
             active: false,
             step: usize::MAX,
             voice_sine: SineVoice::new(sample_rate),
@@ -61,17 +69,29 @@ impl TrackClipPlayer {
             drum_phase: 0.0,
             sample_rate,
             sf_note: None,
+            sf_drum_notes: Vec::new(),
         }
     }
 
-    pub fn launch(&mut self, notes: Vec<u8>, length_beats: f32, kind: InstrumentKind, gain: f32) {
+    pub fn launch(
+        &mut self,
+        notes: Vec<u8>,
+        poly: Vec<Vec<u8>>,
+        length_beats: f32,
+        kind: InstrumentKind,
+        gain: f32,
+        drum_program: u8,
+    ) {
         self.notes = notes;
+        self.poly = poly;
         self.length_beats = length_beats.max(0.25);
         self.kind = kind;
         self.gain = gain.clamp(0.0, 1.0);
+        self.drum_program = drum_program;
         self.active = !self.notes.is_empty();
         self.step = usize::MAX;
         self.sf_note = None;
+        self.sf_drum_notes.clear();
         self.voice_sine.note_off();
         self.voice_saw.note_off();
         self.voice_piano.force_off();
@@ -90,6 +110,23 @@ impl TrackClipPlayer {
         self.step = usize::MAX;
     }
 
+    fn hits_at(&self, step: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        if let Some(&n) = self.notes.get(step) {
+            if n != 0 {
+                out.push(n);
+            }
+        }
+        if let Some(extra) = self.poly.get(step) {
+            for &n in extra {
+                if n != 0 && !out.contains(&n) {
+                    out.push(n);
+                }
+            }
+        }
+        out
+    }
+
     fn release_sf(&mut self, sampled: &mut SampledPiano) {
         if let Some(n) = self.sf_note.take() {
             match self.kind {
@@ -98,23 +135,36 @@ impl TrackClipPlayer {
                 _ => {}
             }
         }
+        for n in self.sf_drum_notes.drain(..) {
+            sampled.note_off_drum(n);
+        }
     }
 
-    fn trigger_sf(&mut self, note: u8, sampled: &mut SampledPiano) {
+    fn trigger_sf_hits(&mut self, hits: &[u8], sampled: &mut SampledPiano) {
         self.release_sf(sampled);
-        if note == 0 || !sampled.is_ready() {
+        if hits.is_empty() || !sampled.is_ready() {
             return;
         }
         match self.kind {
             InstrumentKind::GrandPiano => {
+                let note = hits[0];
                 let vel = (self.gain.max(0.55) * 1.25).clamp(0.25, 1.0);
                 sampled.note_on_grand(note, vel);
                 self.sf_note = Some(note);
             }
             InstrumentKind::ElectricPiano => {
+                let note = hits[0];
                 let vel = self.gain.clamp(0.2, 1.0);
                 sampled.note_on_ep(note, vel);
                 self.sf_note = Some(note);
+            }
+            InstrumentKind::DrumKit => {
+                sampled.set_drum_program(self.drum_program);
+                let vel = (self.gain.max(0.55) * 1.15).clamp(0.3, 1.0);
+                for &note in hits {
+                    sampled.note_on_drum(note, vel);
+                    self.sf_drum_notes.push(note);
+                }
             }
             _ => {}
         }
@@ -162,7 +212,7 @@ impl TrackClipPlayer {
                     self.voice_section.note_on(k, note, self.gain);
                 }
             }
-            InstrumentKind::SamplerStub => {
+            InstrumentKind::SamplerStub | InstrumentKind::DrumKit => {
                 self.voice_sine.note_off();
                 self.voice_saw.note_off();
                 self.voice_piano.force_off();
@@ -195,47 +245,54 @@ impl TrackClipPlayer {
 
         if step != self.step {
             self.step = step;
-            let note = self.notes[step];
+            let hits = self.hits_at(step);
             let use_sf = sampled.is_ready()
                 && matches!(
                     self.kind,
-                    InstrumentKind::GrandPiano | InstrumentKind::ElectricPiano
+                    InstrumentKind::GrandPiano
+                        | InstrumentKind::ElectricPiano
+                        | InstrumentKind::DrumKit
                 );
             if use_sf {
-                self.trigger_sf(note, sampled);
+                self.trigger_sf_hits(&hits, sampled);
             } else {
-                self.trigger_step(note);
+                // Stub path is monophonic — fire the first hit.
+                self.trigger_step(hits.first().copied().unwrap_or(0));
             }
         }
 
         match self.kind {
             InstrumentKind::SineSynth => self.voice_sine.process(),
             InstrumentKind::SawSynth => self.voice_saw.process(),
-            InstrumentKind::GrandPiano | InstrumentKind::ElectricPiano => {
+            InstrumentKind::GrandPiano | InstrumentKind::ElectricPiano | InstrumentKind::DrumKit => {
                 if sampled.is_ready() {
                     // Audio comes from the shared SoundFont bus.
                     0.0
+                } else if matches!(self.kind, InstrumentKind::DrumKit) {
+                    self.process_stub_drum()
                 } else {
                     self.voice_piano.process()
                 }
             }
             k if is_section(k) => self.voice_section.process(),
-            InstrumentKind::SamplerStub => {
-                if self.drum_samples_left == 0 {
-                    return 0.0;
-                }
-                self.drum_samples_left -= 1;
-                let note = self.notes.get(self.step).copied().unwrap_or(36);
-                let hz = 440.0 * 2f32.powf((note as f32 - 69.0) / 12.0);
-                let env = self.drum_samples_left as f32 / (self.sample_rate * 0.09).max(1.0);
-                let env = env.clamp(0.0, 1.0);
-                let s = self.drum_phase.sin() * self.drum_amp * env;
-                self.drum_phase = (self.drum_phase + TAU * hz / self.sample_rate) % TAU;
-                let _ = self.voice_sine.process();
-                s
-            }
+            InstrumentKind::SamplerStub => self.process_stub_drum(),
             _ => 0.0,
         }
+    }
+
+    fn process_stub_drum(&mut self) -> f32 {
+        if self.drum_samples_left == 0 {
+            return 0.0;
+        }
+        self.drum_samples_left -= 1;
+        let note = self.notes.get(self.step).copied().unwrap_or(36);
+        let hz = 440.0 * 2f32.powf((note as f32 - 69.0) / 12.0);
+        let env = self.drum_samples_left as f32 / (self.sample_rate * 0.09).max(1.0);
+        let env = env.clamp(0.0, 1.0);
+        let s = self.drum_phase.sin() * self.drum_amp * env;
+        self.drum_phase = (self.drum_phase + TAU * hz / self.sample_rate) % TAU;
+        let _ = self.voice_sine.process();
+        s
     }
 }
 
@@ -264,12 +321,14 @@ impl SessionSequencer {
         &mut self,
         track: usize,
         notes: Vec<u8>,
+        poly: Vec<Vec<u8>>,
         length_beats: f32,
         kind: InstrumentKind,
         gain: f32,
+        drum_program: u8,
     ) {
         if let Some(t) = self.tracks.get_mut(track) {
-            t.launch(notes, length_beats, kind, gain);
+            t.launch(notes, poly, length_beats, kind, gain, drum_program);
         }
     }
 
@@ -308,7 +367,15 @@ mod tests {
     fn launches_and_steps_notes() {
         let mut seq = SessionSequencer::new(1, 48_000.0);
         let mut sf = SampledPiano::try_load(48_000.0);
-        seq.launch_track(0, vec![60, 0, 64, 0], 4.0, InstrumentKind::SineSynth, 0.4);
+        seq.launch_track(
+            0,
+            vec![60, 0, 64, 0],
+            Vec::new(),
+            4.0,
+            InstrumentKind::SineSynth,
+            0.4,
+            0,
+        );
         assert!(seq.tracks[0].active);
         let mut buf = [0.0f32; 1];
         seq.process_tracks(0.0, &mut buf, &mut sf);
@@ -326,7 +393,7 @@ mod tests {
     fn stop_silences_track() {
         let mut seq = SessionSequencer::new(1, 48_000.0);
         let mut sf = SampledPiano::try_load(48_000.0);
-        seq.launch_track(0, vec![60], 4.0, InstrumentKind::SawSynth, 0.5);
+        seq.launch_track(0, vec![60], Vec::new(), 4.0, InstrumentKind::SawSynth, 0.5, 0);
         seq.stop_track(0, &mut sf);
         let mut buf = [0.0f32; 1];
         seq.process_tracks(0.1, &mut buf, &mut sf);

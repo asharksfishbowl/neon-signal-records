@@ -13,9 +13,11 @@ use crate::{Mixer, SessionSequencer, TransportClock};
 pub struct RenderLaunch {
     pub track: usize,
     pub notes: Vec<u8>,
+    pub poly: Vec<Vec<u8>>,
     pub length_beats: f32,
     pub kind: InstrumentKind,
     pub gain: f32,
+    pub drum_program: u8,
 }
 
 /// Collect non-empty clip launches for a scene index.
@@ -35,9 +37,11 @@ pub fn launches_for_scene(project: &Project, scene: usize) -> Vec<RenderLaunch> 
         out.push(RenderLaunch {
             track: ti,
             notes: clip.notes.clone(),
+            poly: clip.poly.clone(),
             length_beats: clip.length_beats.max(0.25),
             kind: preset.map(|p| p.kind).unwrap_or(InstrumentKind::SineSynth),
             gain: preset.map(|p| p.gain).unwrap_or(0.35),
+            drum_program: preset.map(|p| p.drum_program).unwrap_or(0),
         });
     }
     out
@@ -79,9 +83,11 @@ pub fn render_progression(
             sequencer.launch_track(
                 launch.track,
                 launch.notes.clone(),
+                launch.poly.clone(),
                 launch.length_beats,
                 launch.kind,
                 launch.gain,
+                launch.drum_program,
             );
         }
 

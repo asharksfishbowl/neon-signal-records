@@ -108,7 +108,7 @@ impl LiveTrackVoice {
                 self.silence_others(false, true);
                 self.section.note_on(k, note, vel);
             }
-            InstrumentKind::SamplerStub => {
+            InstrumentKind::SamplerStub | InstrumentKind::DrumKit => {
                 self.silence_others(false, false);
                 self.drum_hz = 440.0 * 2f32.powf((note as f32 - 69.0) / 12.0);
                 self.drum_phase = 0.0;
@@ -136,7 +136,7 @@ impl LiveTrackVoice {
                     self.voice_saw.note_off();
                 }
             }
-            InstrumentKind::SamplerStub => {}
+            InstrumentKind::SamplerStub | InstrumentKind::DrumKit => {}
             _ => {}
         }
     }
@@ -157,7 +157,7 @@ impl LiveTrackVoice {
             InstrumentKind::GrandPiano => self.piano.process(),
             InstrumentKind::ElectricPiano => self.piano.process() * 0.9,
             k if is_section(k) => self.section.process(),
-            InstrumentKind::SamplerStub => {
+            InstrumentKind::SamplerStub | InstrumentKind::DrumKit => {
                 if self.drum_samples_left == 0 {
                     return 0.0;
                 }

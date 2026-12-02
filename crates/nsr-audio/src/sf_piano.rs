@@ -17,6 +17,8 @@ const SF2_URL: &str =
 
 const CH_GRAND: u8 = 0;
 const CH_EP: u8 = 1;
+/// GM percussion channel (0-based MIDI ch 10).
+const CH_DRUM: u8 = 9;
 const PROG_ACOUSTIC_GRAND: u8 = 0;
 const PROG_ELECTRIC_PIANO: u8 = 4;
 
@@ -44,6 +46,8 @@ pub struct SampledPiano {
     lp: f32,
     /// Mild resonant feedback state.
     bp: f32,
+    /// Last GM drum-kit program selected on channel 10.
+    drum_program: u8,
 }
 
 impl std::fmt::Debug for SampledPiano {
@@ -77,6 +81,7 @@ impl SampledPiano {
                     resonance: 0.15,
                     lp: 0.0,
                     bp: 0.0,
+                    drum_program: 0,
                 }
             }
             Err(e) => {
@@ -99,6 +104,7 @@ impl SampledPiano {
             resonance: 0.15,
             lp: 0.0,
             bp: 0.0,
+            drum_program: 0,
         }
     }
 
@@ -187,6 +193,29 @@ impl SampledPiano {
         self.note_off(CH_EP, note);
     }
 
+    /// Select a FluidR3 / GM drum kit program on channel 10.
+    pub fn set_drum_program(&mut self, program: u8) {
+        if self.drum_program == program && self.ready {
+            return;
+        }
+        self.drum_program = program;
+        let Some(synth) = self.synth.as_mut() else {
+            return;
+        };
+        let _ = synth.send_event(MidiEvent::ProgramChange {
+            channel: CH_DRUM,
+            program_id: program,
+        });
+    }
+
+    pub fn note_on_drum(&mut self, note: u8, velocity: f32) {
+        self.note_on(CH_DRUM, note, velocity);
+    }
+
+    pub fn note_off_drum(&mut self, note: u8) {
+        self.note_off(CH_DRUM, note);
+    }
+
     fn note_on(&mut self, channel: u8, note: u8, velocity: f32) {
         let Some(synth) = self.synth.as_mut() else {
             return;
@@ -216,6 +245,7 @@ impl SampledPiano {
         };
         let _ = synth.send_event(MidiEvent::AllNotesOff { channel: CH_GRAND });
         let _ = synth.send_event(MidiEvent::AllNotesOff { channel: CH_EP });
+        let _ = synth.send_event(MidiEvent::AllNotesOff { channel: CH_DRUM });
     }
 
     /// Advance the sampler by one frame; returns mono mix.
@@ -274,6 +304,11 @@ fn load_synth(path: &Path, sample_rate: f32) -> Result<Synth, SfPianoError> {
         channel: CH_EP,
         program_id: PROG_ELECTRIC_PIANO,
     });
+    // GM percussion channel — Standard kit by default.
+    let _ = synth.send_event(MidiEvent::ProgramChange {
+        channel: CH_DRUM,
+        program_id: 0,
+    });
     // Channel volume / expression at full for the acoustic grand.
     let _ = synth.send_event(MidiEvent::ControlChange {
         channel: CH_GRAND,
@@ -289,6 +324,11 @@ fn load_synth(path: &Path, sample_rate: f32) -> Result<Synth, SfPianoError> {
         channel: CH_EP,
         ctrl: 7,
         value: 115,
+    });
+    let _ = synth.send_event(MidiEvent::ControlChange {
+        channel: CH_DRUM,
+        ctrl: 7,
+        value: 127,
     });
 
     Ok(synth)

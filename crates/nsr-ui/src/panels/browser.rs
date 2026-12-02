@@ -73,6 +73,7 @@ pub fn draw_browser(
                     InstrumentKind::Strings,
                     InstrumentKind::WindFlute,
                     InstrumentKind::WindReed,
+                    InstrumentKind::DrumKit,
                     InstrumentKind::SamplerStub,
                     InstrumentKind::PercussionTuned,
                     InstrumentKind::SineSynth,

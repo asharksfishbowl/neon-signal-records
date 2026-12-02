@@ -22,7 +22,10 @@ impl Default for InstrumentId {
 pub enum InstrumentKind {
     SineSynth,
     SawSynth,
+    /// Procedural sine hit (fallback when SoundFont drums unavailable).
     SamplerStub,
+    /// GM drum kit via FluidR3 channel 10 (`drum_program` selects the kit).
+    DrumKit,
     /// Additive polyphonic grand piano (procedural).
     GrandPiano,
     /// Soft Rhodes-ish electric piano.
@@ -49,6 +52,7 @@ impl InstrumentKind {
             Self::SineSynth => "Sine",
             Self::SawSynth => "Saw",
             Self::SamplerStub => "Drum Hit",
+            Self::DrumKit => "Drum Kit",
             Self::GrandPiano => "Grand Piano",
             Self::ElectricPiano => "Electric Piano",
             Self::Organ => "Organ",
@@ -66,6 +70,7 @@ impl InstrumentKind {
             Self::SineSynth => "sine",
             Self::SawSynth => "saw",
             Self::SamplerStub => "hit",
+            Self::DrumKit => "kit",
             Self::GrandPiano => "piano",
             Self::ElectricPiano => "ep",
             Self::Organ => "org",
@@ -76,6 +81,10 @@ impl InstrumentKind {
             Self::WindReed => "reed",
             Self::PercussionTuned => "timp",
         }
+    }
+
+    pub fn is_drums(self) -> bool {
+        matches!(self, Self::DrumKit | Self::SamplerStub)
     }
 }
 
@@ -88,6 +97,9 @@ pub struct InstrumentPreset {
     pub category: String,
     /// Default gain 0.0–1.0.
     pub gain: f32,
+    /// GM drum-kit program on channel 10 (FluidR3). Ignored for non-drum kinds.
+    #[serde(default)]
+    pub drum_program: u8,
 }
 
 impl InstrumentPreset {
@@ -103,6 +115,7 @@ impl InstrumentPreset {
             kind,
             category: category.into(),
             gain,
+            drum_program: 0,
         }
     }
 
@@ -116,6 +129,12 @@ impl InstrumentPreset {
 
     pub fn sampler_stub(name: impl Into<String>) -> Self {
         Self::make(name, InstrumentKind::SamplerStub, "Percussion", 0.5)
+    }
+
+    pub fn drum_kit(name: impl Into<String>, program: u8) -> Self {
+        let mut p = Self::make(name, InstrumentKind::DrumKit, "Drums", 0.72);
+        p.drum_program = program;
+        p
     }
 
     pub fn grand_piano(name: impl Into<String>) -> Self {
@@ -175,12 +194,21 @@ impl InstrumentPreset {
             Self::flute("Airy Wind"),
             Self::reed("Clarinet Soft"),
             Self::reed("Reed Ensemble"),
-            // Percussion
+            // Drum kits (FluidR3 GM channel-10 programs)
+            Self::drum_kit("Standard Kit", 0),
+            Self::drum_kit("Room Kit", 8),
+            Self::drum_kit("Power Kit", 16),
+            Self::drum_kit("Electronic Kit", 24),
+            Self::drum_kit("Analog 808 Kit", 25),
+            Self::drum_kit("Jazz Kit", 32),
+            Self::drum_kit("Brush Kit", 40),
+            Self::drum_kit("Orchestra Kit", 48),
+            // Tuned perc + legacy stubs
+            Self::perc_tuned("Timpani"),
+            Self::perc_tuned("Deep Tom"),
             Self::sampler_stub("Kick Stub"),
             Self::sampler_stub("Snare Stub"),
             Self::sampler_stub("Hat Stub"),
-            Self::perc_tuned("Timpani"),
-            Self::perc_tuned("Deep Tom"),
             // Synths (legacy / utility)
             Self::sine("Neon Pad"),
             Self::saw("Signal Lead"),

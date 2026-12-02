@@ -301,12 +301,15 @@ impl NeonSignalApp {
             .and_then(|id| self.project.instrument(id));
         let kind = preset.map(|i| i.kind).unwrap_or(InstrumentKind::SineSynth);
         let gain = preset.map(|i| i.gain).unwrap_or(0.35);
+        let drum_program = preset.map(|i| i.drum_program).unwrap_or(0);
         Some(ClipLaunch {
             track,
             notes: clip.notes.clone(),
+            poly: clip.poly.clone(),
             length_beats: clip.length_beats,
             kind,
             gain,
+            drum_program,
         })
     }
 
@@ -439,6 +442,14 @@ impl NeonSignalApp {
         note_glow_on(&mut self.note_glow, note);
         let track = self.live_target_track();
         let (kind, gain) = self.track_instrument(track);
+        let drum_program = self
+            .project
+            .tracks
+            .get(track)
+            .and_then(|t| t.instrument)
+            .and_then(|id| self.project.instrument(id))
+            .map(|p| p.drum_program)
+            .unwrap_or(0);
         let ctrl = self
             .project
             .tracks
@@ -449,7 +460,12 @@ impl NeonSignalApp {
             * (0.55 + ctrl.hardness * 0.45)
             * ctrl.tone_gain.clamp(0.2, 1.5))
         .clamp(0.05, 1.0);
-        self.audio.live_note_on(track, note, vel, kind, gain);
+        if kind == InstrumentKind::DrumKit {
+            self.audio
+                .live_drum_on(track, note, vel, gain, drum_program);
+        } else {
+            self.audio.live_note_on(track, note, vel, kind, gain);
+        }
 
         let track_name = self
             .project
@@ -616,7 +632,7 @@ impl NeonSignalApp {
             if clip.notes.is_empty() {
                 return None;
             }
-            Some((clip.length_beats, clip.notes.clone()))
+            Some((clip.length_beats, clip.notes.clone(), clip.poly.clone()))
         });
         glow_from_clip_notes(&mut self.note_glow, beat, clips);
     }

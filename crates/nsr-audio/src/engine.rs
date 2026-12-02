@@ -68,9 +68,11 @@ impl EngineShared {
 pub struct ClipLaunch {
     pub track: usize,
     pub notes: Vec<u8>,
+    pub poly: Vec<Vec<u8>>,
     pub length_beats: f32,
     pub kind: InstrumentKind,
     pub gain: f32,
+    pub drum_program: u8,
 }
 
 /// One Core Audio / cpal output device.
@@ -427,9 +429,11 @@ impl AudioEngine {
         s.sequencer.launch_track(
             launch.track,
             launch.notes,
+            launch.poly,
             launch.length_beats,
             launch.kind,
             launch.gain,
+            launch.drum_program,
         );
         s.clock.playing = true;
     }
@@ -475,7 +479,7 @@ impl AudioEngine {
         if s.track_scratch.len() <= track {
             s.track_scratch.resize(track + 1, 0.0);
         }
-        // Sampled FluidR3 grand / EP when available (article-style VST path).
+        // Sampled FluidR3 grand / EP / drums when available.
         if s.sampled_piano.is_ready() {
             match kind {
                 InstrumentKind::GrandPiano => {
@@ -489,10 +493,33 @@ impl AudioEngine {
                     s.sampled_piano.note_on_ep(note, vel);
                     return;
                 }
+                InstrumentKind::DrumKit => {
+                    let vel = (velocity * gain.max(0.55) * 1.2).clamp(0.2, 1.0);
+                    s.sampled_piano.note_on_drum(note, vel);
+                    return;
+                }
                 _ => {}
             }
         }
         s.live.note_on(track, note, velocity, kind, gain);
+    }
+
+    /// Live drum-kit note with an explicit GM kit program.
+    pub fn live_drum_on(&self, track: usize, note: u8, velocity: f32, gain: f32, program: u8) {
+        let mut s = self.shared.lock();
+        s.live.ensure_tracks(track + 1);
+        s.mixer.ensure_channels(track + 1);
+        if s.track_scratch.len() <= track {
+            s.track_scratch.resize(track + 1, 0.0);
+        }
+        if s.sampled_piano.is_ready() {
+            s.sampled_piano.set_drum_program(program);
+            let vel = (velocity * gain.max(0.55) * 1.2).clamp(0.2, 1.0);
+            s.sampled_piano.note_on_drum(note, vel);
+            return;
+        }
+        s.live
+            .note_on(track, note, velocity, InstrumentKind::SamplerStub, gain);
     }
 
     pub fn live_note_off(&self, track: usize, note: u8) {
@@ -500,6 +527,7 @@ impl AudioEngine {
         if s.sampled_piano.is_ready() {
             s.sampled_piano.note_off_grand(note);
             s.sampled_piano.note_off_ep(note);
+            s.sampled_piano.note_off_drum(note);
         }
         s.live.note_off(track, note);
     }

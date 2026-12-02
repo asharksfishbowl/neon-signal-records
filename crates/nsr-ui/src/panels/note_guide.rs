@@ -135,11 +135,20 @@ pub fn draw_note_guide(
     });
 
     let mut unique: Vec<u8> = notes.iter().copied().filter(|&n| n != 0).collect();
+    if let Some(clip) = project.tracks.get(t).and_then(|tr| tr.clips.get(s)) {
+        for extra in &clip.poly {
+            for &n in extra {
+                if n != 0 {
+                    unique.push(n);
+                }
+            }
+        }
+    }
     unique.sort_unstable();
     unique.dedup();
     if !unique.is_empty() {
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Keys:").small().weak());
+            ui.label(RichText::new("Hits:").small().weak());
             for n in unique {
                 ui.colored_label(
                     Color32::from_rgb(0x7a, 0xe0, 0xff),

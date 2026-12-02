@@ -242,15 +242,23 @@ pub fn clip_step_at(beat_position: f64, length_beats: f32, step_count: usize) ->
 pub fn glow_from_clip_notes(
     glow: &mut [f32; 128],
     beat_position: f64,
-    clips: impl Iterator<Item = (f32, Vec<u8>)>,
+    clips: impl Iterator<Item = (f32, Vec<u8>, Vec<Vec<u8>>)>,
 ) {
-    for (length_beats, notes) in clips {
+    for (length_beats, notes, poly) in clips {
         let Some(step) = clip_step_at(beat_position, length_beats, notes.len()) else {
             continue;
         };
-        let note = notes[step];
-        if note != 0 {
-            note_glow_on(glow, note);
+        if let Some(&note) = notes.get(step) {
+            if note != 0 {
+                note_glow_on(glow, note);
+            }
+        }
+        if let Some(extra) = poly.get(step) {
+            for &note in extra {
+                if note != 0 {
+                    note_glow_on(glow, note);
+                }
+            }
         }
     }
 }
