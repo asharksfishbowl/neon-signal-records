@@ -45,14 +45,14 @@ pub fn draw_piano_overlay(ui: &mut Ui, glow: &[f32; 128]) -> Option<u8> {
                 .color(NEON_MAGENTA),
         );
         ui.label(
-            RichText::new("soft = pattern · bright = now — MiniLab / A–K / click")
+            RichText::new("all notes labeled · glow only while playing — MiniLab / A–K / click")
                 .small()
                 .weak(),
         );
     });
     ui.add_space(4.0);
 
-    let height = 96.0_f32;
+    let height = 100.0_f32;
     let white_count = (PIANO_LOW..=PIANO_HIGH).filter(|n| !is_black(*n)).count().max(1);
     let pad = 4.0_f32;
     let avail = ui.available_width().max(200.0);
@@ -90,7 +90,7 @@ pub fn draw_piano_overlay(ui: &mut Ui, glow: &[f32; 128]) -> Option<u8> {
     for &(note, rect) in &white_rects {
         let g = glow[note as usize];
         let base = Color32::from_rgb(0xe8, 0xe0, 0xf5);
-        let fill = if g > 0.02 {
+        let fill = if g > 0.05 {
             glow_color(note, g)
         } else {
             base
@@ -102,21 +102,32 @@ pub fn draw_piano_overlay(ui: &mut Ui, glow: &[f32; 128]) -> Option<u8> {
             egui::Stroke::new(1.0_f32, Color32::from_rgb(0x40, 0x30, 0x55)),
         );
         if g > 0.15 {
-            // Outer neon halo
             let halo = rect.expand(2.0 + g * 4.0);
             let mut c = glow_color(note, g);
             c = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (40.0 + g * 100.0) as u8);
             painter.rect_stroke(halo, 4.0, egui::Stroke::new(2.0_f32 + g * 2.0, c));
         }
-        if note % 12 == 0 {
-            painter.text(
-                Pos2::new(rect.center().x, rect.bottom() - 14.0),
-                egui::Align2::CENTER_BOTTOM,
-                note_name(note),
-                egui::FontId::proportional(11.0),
-                Color32::from_rgb(0x60, 0x40, 0x80),
-            );
-        }
+        // Label every white key (C gets octave number).
+        let label = if note % 12 == 0 {
+            format!("{}{}", note_name(note), (note as i32 / 12) - 1)
+        } else {
+            note_name(note).to_string()
+        };
+        let label_color = if g > 0.2 {
+            Color32::from_rgb(0x12, 0x08, 0x1a)
+        } else if note % 12 == 0 {
+            Color32::from_rgb(0x60, 0x20, 0x80)
+        } else {
+            Color32::from_rgb(0x70, 0x58, 0x88)
+        };
+        let font_size = if white_w >= 28.0 { 11.0 } else { 9.0 };
+        painter.text(
+            Pos2::new(rect.center().x, rect.bottom() - 12.0),
+            egui::Align2::CENTER_BOTTOM,
+            label,
+            egui::FontId::proportional(font_size),
+            label_color,
+        );
     }
 
     // Pass 2 — black keys
@@ -136,7 +147,7 @@ pub fn draw_piano_overlay(ui: &mut Ui, glow: &[f32; 128]) -> Option<u8> {
 
     for &(note, rect) in &black_rects {
         let g = glow[note as usize];
-        let fill = if g > 0.02 {
+        let fill = if g > 0.05 {
             glow_color(note, g)
         } else {
             Color32::from_rgb(0x12, 0x0c, 0x1c)
@@ -152,6 +163,20 @@ pub fn draw_piano_overlay(ui: &mut Ui, glow: &[f32; 128]) -> Option<u8> {
             let mut c = glow_color(note, g);
             c = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (50.0 + g * 120.0) as u8);
             painter.rect_stroke(halo, 3.0, egui::Stroke::new(2.0_f32 + g, c));
+        }
+        if rect.width() >= 14.0 {
+            let label_color = if g > 0.2 {
+                Color32::from_rgb(0x12, 0x08, 0x1a)
+            } else {
+                Color32::from_rgb(0xc8, 0xb8, 0xd8)
+            };
+            painter.text(
+                Pos2::new(rect.center().x, rect.bottom() - 6.0),
+                egui::Align2::CENTER_BOTTOM,
+                note_name(note),
+                egui::FontId::proportional(8.0),
+                label_color,
+            );
         }
     }
 

@@ -27,7 +27,7 @@ pub use icons::{icon_button, icon_only_button, paint_icon, IconKind};
 pub use levels::draw_levels;
 pub use midi_editor::draw_midi_editor;
 pub use midi_ports::MidiPortAction;
-pub use note_guide::{apply_guide_glow, draw_note_guide, guide_clip};
+pub use note_guide::draw_note_guide;
 pub use panel_chrome::collapsible_panel_header;
 pub use piano_overlay::{
     clip_step_at, draw_piano_overlay, glow_from_clip_notes, note_glow_off, note_glow_on,

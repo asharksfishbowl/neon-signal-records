@@ -10,13 +10,13 @@ use nsr_midi::{
 use nsr_plugins::PluginHost;
 
 use crate::panels::{
-    apply_generate, apply_generate_band, apply_guide_glow, auto_role_for_track, clip_step_at,
-    draw_arrangement_view, draw_browser, draw_device_rack, draw_generate_window, draw_levels,
-    draw_midi_editor, draw_note_guide, draw_piano_overlay, draw_session_view, draw_settings,
-    draw_transport, draw_view_switcher, draw_virtual_push, glow_from_clip_notes, guide_clip,
-    icon_button, note_glow_off, note_glow_on, tick_note_glow, AppView, GenerateAction,
-    GenerateState, IconKind, MidiPortAction, SessionAction, SessionLaunch, SettingsState,
-    SettingsView, TransportAction, collapsible_panel_header,
+    apply_generate, apply_generate_band, auto_role_for_track, clip_step_at, draw_arrangement_view,
+    draw_browser, draw_device_rack, draw_generate_window, draw_levels, draw_midi_editor,
+    draw_note_guide, draw_piano_overlay, draw_session_view, draw_settings, draw_transport,
+    draw_view_switcher, draw_virtual_push, glow_from_clip_notes, icon_button, note_glow_off,
+    note_glow_on, tick_note_glow, AppView, GenerateAction, GenerateState, IconKind,
+    MidiPortAction, SessionAction, SessionLaunch, SettingsState, SettingsView, TransportAction,
+    collapsible_panel_header,
 };
 use crate::theme::{neon_visuals, BRAND_PURPLE_EGUI, NEON_CYAN};
 
@@ -603,40 +603,22 @@ impl NeonSignalApp {
         cells
     }
 
-    /// Light keys for playing clips + soft preview of the selected clip’s notes to play.
+    /// Light keys only while clips (or live input) are actually sounding.
     fn sync_clip_note_glow(&mut self) {
+        if self.project.transport != TransportState::Playing
+            && self.project.transport != TransportState::Recording
+        {
+            return;
+        }
         let beat = self.audio.beat_position();
-        if self.project.transport == TransportState::Playing
-            || self.project.transport == TransportState::Recording
-        {
-            let clips = self.playing_cells().into_iter().filter_map(|(t, s)| {
-                let clip = self.project.tracks.get(t)?.clips.get(s)?;
-                if clip.notes.is_empty() {
-                    return None;
-                }
-                Some((clip.length_beats, clip.notes.clone()))
-            });
-            glow_from_clip_notes(&mut self.note_glow, beat, clips);
-        }
-
-        // Always preview the guided clip so you can relearn a sitting song.
-        if let Some((t, s, notes, len, _, _)) =
-            guide_clip(&self.project, self.selected_track, self.selected_clip)
-        {
-            let playing = self
-                .project
-                .tracks
-                .get(t)
-                .and_then(|tr| tr.clips.get(s))
-                .map(|c| c.is_playing)
-                .unwrap_or(false);
-            let playhead = if playing {
-                clip_step_at(beat, len, notes.len())
-            } else {
-                None
-            };
-            apply_guide_glow(&mut self.note_glow, notes, playhead);
-        }
+        let clips = self.playing_cells().into_iter().filter_map(|(t, s)| {
+            let clip = self.project.tracks.get(t)?.clips.get(s)?;
+            if clip.notes.is_empty() {
+                return None;
+            }
+            Some((clip.length_beats, clip.notes.clone()))
+        });
+        glow_from_clip_notes(&mut self.note_glow, beat, clips);
     }
 
     fn playhead_step_for_selected_clip(&self) -> Option<usize> {

@@ -68,27 +68,6 @@ pub fn guide_clip<'a>(
     ))
 }
 
-/// Soft-glow every unique pitch in the pattern; brighten the playhead step.
-pub fn apply_guide_glow(glow: &mut [f32; 128], notes: &[u8], playhead: Option<usize>) {
-    for &n in notes {
-        if n == 0 {
-            continue;
-        }
-        if let Some(g) = glow.get_mut(n as usize) {
-            *g = (*g).max(0.28);
-        }
-    }
-    if let Some(step) = playhead {
-        if let Some(&n) = notes.get(step) {
-            if n != 0 {
-                if let Some(g) = glow.get_mut(n as usize) {
-                    *g = 1.0;
-                }
-            }
-        }
-    }
-}
-
 /// Draw the note-to-play strip above the neon piano.
 pub fn draw_note_guide(
     ui: &mut Ui,
@@ -100,7 +79,7 @@ pub fn draw_note_guide(
     ui.horizontal(|ui| {
         ui.label(RichText::new("PLAY").strong().color(NEON_MAGENTA));
         ui.label(
-            RichText::new("notes from your clip — lit keys = what to hit")
+            RichText::new("clip sequence · keyboard lights only while notes play")
                 .small()
                 .weak(),
         );
