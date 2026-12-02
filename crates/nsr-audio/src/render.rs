@@ -18,6 +18,7 @@ pub struct RenderLaunch {
     pub kind: InstrumentKind,
     pub gain: f32,
     pub drum_program: u8,
+    pub sf_program: u8,
 }
 
 /// Collect non-empty clip launches for a scene index.
@@ -42,6 +43,7 @@ pub fn launches_for_scene(project: &Project, scene: usize) -> Vec<RenderLaunch> 
             kind: preset.map(|p| p.kind).unwrap_or(InstrumentKind::SineSynth),
             gain: preset.map(|p| p.gain).unwrap_or(0.35),
             drum_program: preset.map(|p| p.drum_program).unwrap_or(0),
+            sf_program: preset.map(|p| p.sf_program).unwrap_or(0),
         });
     }
     out
@@ -88,6 +90,7 @@ pub fn render_progression(
                 launch.kind,
                 launch.gain,
                 launch.drum_program,
+                launch.sf_program,
             );
         }
 

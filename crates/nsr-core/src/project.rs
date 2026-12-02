@@ -132,11 +132,39 @@ impl Project {
             8.0,
         );
 
-        // Pads follow the same harmonic roots (held triad shapes).
-        fill_clip(&mut tracks[1], 0, "Pad Am", pad, vec![45, 52, 57], [0xb9, 0x67, 0xff]);
-        fill_clip(&mut tracks[1], 1, "Pad F", pad, vec![41, 48, 53], [0x9a, 0x4d, 0xe8]);
-        fill_clip(&mut tracks[1], 2, "Pad C", pad, vec![48, 55, 60], [0xc9, 0x7a, 0xff]);
-        fill_clip(&mut tracks[1], 3, "Pad G", pad, vec![43, 50, 55], [0x88, 0x55, 0xd0]);
+        // Pads: held string-section triads (simultaneous SF voices).
+        fill_clip_poly(
+            &mut tracks[1],
+            0,
+            "Pad Am",
+            pad,
+            vec![vec![45, 52, 57], vec![45, 52, 57], vec![45, 52, 57], vec![45, 52, 57]],
+            [0xb9, 0x67, 0xff],
+        );
+        fill_clip_poly(
+            &mut tracks[1],
+            1,
+            "Pad F",
+            pad,
+            vec![vec![41, 48, 53], vec![41, 48, 53], vec![41, 48, 53], vec![41, 48, 53]],
+            [0x9a, 0x4d, 0xe8],
+        );
+        fill_clip_poly(
+            &mut tracks[1],
+            2,
+            "Pad C",
+            pad,
+            vec![vec![48, 55, 60], vec![48, 55, 60], vec![48, 55, 60], vec![48, 55, 60]],
+            [0xc9, 0x7a, 0xff],
+        );
+        fill_clip_poly(
+            &mut tracks[1],
+            3,
+            "Pad G",
+            pad,
+            vec![vec![43, 50, 55], vec![43, 50, 55], vec![43, 50, 55], vec![43, 50, 55]],
+            [0x88, 0x55, 0xd0],
+        );
 
         // Lead hooks that outline each chord of the progression.
         fill_clip(

@@ -302,6 +302,7 @@ impl NeonSignalApp {
         let kind = preset.map(|i| i.kind).unwrap_or(InstrumentKind::SineSynth);
         let gain = preset.map(|i| i.gain).unwrap_or(0.35);
         let drum_program = preset.map(|i| i.drum_program).unwrap_or(0);
+        let sf_program = preset.map(|i| i.sf_program).unwrap_or(0);
         Some(ClipLaunch {
             track,
             notes: clip.notes.clone(),
@@ -310,6 +311,7 @@ impl NeonSignalApp {
             kind,
             gain,
             drum_program,
+            sf_program,
         })
     }
 
@@ -442,14 +444,14 @@ impl NeonSignalApp {
         note_glow_on(&mut self.note_glow, note);
         let track = self.live_target_track();
         let (kind, gain) = self.track_instrument(track);
-        let drum_program = self
+        let preset = self
             .project
             .tracks
             .get(track)
             .and_then(|t| t.instrument)
-            .and_then(|id| self.project.instrument(id))
-            .map(|p| p.drum_program)
-            .unwrap_or(0);
+            .and_then(|id| self.project.instrument(id));
+        let drum_program = preset.map(|p| p.drum_program).unwrap_or(0);
+        let sf_program = preset.map(|p| p.sf_program).unwrap_or(0);
         let ctrl = self
             .project
             .tracks
@@ -460,11 +462,18 @@ impl NeonSignalApp {
             * (0.55 + ctrl.hardness * 0.45)
             * ctrl.tone_gain.clamp(0.2, 1.5))
         .clamp(0.05, 1.0);
-        if kind == InstrumentKind::DrumKit {
-            self.audio
-                .live_drum_on(track, note, vel, gain, drum_program);
-        } else {
-            self.audio.live_note_on(track, note, vel, kind, gain);
+        match kind {
+            InstrumentKind::DrumKit => {
+                self.audio
+                    .live_drum_on(track, note, vel, gain, drum_program);
+            }
+            InstrumentKind::Strings => {
+                self.audio
+                    .live_strings_on(track, note, vel, gain, sf_program);
+            }
+            _ => {
+                self.audio.live_note_on(track, note, vel, kind, gain);
+            }
         }
 
         let track_name = self

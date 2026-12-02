@@ -100,6 +100,9 @@ pub struct InstrumentPreset {
     /// GM drum-kit program on channel 10 (FluidR3). Ignored for non-drum kinds.
     #[serde(default)]
     pub drum_program: u8,
+    /// GM melodic program for SoundFont-backed instruments (strings, etc.).
+    #[serde(default)]
+    pub sf_program: u8,
 }
 
 impl InstrumentPreset {
@@ -116,6 +119,7 @@ impl InstrumentPreset {
             category: category.into(),
             gain,
             drum_program: 0,
+            sf_program: 0,
         }
     }
 
@@ -158,7 +162,14 @@ impl InstrumentPreset {
     }
 
     pub fn strings(name: impl Into<String>) -> Self {
-        Self::make(name, InstrumentKind::Strings, "Strings", 0.38)
+        Self::strings_sf(name, 48) // String Ensemble 1
+    }
+
+    /// Sampled FluidR3 strings / orchestra (GM melodic program).
+    pub fn strings_sf(name: impl Into<String>, program: u8) -> Self {
+        let mut p = Self::make(name, InstrumentKind::Strings, "Strings", 0.62);
+        p.sf_program = program;
+        p
     }
 
     pub fn flute(name: impl Into<String>) -> Self {
@@ -185,10 +196,15 @@ impl InstrumentPreset {
             Self::brass("Brass Section"),
             Self::brass("Neon Trumpet"),
             Self::brass("Warm Horns"),
-            // Strings
-            Self::strings("String Section"),
-            Self::strings("Velvet Ensemble"),
-            Self::strings("Cinema Strings"),
+            // Strings — FluidR3 GM sampled ensembles / solos
+            Self::strings_sf("String Section", 48),     // Ensemble 1
+            Self::strings_sf("Velvet Ensemble", 49),    // Ensemble 2
+            Self::strings_sf("Cinema Strings", 44),     // Tremolo
+            Self::strings_sf("Pizzicato Strings", 45),
+            Self::strings_sf("Solo Violin", 40),
+            Self::strings_sf("Solo Viola", 41),
+            Self::strings_sf("Solo Cello", 42),
+            Self::strings_sf("Contrabass", 43),
             // Wind
             Self::flute("Concert Flute"),
             Self::flute("Airy Wind"),

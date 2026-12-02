@@ -32,6 +32,8 @@ pub struct TrackClipPlayer {
     pub gain: f32,
     /// GM drum kit program when `kind` is DrumKit.
     pub drum_program: u8,
+    /// GM melodic program for SoundFont strings (and similar).
+    pub sf_program: u8,
     pub active: bool,
     step: usize,
     voice_sine: SineVoice,
@@ -47,6 +49,8 @@ pub struct TrackClipPlayer {
     sf_note: Option<u8>,
     /// Active SoundFont drum notes this step (for note-offs).
     sf_drum_notes: Vec<u8>,
+    /// Active SoundFont string notes this step (chords / ensembles).
+    sf_string_notes: Vec<u8>,
 }
 
 impl TrackClipPlayer {
@@ -58,6 +62,7 @@ impl TrackClipPlayer {
             kind: InstrumentKind::SineSynth,
             gain: 0.35,
             drum_program: 0,
+            sf_program: 48,
             active: false,
             step: usize::MAX,
             voice_sine: SineVoice::new(sample_rate),
@@ -70,6 +75,7 @@ impl TrackClipPlayer {
             sample_rate,
             sf_note: None,
             sf_drum_notes: Vec::new(),
+            sf_string_notes: Vec::new(),
         }
     }
 
@@ -81,6 +87,7 @@ impl TrackClipPlayer {
         kind: InstrumentKind,
         gain: f32,
         drum_program: u8,
+        sf_program: u8,
     ) {
         self.notes = notes;
         self.poly = poly;
@@ -88,10 +95,12 @@ impl TrackClipPlayer {
         self.kind = kind;
         self.gain = gain.clamp(0.0, 1.0);
         self.drum_program = drum_program;
+        self.sf_program = sf_program;
         self.active = !self.notes.is_empty();
         self.step = usize::MAX;
         self.sf_note = None;
         self.sf_drum_notes.clear();
+        self.sf_string_notes.clear();
         self.voice_sine.note_off();
         self.voice_saw.note_off();
         self.voice_piano.force_off();
@@ -138,6 +147,9 @@ impl TrackClipPlayer {
         for n in self.sf_drum_notes.drain(..) {
             sampled.note_off_drum(n);
         }
+        for n in self.sf_string_notes.drain(..) {
+            sampled.note_off_strings(n);
+        }
     }
 
     fn trigger_sf_hits(&mut self, hits: &[u8], sampled: &mut SampledPiano) {
@@ -157,6 +169,14 @@ impl TrackClipPlayer {
                 let vel = self.gain.clamp(0.2, 1.0);
                 sampled.note_on_ep(note, vel);
                 self.sf_note = Some(note);
+            }
+            InstrumentKind::Strings => {
+                sampled.set_strings_program(self.sf_program);
+                let vel = (self.gain.max(0.45) * 1.1).clamp(0.22, 1.0);
+                for &note in hits {
+                    sampled.note_on_strings(note, vel);
+                    self.sf_string_notes.push(note);
+                }
             }
             InstrumentKind::DrumKit => {
                 sampled.set_drum_program(self.drum_program);
@@ -251,6 +271,7 @@ impl TrackClipPlayer {
                     self.kind,
                     InstrumentKind::GrandPiano
                         | InstrumentKind::ElectricPiano
+                        | InstrumentKind::Strings
                         | InstrumentKind::DrumKit
                 );
             if use_sf {
@@ -264,12 +285,17 @@ impl TrackClipPlayer {
         match self.kind {
             InstrumentKind::SineSynth => self.voice_sine.process(),
             InstrumentKind::SawSynth => self.voice_saw.process(),
-            InstrumentKind::GrandPiano | InstrumentKind::ElectricPiano | InstrumentKind::DrumKit => {
+            InstrumentKind::GrandPiano
+            | InstrumentKind::ElectricPiano
+            | InstrumentKind::Strings
+            | InstrumentKind::DrumKit => {
                 if sampled.is_ready() {
                     // Audio comes from the shared SoundFont bus.
                     0.0
                 } else if matches!(self.kind, InstrumentKind::DrumKit) {
                     self.process_stub_drum()
+                } else if matches!(self.kind, InstrumentKind::Strings) {
+                    self.voice_section.process()
                 } else {
                     self.voice_piano.process()
                 }
@@ -326,9 +352,18 @@ impl SessionSequencer {
         kind: InstrumentKind,
         gain: f32,
         drum_program: u8,
+        sf_program: u8,
     ) {
         if let Some(t) = self.tracks.get_mut(track) {
-            t.launch(notes, poly, length_beats, kind, gain, drum_program);
+            t.launch(
+                notes,
+                poly,
+                length_beats,
+                kind,
+                gain,
+                drum_program,
+                sf_program,
+            );
         }
     }
 
@@ -375,6 +410,7 @@ mod tests {
             InstrumentKind::SineSynth,
             0.4,
             0,
+            0,
         );
         assert!(seq.tracks[0].active);
         let mut buf = [0.0f32; 1];
@@ -393,7 +429,7 @@ mod tests {
     fn stop_silences_track() {
         let mut seq = SessionSequencer::new(1, 48_000.0);
         let mut sf = SampledPiano::try_load(48_000.0);
-        seq.launch_track(0, vec![60], Vec::new(), 4.0, InstrumentKind::SawSynth, 0.5, 0);
+        seq.launch_track(0, vec![60], Vec::new(), 4.0, InstrumentKind::SawSynth, 0.5, 0, 0);
         seq.stop_track(0, &mut sf);
         let mut buf = [0.0f32; 1];
         seq.process_tracks(0.1, &mut buf, &mut sf);

@@ -73,6 +73,7 @@ pub struct ClipLaunch {
     pub kind: InstrumentKind,
     pub gain: f32,
     pub drum_program: u8,
+    pub sf_program: u8,
 }
 
 /// One Core Audio / cpal output device.
@@ -434,6 +435,7 @@ impl AudioEngine {
             launch.kind,
             launch.gain,
             launch.drum_program,
+            launch.sf_program,
         );
         s.clock.playing = true;
     }
@@ -498,6 +500,11 @@ impl AudioEngine {
                     s.sampled_piano.note_on_drum(note, vel);
                     return;
                 }
+                InstrumentKind::Strings => {
+                    let vel = (velocity * gain.max(0.45) * 1.15).clamp(0.15, 1.0);
+                    s.sampled_piano.note_on_strings(note, vel);
+                    return;
+                }
                 _ => {}
             }
         }
@@ -522,11 +529,37 @@ impl AudioEngine {
             .note_on(track, note, velocity, InstrumentKind::SamplerStub, gain);
     }
 
+    /// Live sampled strings with an explicit GM program (ensemble / solo / pizz…).
+    pub fn live_strings_on(
+        &self,
+        track: usize,
+        note: u8,
+        velocity: f32,
+        gain: f32,
+        program: u8,
+    ) {
+        let mut s = self.shared.lock();
+        s.live.ensure_tracks(track + 1);
+        s.mixer.ensure_channels(track + 1);
+        if s.track_scratch.len() <= track {
+            s.track_scratch.resize(track + 1, 0.0);
+        }
+        if s.sampled_piano.is_ready() {
+            s.sampled_piano.set_strings_program(program);
+            let vel = (velocity * gain.max(0.45) * 1.15).clamp(0.15, 1.0);
+            s.sampled_piano.note_on_strings(note, vel);
+            return;
+        }
+        s.live
+            .note_on(track, note, velocity, InstrumentKind::Strings, gain);
+    }
+
     pub fn live_note_off(&self, track: usize, note: u8) {
         let mut s = self.shared.lock();
         if s.sampled_piano.is_ready() {
             s.sampled_piano.note_off_grand(note);
             s.sampled_piano.note_off_ep(note);
+            s.sampled_piano.note_off_strings(note);
             s.sampled_piano.note_off_drum(note);
         }
         s.live.note_off(track, note);

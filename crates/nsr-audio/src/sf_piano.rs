@@ -17,10 +17,13 @@ const SF2_URL: &str =
 
 const CH_GRAND: u8 = 0;
 const CH_EP: u8 = 1;
+/// Sampled strings / orchestra (GM melodic programs).
+const CH_STRINGS: u8 = 2;
 /// GM percussion channel (0-based MIDI ch 10).
 const CH_DRUM: u8 = 9;
 const PROG_ACOUSTIC_GRAND: u8 = 0;
 const PROG_ELECTRIC_PIANO: u8 = 4;
+const PROG_STRING_ENSEMBLE: u8 = 48;
 
 #[derive(Debug, Error)]
 pub enum SfPianoError {
@@ -48,6 +51,8 @@ pub struct SampledPiano {
     bp: f32,
     /// Last GM drum-kit program selected on channel 10.
     drum_program: u8,
+    /// Last GM strings program on the strings channel.
+    strings_program: u8,
 }
 
 impl std::fmt::Debug for SampledPiano {
@@ -82,6 +87,7 @@ impl SampledPiano {
                     lp: 0.0,
                     bp: 0.0,
                     drum_program: 0,
+                    strings_program: PROG_STRING_ENSEMBLE,
                 }
             }
             Err(e) => {
@@ -105,6 +111,7 @@ impl SampledPiano {
             lp: 0.0,
             bp: 0.0,
             drum_program: 0,
+            strings_program: PROG_STRING_ENSEMBLE,
         }
     }
 
@@ -216,6 +223,34 @@ impl SampledPiano {
         self.note_off(CH_DRUM, note);
     }
 
+    /// Select a FluidR3 / GM strings program (ensemble, tremolo, violin, cello…).
+    pub fn set_strings_program(&mut self, program: u8) {
+        let program = if program == 0 {
+            PROG_STRING_ENSEMBLE
+        } else {
+            program
+        };
+        if self.strings_program == program && self.ready {
+            return;
+        }
+        self.strings_program = program;
+        let Some(synth) = self.synth.as_mut() else {
+            return;
+        };
+        let _ = synth.send_event(MidiEvent::ProgramChange {
+            channel: CH_STRINGS,
+            program_id: program,
+        });
+    }
+
+    pub fn note_on_strings(&mut self, note: u8, velocity: f32) {
+        self.note_on(CH_STRINGS, note, velocity);
+    }
+
+    pub fn note_off_strings(&mut self, note: u8) {
+        self.note_off(CH_STRINGS, note);
+    }
+
     fn note_on(&mut self, channel: u8, note: u8, velocity: f32) {
         let Some(synth) = self.synth.as_mut() else {
             return;
@@ -245,6 +280,7 @@ impl SampledPiano {
         };
         let _ = synth.send_event(MidiEvent::AllNotesOff { channel: CH_GRAND });
         let _ = synth.send_event(MidiEvent::AllNotesOff { channel: CH_EP });
+        let _ = synth.send_event(MidiEvent::AllNotesOff { channel: CH_STRINGS });
         let _ = synth.send_event(MidiEvent::AllNotesOff { channel: CH_DRUM });
     }
 
@@ -304,6 +340,10 @@ fn load_synth(path: &Path, sample_rate: f32) -> Result<Synth, SfPianoError> {
         channel: CH_EP,
         program_id: PROG_ELECTRIC_PIANO,
     });
+    let _ = synth.send_event(MidiEvent::ProgramChange {
+        channel: CH_STRINGS,
+        program_id: PROG_STRING_ENSEMBLE,
+    });
     // GM percussion channel — Standard kit by default.
     let _ = synth.send_event(MidiEvent::ProgramChange {
         channel: CH_DRUM,
@@ -324,6 +364,16 @@ fn load_synth(path: &Path, sample_rate: f32) -> Result<Synth, SfPianoError> {
         channel: CH_EP,
         ctrl: 7,
         value: 115,
+    });
+    let _ = synth.send_event(MidiEvent::ControlChange {
+        channel: CH_STRINGS,
+        ctrl: 7,
+        value: 120,
+    });
+    let _ = synth.send_event(MidiEvent::ControlChange {
+        channel: CH_STRINGS,
+        ctrl: 11,
+        value: 127,
     });
     let _ = synth.send_event(MidiEvent::ControlChange {
         channel: CH_DRUM,
