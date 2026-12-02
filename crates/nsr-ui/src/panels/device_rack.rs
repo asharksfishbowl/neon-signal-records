@@ -5,12 +5,13 @@ use nsr_plugins::PluginHost;
 use super::dial::{dial, format_pan};
 use crate::theme::{BRAND_PURPLE_EGUI, NEON_CYAN, NEON_MAGENTA};
 
+/// Returns `Some(instrument_id)` when the user picks a new instrument for the track.
 pub fn draw_device_rack(
     ui: &mut Ui,
     project: &mut Project,
     selected_track: usize,
     host: &mut PluginHost,
-) {
+) -> Option<nsr_core::InstrumentId> {
     ui.label(
         RichText::new("Device Rack")
             .strong()
@@ -19,13 +20,15 @@ pub fn draw_device_rack(
 
     if selected_track >= project.tracks.len() {
         ui.label("No track selected.");
-        return;
+        return None;
     }
 
     // Scope all widgets to this track so switching tracks remounts the rack cleanly.
+    let mut changed = None;
     ui.push_id(selected_track, |ui| {
-        draw_device_rack_inner(ui, project, selected_track, host);
+        changed = draw_device_rack_inner(ui, project, selected_track, host);
     });
+    changed
 }
 
 fn draw_device_rack_inner(
@@ -33,7 +36,7 @@ fn draw_device_rack_inner(
     project: &mut Project,
     selected_track: usize,
     host: &mut PluginHost,
-) {
+) -> Option<nsr_core::InstrumentId> {
     let track_name = project.tracks[selected_track].name.clone();
     ui.label(
         RichText::new(format!("Track: {track_name}"))
@@ -67,8 +70,11 @@ fn draw_device_rack_inner(
                 }
             }
         });
+    let mut changed = None;
     if let Some(id) = assign_id {
-        let _ = project.assign_instrument(selected_track, id);
+        if project.assign_instrument(selected_track, id).is_ok() {
+            changed = Some(id);
+        }
     }
 
     let track = &mut project.tracks[selected_track];
@@ -225,6 +231,8 @@ fn draw_device_rack_inner(
             }
         }
     }
+
+    changed
 }
 
 fn plugin_dial_color(slot: usize, param: usize) -> Color32 {

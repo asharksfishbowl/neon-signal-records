@@ -10,12 +10,12 @@ use nsr_midi::{
 use nsr_plugins::PluginHost;
 
 use crate::panels::{
-    apply_generate, apply_guide_glow, clip_step_at, draw_arrangement_view, draw_browser,
-    draw_device_rack, draw_generate_view, draw_levels, draw_midi_editor, draw_note_guide,
-    draw_piano_overlay, draw_session_view, draw_settings, draw_transport, draw_view_switcher,
-    draw_virtual_push, glow_from_clip_notes, guide_clip, note_glow_off, note_glow_on,
-    tick_note_glow, AppView, GenerateState, MidiPortAction, SessionAction, SessionLaunch,
-    SettingsState, SettingsView, TransportAction,
+    apply_generate, apply_generate_band, apply_guide_glow, auto_role_for_track, clip_step_at,
+    draw_arrangement_view, draw_browser, draw_device_rack, draw_generate_window, draw_levels,
+    draw_midi_editor, draw_note_guide, draw_piano_overlay, draw_session_view, draw_settings,
+    draw_transport, draw_view_switcher, draw_virtual_push, glow_from_clip_notes, guide_clip,
+    note_glow_off, note_glow_on, tick_note_glow, AppView, GenerateAction, GenerateState,
+    MidiPortAction, SessionAction, SessionLaunch, SettingsState, SettingsView, TransportAction,
 };
 use crate::theme::{neon_visuals, BRAND_PURPLE_EGUI};
 
@@ -80,6 +80,7 @@ pub struct NeonSignalApp {
     /// Mouse-held key on the neon piano overlay.
     piano_pointer_note: Option<u8>,
     generate: GenerateState,
+    generate_open: bool,
     settings: SettingsState,
     new_track_name: String,
     new_instrument_name: String,
@@ -167,6 +168,7 @@ impl NeonSignalApp {
             note_glow: [0.0; 128],
             piano_pointer_note: None,
             generate: GenerateState::default(),
+            generate_open: false,
             settings: SettingsState::default(),
             new_track_name: String::new(),
             new_instrument_name: String::new(),
@@ -287,9 +289,10 @@ impl NeonSignalApp {
         if clip.kind == ClipKind::Empty || clip.notes.is_empty() {
             return None;
         }
-        let preset = clip
+        // Track Device Rack wins over any instrument baked into the clip.
+        let preset = track_ref
             .instrument
-            .or(track_ref.instrument)
+            .or(clip.instrument)
             .and_then(|id| self.project.instrument(id));
         let kind = preset.map(|i| i.kind).unwrap_or(InstrumentKind::SineSynth);
         let gain = preset.map(|i| i.gain).unwrap_or(0.35);
@@ -669,9 +672,42 @@ impl NeonSignalApp {
         if prev != track {
             self.audio.live_all_notes_off();
             self.piano_pointer_note = None;
+            // Suggest a generate role that matches this track.
+            self.generate.role = auto_role_for_track(&self.project, track);
         }
         let name = self.project.tracks[track].name.clone();
         self.status_message = format!("Track “{name}” — MIDI + Device Rack");
+    }
+
+    fn on_instrument_changed(&mut self, id: nsr_core::InstrumentId) {
+        self.audio.live_all_notes_off();
+        self.piano_pointer_note = None;
+        self.resync_playing_clips();
+        let name = self
+            .project
+            .instrument(id)
+            .map(|i| i.name.as_str())
+            .unwrap_or("?");
+        let kind = self
+            .project
+            .instrument(id)
+            .map(|i| i.kind.label())
+            .unwrap_or("?");
+        self.status_message = format!("Instrument → {name} ({kind})");
+    }
+
+    fn run_generate_action(&mut self, action: GenerateAction) {
+        if action.apply_all {
+            match apply_generate_band(&mut self.project, &self.generate) {
+                Ok(msg) => self.status_message = msg,
+                Err(e) => self.status_message = format!("Generate band failed: {e}"),
+            }
+        } else if action.apply {
+            match apply_generate(&mut self.project, self.selected_track, &self.generate) {
+                Ok(msg) => self.status_message = msg,
+                Err(e) => self.status_message = format!("Generate failed: {e}"),
+            }
+        }
     }
 
     fn add_track(&mut self) {
@@ -763,6 +799,12 @@ impl eframe::App for NeonSignalApp {
                     if ui.button("⚙ Settings").clicked() {
                         self.settings.open = true;
                     }
+                    if ui
+                        .button(egui::RichText::new("✦ Generate").color(crate::theme::NEON_CYAN))
+                        .clicked()
+                    {
+                        self.generate_open = !self.generate_open;
+                    }
 
                     ui.separator();
 
@@ -818,6 +860,15 @@ impl eframe::App for NeonSignalApp {
             PushBackend::Midir(m) => m.is_connected(),
         };
         let push_label = self.push.label();
+        let gen_action = draw_generate_window(
+            ctx,
+            &mut self.generate_open,
+            &self.project,
+            self.selected_track,
+            &mut self.generate,
+        );
+        self.run_generate_action(gen_action);
+
         let settings_action = draw_settings(
             ctx,
             &mut self.settings,
@@ -968,6 +1019,7 @@ impl eframe::App for NeonSignalApp {
                 let track = self.selected_track;
                 match self.project.assign_instrument(track, id) {
                     Ok(()) => {
+                        self.on_instrument_changed(id);
                         self.status_message =
                             format!("Assigned “{name}” to track {}", track + 1);
                     }
@@ -988,12 +1040,14 @@ impl eframe::App for NeonSignalApp {
         egui::SidePanel::right("devices")
             .default_width(280.0)
             .show(ctx, |ui| {
-                draw_device_rack(
+                if let Some(id) = draw_device_rack(
                     ui,
                     &mut self.project,
                     self.selected_track,
                     &mut self.plugin_host,
-                );
+                ) {
+                    self.on_instrument_changed(id);
+                }
 
                 if self.show_midi_editor {
                     ui.add_space(12.0);
@@ -1179,25 +1233,9 @@ impl eframe::App for NeonSignalApp {
                     self.view = AppView::Session;
                 }
                 AppView::Generate => {
-                    let action = draw_generate_view(
-                        ui,
-                        &mut self.project,
-                        self.selected_track,
-                        &mut self.generate,
-                    );
-                    if action.apply {
-                        match apply_generate(
-                            &mut self.project,
-                            self.selected_track,
-                            &self.generate,
-                        ) {
-                            Ok(msg) => {
-                                self.status_message = msg;
-                                self.view = AppView::Session;
-                            }
-                            Err(e) => self.status_message = format!("Generate failed: {e}"),
-                        }
-                    }
+                    // Legacy tab — use floating Generate window instead.
+                    self.generate_open = true;
+                    self.view = AppView::Session;
                 }
             }
         });

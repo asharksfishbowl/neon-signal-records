@@ -16,6 +16,70 @@ pub enum GenerateMode {
     Random,
 }
 
+/// What this track should play in the arrangement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TrackRole {
+    #[default]
+    Melody,
+    Harmony,
+    Bass,
+    Drums,
+}
+
+impl TrackRole {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Melody => "Melody",
+            Self::Harmony => "Harmony",
+            Self::Bass => "Bass",
+            Self::Drums => "Drums",
+        }
+    }
+
+    fn all() -> [Self; 4] {
+        [Self::Melody, Self::Harmony, Self::Bass, Self::Drums]
+    }
+}
+
+/// Arrangement / groove flavor — steers drums + density.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GenerateStyle {
+    #[default]
+    Synthwave,
+    House,
+    HipHop,
+    Rock,
+    Ambient,
+    Jazz,
+    Chaos,
+}
+
+impl GenerateStyle {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Synthwave => "Synthwave",
+            Self::House => "House",
+            Self::HipHop => "Hip-Hop",
+            Self::Rock => "Rock",
+            Self::Ambient => "Ambient",
+            Self::Jazz => "Jazz",
+            Self::Chaos => "Chaos",
+        }
+    }
+
+    fn all() -> [Self; 7] {
+        [
+            Self::Synthwave,
+            Self::House,
+            Self::HipHop,
+            Self::Rock,
+            Self::Ambient,
+            Self::Jazz,
+            Self::Chaos,
+        ]
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GeneratePreset {
     #[default]
@@ -305,6 +369,10 @@ pub struct GenerateState {
     /// 0 = tame diatonic · 1 = wild (surprise chords, rests, octave jumps).
     pub wildness: f32,
     pub seed: u32,
+    /// Role for the focused track (melody / harmony / bass / drums).
+    pub role: TrackRole,
+    /// Groove / arrangement style.
+    pub style: GenerateStyle,
 }
 
 impl Default for GenerateState {
@@ -324,6 +392,8 @@ impl Default for GenerateState {
             borrow_chords: true,
             wildness: 0.72,
             seed: fresh_seed(),
+            role: TrackRole::Melody,
+            style: GenerateStyle::Synthwave,
         }
     }
 }
@@ -340,6 +410,8 @@ fn fresh_seed() -> u32 {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct GenerateAction {
     pub apply: bool,
+    /// Generate every track with auto roles (band arrangement).
+    pub apply_all: bool,
     pub reshuffle: bool,
 }
 
@@ -353,11 +425,16 @@ pub fn draw_generate_view(
 
     ui.label(RichText::new("Generate").heading().color(NEON_CYAN));
     ui.label(
-        RichText::new("Build progressions from a key — presets or fully random diatonic sets.")
-            .weak(),
+        RichText::new(
+            "Roles + styles — drums, melodies, harmonies, bass. Random arrangements per track.",
+        )
+        .weak(),
     );
     ui.add_space(8.0);
 
+    draw_role_style_row(ui, state);
+
+    ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.label(RichText::new("Mode").strong().color(BRAND_PURPLE_EGUI));
         ui.selectable_value(&mut state.mode, GenerateMode::Random, "Random in key");
@@ -505,27 +582,211 @@ pub fn draw_generate_view(
     });
 
     ui.add_space(8.0);
-    if ui
-        .add(
-            egui::Button::new(RichText::new("✦ Generate onto track").color(NEON_MAGENTA))
-                .min_size(egui::vec2(200.0, 34.0)),
-        )
-        .clicked()
-    {
-        // New seed every Generate click so repeats never feel stuck.
-        if state.mode == GenerateMode::Random {
-            state.seed = fresh_seed();
+    ui.horizontal(|ui| {
+        if ui
+            .add(
+                egui::Button::new(
+                    RichText::new(format!("✦ Generate {} on track", state.role.label()))
+                        .color(NEON_MAGENTA),
+                )
+                .min_size(egui::vec2(220.0, 34.0)),
+            )
+            .clicked()
+        {
+            if state.mode == GenerateMode::Random {
+                state.seed = fresh_seed();
+            }
+            action.apply = true;
         }
-        action.apply = true;
-    }
+        if ui
+            .add(
+                egui::Button::new(RichText::new("✦ Random band (all tracks)").color(NEON_CYAN))
+                    .min_size(egui::vec2(200.0, 34.0)),
+            )
+            .on_hover_text("Auto-assign roles from instruments and fill every track")
+            .clicked()
+        {
+            state.seed = fresh_seed();
+            action.apply_all = true;
+        }
+    });
 
     ui.add_space(8.0);
     ui.label(
-        RichText::new("Tip: after Generate, open Session — the play guide shows which notes to hit.")
-            .small()
-            .weak(),
+        RichText::new(
+            "Tip: set Role per track, then Generate — or Random band for a full arrangement.",
+        )
+        .small()
+        .weak(),
     );
 
+    action
+}
+
+fn draw_role_style_row(ui: &mut Ui, state: &mut GenerateState) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Role").strong().color(NEON_MAGENTA));
+        for r in TrackRole::all() {
+            ui.selectable_value(&mut state.role, r, r.label());
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Style").strong().color(NEON_CYAN));
+        for s in GenerateStyle::all() {
+            ui.selectable_value(&mut state.style, s, s.label());
+        }
+    });
+}
+
+/// Floating collapsible Generate window (available from Session / Arrangement).
+pub fn draw_generate_window(
+    ctx: &egui::Context,
+    open: &mut bool,
+    project: &Project,
+    track: usize,
+    state: &mut GenerateState,
+) -> GenerateAction {
+    let mut action = GenerateAction::default();
+    if !*open {
+        return action;
+    }
+
+    let mut still_open = *open;
+    egui::Window::new("✦ Generate")
+        .id(egui::Id::new("nsr_generate"))
+        .open(&mut still_open)
+        .collapsible(true)
+        .resizable(true)
+        .default_width(360.0)
+        .default_pos([420.0, 80.0])
+        .show(ctx, |ui| {
+            ui.label(
+                RichText::new("Roles, styles, random arrangements")
+                    .small()
+                    .weak(),
+            );
+            ui.add_space(6.0);
+
+            draw_role_style_row(ui, state);
+
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Key");
+                for (i, name) in NOTE_NAMES.iter().enumerate() {
+                    ui.selectable_value(&mut state.root, i as u8, *name);
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Scale");
+                for s in [
+                    ScaleKind::Minor,
+                    ScaleKind::Major,
+                    ScaleKind::Dorian,
+                    ScaleKind::Mixolydian,
+                ] {
+                    ui.selectable_value(&mut state.scale, s, s.label());
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut state.mode, GenerateMode::Random, "Random");
+                ui.selectable_value(&mut state.mode, GenerateMode::Preset, "Preset");
+                ui.label("Wild");
+                ui.add(egui::Slider::new(&mut state.wildness, 0.0..=1.0).show_value(false));
+                if ui.small_button("↻").on_hover_text("New seed").clicked() {
+                    state.seed = fresh_seed();
+                    action.reshuffle = true;
+                }
+            });
+
+            if state.mode == GenerateMode::Preset {
+                ui.add_space(4.0);
+                for p in [
+                    GeneratePreset::AmFCG,
+                    GeneratePreset::NeonDrive,
+                    GeneratePreset::PopIVviIV,
+                    GeneratePreset::JazzTurnaround,
+                ] {
+                    ui.radio_value(&mut state.preset, p, p.label());
+                }
+            }
+
+            let track_name = project
+                .tracks
+                .get(track)
+                .map(|t| t.name.as_str())
+                .unwrap_or("?");
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(format!(
+                    "Target: {track_name} ← {} · {} · {}",
+                    state.role.label(),
+                    NOTE_NAMES[state.root as usize % 12],
+                    state.style.label()
+                ))
+                .small()
+                .color(NEON_MAGENTA),
+            );
+
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(format!("Generate {}", state.role.label()))
+                                .color(NEON_MAGENTA),
+                        )
+                        .min_size(egui::vec2(160.0, 28.0)),
+                    )
+                    .clicked()
+                {
+                    if state.mode == GenerateMode::Random {
+                        state.seed = fresh_seed();
+                    }
+                    action.apply = true;
+                }
+                if ui
+                    .button("Random band")
+                    .on_hover_text("Fill all tracks with role-matched parts")
+                    .clicked()
+                {
+                    state.seed = fresh_seed();
+                    action.apply_all = true;
+                }
+            });
+
+            ui.collapsing("Voicing & rhythm", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Pattern");
+                    for p in ArpPattern::all() {
+                        ui.selectable_value(&mut state.pattern, p, p.label());
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Feel");
+                    for r in [
+                        RhythmFeel::Straight,
+                        RhythmFeel::Syncopated,
+                        RhythmFeel::Sparse,
+                        RhythmFeel::Dense,
+                    ] {
+                        ui.selectable_value(&mut state.rhythm, r, r.label());
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Steps");
+                    ui.selectable_value(&mut state.steps_per_chord, 4, "4");
+                    ui.selectable_value(&mut state.steps_per_chord, 8, "8");
+                    ui.selectable_value(&mut state.steps_per_chord, 16, "16");
+                    ui.label("Beats");
+                    ui.add(
+                        egui::DragValue::new(&mut state.length_beats)
+                            .speed(0.5)
+                            .range(1.0..=32.0),
+                    );
+                });
+            });
+        });
+    *open = still_open;
     action
 }
 
@@ -802,15 +1063,7 @@ fn render_arp(
     seq
 }
 
-/// Write progression arps into `track` across N scenes.
-pub fn apply_generate(project: &mut Project, track: usize, state: &GenerateState) -> Result<String, String> {
-    if track >= project.tracks.len() {
-        return Err("invalid track".into());
-    }
-
-    let progression = build_progression(state);
-    let chord_count = progression.len().max(1);
-
+fn ensure_scenes(project: &mut Project, chord_count: usize) {
     while project.scenes.len() < chord_count {
         let i = project.scenes.len();
         project
@@ -821,14 +1074,10 @@ pub fn apply_generate(project: &mut Project, track: usize, state: &GenerateState
                 .push(nsr_core::Clip::empty(format!("Slot {}", t.clips.len() + 1)));
         }
     }
+}
 
-    let instrument = project.tracks[track]
-        .instrument
-        .or_else(|| project.instruments.first().map(|i| i.id))
-        .unwrap_or_else(InstrumentId::new);
-
-    let octave_base = (state.octave + 1) * 12; // octave 3 → MIDI 48 (C3)
-    let colors: [[u8; 3]; 8] = [
+fn gen_colors() -> [[u8; 3]; 8] {
+    [
         [0xb9, 0x67, 0xff],
         [0x00, 0xf0, 0xff],
         [0xff, 0x2b, 0xd6],
@@ -837,65 +1086,440 @@ pub fn apply_generate(project: &mut Project, track: usize, state: &GenerateState
         [0xff, 0x6e, 0xc7],
         [0x7c, 0xff, 0xb2],
         [0xff, 0xd1, 0x6e],
-    ];
+    ]
+}
 
-    let mut seed = state.seed;
-    let wild = state.wildness.clamp(0.0, 1.0);
-    for (i, (name, spec)) in progression.iter().enumerate() {
-        if let Some(scene) = project.scenes.get_mut(i) {
-            scene.name = format!("{name} — Gen");
+fn role_octave(role: TrackRole, base: u8) -> u8 {
+    match role {
+        TrackRole::Bass => 1,
+        TrackRole::Harmony => base.saturating_sub(1).max(2),
+        TrackRole::Melody => base.max(3),
+        TrackRole::Drums => base,
+    }
+}
+
+fn role_pattern(role: TrackRole, state: &GenerateState) -> ArpPattern {
+    match role {
+        TrackRole::Melody => state.pattern,
+        TrackRole::Harmony => match state.style {
+            GenerateStyle::Ambient | GenerateStyle::Jazz => ArpPattern::Broken,
+            _ => ArpPattern::Alberti,
+        },
+        TrackRole::Bass => ArpPattern::Broken,
+        TrackRole::Drums => state.pattern,
+    }
+}
+
+/// Infer a sensible role from the track's instrument / name.
+pub fn auto_role_for_track(project: &Project, track: usize) -> TrackRole {
+    let Some(t) = project.tracks.get(track) else {
+        return TrackRole::Melody;
+    };
+    let name = t.name.to_lowercase();
+    if name.contains("drum") || name.contains("beat") || name.contains("perc") {
+        return TrackRole::Drums;
+    }
+    if name.contains("bass") {
+        return TrackRole::Bass;
+    }
+    if name.contains("pad") || name.contains("chord") || name.contains("harm") {
+        return TrackRole::Harmony;
+    }
+    if name.contains("lead") || name.contains("melod") || name.contains("arp") {
+        return TrackRole::Melody;
+    }
+    let kind = t
+        .instrument
+        .and_then(|id| project.instrument(id))
+        .map(|i| i.kind);
+    match kind {
+        Some(nsr_core::InstrumentKind::SamplerStub)
+        | Some(nsr_core::InstrumentKind::PercussionTuned) => TrackRole::Drums,
+        Some(nsr_core::InstrumentKind::SawSynth) if track == 0 => TrackRole::Bass,
+        Some(nsr_core::InstrumentKind::Strings)
+        | Some(nsr_core::InstrumentKind::Brass)
+        | Some(nsr_core::InstrumentKind::Organ) => TrackRole::Harmony,
+        Some(nsr_core::InstrumentKind::GrandPiano)
+        | Some(nsr_core::InstrumentKind::ElectricPiano) => {
+            if track == 0 {
+                TrackRole::Harmony
+            } else {
+                TrackRole::Melody
+            }
         }
-        let root = spec.resolve_root(state.root, state.scale, octave_base);
-        let mut quality = spec.quality;
-        // Absolute triad presets: optionally promote to 7ths
-        if state.include_sevenths && spec.abs_root.is_some() {
-            quality = match quality {
-                Quality::Maj => Quality::Maj7,
-                Quality::Min => Quality::Min7,
-                other => other,
+        _ => match track % 4 {
+            0 => TrackRole::Harmony,
+            1 => TrackRole::Melody,
+            2 => TrackRole::Bass,
+            _ => TrackRole::Drums,
+        },
+    }
+}
+
+/// GM-ish drum hits our stub sampler can pitch-map.
+const KICK: u8 = 36;
+const SNARE: u8 = 38;
+const HAT_C: u8 = 42;
+const HAT_O: u8 = 46;
+const TOM: u8 = 45;
+const CRASH: u8 = 49;
+
+fn render_drums(steps: usize, style: GenerateStyle, seed: &mut u32, wild: f32) -> Vec<u8> {
+    let mut out = vec![0u8; steps];
+    if steps == 0 {
+        return out;
+    }
+    for i in 0..steps {
+        let beat = i % 4;
+        let eighth = i;
+        let mut hit = 0u8;
+        match style {
+            GenerateStyle::House | GenerateStyle::Synthwave => {
+                // Four-on-floor kick, snare on 2 & 4, offbeat hats.
+                if beat == 0 {
+                    hit = KICK;
+                } else if beat == 1 || beat == 3 {
+                    hit = SNARE;
+                } else if i % 2 == 1 {
+                    hit = if style == GenerateStyle::Synthwave && beat == 3 {
+                        HAT_O
+                    } else {
+                        HAT_C
+                    };
+                } else {
+                    hit = HAT_C;
+                }
+            }
+            GenerateStyle::HipHop => {
+                if beat == 0 || (beat == 2 && rng_f32(seed) < 0.55) {
+                    hit = KICK;
+                }
+                if beat == 1 || beat == 3 {
+                    hit = SNARE;
+                }
+                if i % 2 == 0 && hit == 0 && rng_f32(seed) < 0.7 {
+                    hit = HAT_C;
+                }
+                if rng_f32(seed) < 0.12 + wild * 0.2 {
+                    hit = TOM;
+                }
+            }
+            GenerateStyle::Rock => {
+                if beat == 0 || beat == 2 {
+                    hit = KICK;
+                }
+                if beat == 1 || beat == 3 {
+                    hit = SNARE;
+                }
+                if hit == 0 {
+                    hit = HAT_C;
+                }
+                if i == 0 && rng_f32(seed) < 0.4 {
+                    hit = CRASH;
+                }
+            }
+            GenerateStyle::Ambient => {
+                if i % 8 == 0 {
+                    hit = KICK;
+                } else if i % 8 == 4 && rng_f32(seed) < 0.5 {
+                    hit = SNARE;
+                } else if rng_f32(seed) < 0.15 {
+                    hit = HAT_O;
+                }
+            }
+            GenerateStyle::Jazz => {
+                if beat == 1 || beat == 3 {
+                    if rng_f32(seed) < 0.65 {
+                        hit = SNARE;
+                    }
+                }
+                if i % 3 == 0 {
+                    hit = HAT_C;
+                }
+                if beat == 0 && rng_f32(seed) < 0.5 {
+                    hit = KICK;
+                }
+            }
+            GenerateStyle::Chaos => {
+                let pool = [KICK, SNARE, HAT_C, HAT_O, TOM, CRASH, 0, 0];
+                hit = pool[rng_usize(seed, pool.len())];
+            }
+        }
+        // Wild ghost notes / drops
+        if wild > 0.3 && rng_f32(seed) < wild * 0.2 {
+            hit = if hit == 0 {
+                [KICK, SNARE, HAT_C][rng_usize(seed, 3)]
+            } else if rng_f32(seed) < 0.4 {
+                0
+            } else {
+                hit
             };
         }
-        let inversion = if wild > 0.15 {
-            rng_usize(&mut seed, 3)
-        } else {
-            0
+        let _ = (eighth, beat);
+        out[i] = hit;
+    }
+    out
+}
+
+fn render_harmony(
+    tones: &[u8],
+    steps: usize,
+    style: GenerateStyle,
+    seed: &mut u32,
+    wild: f32,
+) -> Vec<u8> {
+    if tones.is_empty() {
+        return vec![0; steps];
+    }
+    let hold = match style {
+        GenerateStyle::Ambient => 4,
+        GenerateStyle::Jazz => 2,
+        GenerateStyle::Chaos => 1,
+        _ => 2,
+    };
+    (0..steps)
+        .map(|i| {
+            if i % hold != 0 && rng_f32(seed) > wild * 0.35 {
+                // sustain previous by repeating (step sequencer = re-trigger; still ok)
+                tones[(i / hold) % tones.len()]
+            } else {
+                let mut n = tones[rng_usize(seed, tones.len().min(3).max(1))];
+                if rng_f32(seed) < wild * 0.2 {
+                    n = n.saturating_add(12).min(96);
+                }
+                n
+            }
+        })
+        .collect()
+}
+
+fn render_bass(
+    tones: &[u8],
+    steps: usize,
+    style: GenerateStyle,
+    seed: &mut u32,
+    wild: f32,
+) -> Vec<u8> {
+    if tones.is_empty() {
+        return vec![0; steps];
+    }
+    let root = tones[0];
+    let fifth = tones.get(2).copied().unwrap_or(root.saturating_add(7));
+    (0..steps)
+        .map(|i| {
+            let beat = i % 4;
+            let mut note = match style {
+                GenerateStyle::House | GenerateStyle::Synthwave => {
+                    if beat == 0 {
+                        root
+                    } else if beat == 2 {
+                        root
+                    } else if rng_f32(seed) < 0.35 {
+                        fifth
+                    } else {
+                        0
+                    }
+                }
+                GenerateStyle::HipHop => {
+                    if beat == 0 || beat == 2 {
+                        root
+                    } else if beat == 3 && rng_f32(seed) < 0.5 {
+                        fifth
+                    } else {
+                        0
+                    }
+                }
+                GenerateStyle::Rock => {
+                    if beat == 0 || beat == 2 {
+                        root
+                    } else {
+                        root
+                    }
+                }
+                GenerateStyle::Ambient => {
+                    if i % 4 == 0 {
+                        root
+                    } else {
+                        0
+                    }
+                }
+                GenerateStyle::Jazz => {
+                    if beat == 0 {
+                        root
+                    } else if beat == 2 {
+                        fifth
+                    } else if rng_f32(seed) < 0.4 {
+                        tones[rng_usize(seed, tones.len())]
+                    } else {
+                        0
+                    }
+                }
+                GenerateStyle::Chaos => {
+                    if rng_f32(seed) < 0.55 {
+                        tones[rng_usize(seed, tones.len())]
+                    } else {
+                        0
+                    }
+                }
+            };
+            if note != 0 && rng_f32(seed) < wild * 0.25 {
+                note = note.saturating_add(12).min(60);
+            }
+            note
+        })
+        .collect()
+}
+
+/// Write role-based parts into `track` across N scenes.
+pub fn apply_generate(
+    project: &mut Project,
+    track: usize,
+    state: &GenerateState,
+) -> Result<String, String> {
+    apply_generate_with_role(project, track, state, state.role)
+}
+
+fn apply_generate_with_role(
+    project: &mut Project,
+    track: usize,
+    state: &GenerateState,
+    role: TrackRole,
+) -> Result<String, String> {
+    if track >= project.tracks.len() {
+        return Err("invalid track".into());
+    }
+
+    let progression = build_progression(state);
+    let chord_count = progression.len().max(1);
+    ensure_scenes(project, chord_count);
+
+    let instrument = project.tracks[track]
+        .instrument
+        .or_else(|| project.instruments.first().map(|i| i.id))
+        .unwrap_or_else(InstrumentId::new);
+
+    let octave = role_octave(role, state.octave);
+    let octave_base = (octave + 1) * 12;
+    let colors = gen_colors();
+    let mut seed = state.seed ^ ((track as u32).wrapping_mul(0x85EB_CA6B));
+    let wild = state.wildness.clamp(0.0, 1.0);
+    let pattern = role_pattern(role, state);
+
+    for (i, (name, spec)) in progression.iter().enumerate() {
+        if role != TrackRole::Drums {
+            if let Some(scene) = project.scenes.get_mut(i) {
+                if !scene.name.contains("— Gen") || track == 0 {
+                    scene.name = format!("{name} — Gen");
+                }
+            }
+        } else if let Some(scene) = project.scenes.get_mut(i) {
+            if scene.name.is_empty() || scene.name.starts_with("Scene") {
+                scene.name = format!("{name} — Gen");
+            }
+        }
+
+        let notes = match role {
+            TrackRole::Drums => render_drums(state.steps_per_chord, state.style, &mut seed, wild),
+            other => {
+                let root = spec.resolve_root(state.root, state.scale, octave_base);
+                let mut quality = spec.quality;
+                if state.include_sevenths && spec.abs_root.is_some() {
+                    quality = match quality {
+                        Quality::Maj => Quality::Maj7,
+                        Quality::Min => Quality::Min7,
+                        q => q,
+                    };
+                }
+                let inversion = if wild > 0.15 {
+                    rng_usize(&mut seed, 3)
+                } else {
+                    0
+                };
+                let tones = chord_tones(root, quality, inversion, &mut seed, wild);
+                let rhythm = if wild > 0.55 && rng_f32(&mut seed) < wild {
+                    [
+                        RhythmFeel::Straight,
+                        RhythmFeel::Syncopated,
+                        RhythmFeel::Sparse,
+                        RhythmFeel::Dense,
+                    ][rng_usize(&mut seed, 4)]
+                } else {
+                    state.rhythm
+                };
+                match other {
+                    TrackRole::Melody => {
+                        render_arp(&tones, state.steps_per_chord, pattern, rhythm, &mut seed, wild)
+                    }
+                    TrackRole::Harmony => {
+                        render_harmony(&tones, state.steps_per_chord, state.style, &mut seed, wild)
+                    }
+                    TrackRole::Bass => {
+                        render_bass(&tones, state.steps_per_chord, state.style, &mut seed, wild)
+                    }
+                    TrackRole::Drums => unreachable!(),
+                }
+            }
         };
-        let tones = chord_tones(root, quality, inversion, &mut seed, wild);
-        // Per-chord rhythm jitter when wild.
-        let rhythm = if wild > 0.55 && rng_f32(&mut seed) < wild {
-            [
-                RhythmFeel::Straight,
-                RhythmFeel::Syncopated,
-                RhythmFeel::Sparse,
-                RhythmFeel::Dense,
-            ][rng_usize(&mut seed, 4)]
-        } else {
-            state.rhythm
+
+        let label = match role {
+            TrackRole::Melody => format!("{name} Mel"),
+            TrackRole::Harmony => format!("{name} Harm"),
+            TrackRole::Bass => format!("{name} Bass"),
+            TrackRole::Drums => format!("{} Beat", state.style.label()),
         };
-        let notes = render_arp(
-            &tones,
-            state.steps_per_chord,
-            state.pattern,
-            rhythm,
-            &mut seed,
-            wild,
-        );
+
         if let Some(clip) = project.tracks[track].clips.get_mut(i) {
-            *clip = nsr_core::Clip::midi(
-                format!("{name} Arp"),
-                instrument,
-                notes,
-                colors[i % colors.len()],
-            );
+            *clip = nsr_core::Clip::midi(label, instrument, notes, colors[i % colors.len()]);
             clip.length_beats = state.length_beats;
         }
     }
 
     Ok(format!(
-        "Generated {} {} ({} chords) on track {}",
+        "{} · {} {} · {} on “{}” ({} scenes)",
+        role.label(),
         NOTE_NAMES[state.root as usize % 12],
+        state.style.label(),
         state.scale.label(),
-        chord_count,
-        track + 1
+        project.tracks[track].name,
+        chord_count
+    ))
+}
+
+/// Fill every track with an auto role — random band arrangement.
+pub fn apply_generate_band(
+    project: &mut Project,
+    state: &GenerateState,
+) -> Result<String, String> {
+    if project.tracks.is_empty() {
+        return Err("no tracks".into());
+    }
+    let mut parts = Vec::new();
+    for t in 0..project.tracks.len() {
+        let role = auto_role_for_track(project, t);
+        // Avoid everyone becoming drums — force diversity when many tracks.
+        let role = if project.tracks.len() >= 3 {
+            match t % 4 {
+                0 => {
+                    if matches!(role, TrackRole::Drums) {
+                        TrackRole::Harmony
+                    } else {
+                        role
+                    }
+                }
+                1 => TrackRole::Melody,
+                2 => TrackRole::Bass,
+                _ => TrackRole::Drums,
+            }
+        } else {
+            role
+        };
+        let msg = apply_generate_with_role(project, t, state, role)?;
+        parts.push(msg);
+    }
+    Ok(format!(
+        "Random band · {} tracks · {} {}",
+        project.tracks.len(),
+        NOTE_NAMES[state.root as usize % 12],
+        state.style.label()
     ))
 }

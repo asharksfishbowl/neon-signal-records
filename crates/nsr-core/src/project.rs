@@ -324,9 +324,9 @@ impl Project {
             .get_mut(track_index)
             .ok_or(ProjectError::SceneOutOfRange(track_index))?;
         track.instrument = Some(instrument_id);
-        // Propagate to MIDI clips that have no instrument yet
+        // Track rack is source of truth — update every MIDI clip on this track.
         for clip in &mut track.clips {
-            if clip.kind == crate::ClipKind::Midi && clip.instrument.is_none() {
+            if clip.kind == crate::ClipKind::Midi {
                 clip.instrument = Some(instrument_id);
             }
         }
