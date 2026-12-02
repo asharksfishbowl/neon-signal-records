@@ -321,7 +321,7 @@ impl NeonSignalApp {
     }
 
     fn on_clip_launch(&mut self, track: usize, scene: usize) {
-        self.selected_track = track;
+        self.focus_track(track);
         self.selected_clip = Some((track, scene));
         if let Err(e) = self.project.launch_clip(track, scene) {
             self.status_message = format!("Launch failed: {e}");
@@ -380,13 +380,9 @@ impl NeonSignalApp {
         }
     }
 
-    /// Prefer first armed track, else the UI selection.
+    /// Live MIDI / neon keys follow the focused track (Device Rack selection).
     fn live_target_track(&self) -> usize {
-        self.project
-            .tracks
-            .iter()
-            .position(|t| t.armed)
-            .unwrap_or(self.selected_track)
+        self.selected_track
             .min(self.project.tracks.len().saturating_sub(1))
     }
 
@@ -653,20 +649,29 @@ impl NeonSignalApp {
         )
     }
 
-    /// Focus a track so Device Rack, Levels, and note guide follow it.
+    /// Focus a track so Device Rack, Levels, note guide, and MIDI input follow it.
     fn focus_track(&mut self, track: usize) {
         if track >= self.project.tracks.len() {
             return;
         }
+        let prev = self.selected_track;
         self.selected_track = track;
+        // Exclusive arm — controller plays this track's instrument (Ableton-style).
+        for (i, t) in self.project.tracks.iter_mut().enumerate() {
+            t.armed = i == track;
+        }
         let scene = self
             .selected_clip
             .map(|(_, s)| s)
             .unwrap_or(0)
             .min(self.project.scenes.len().saturating_sub(1));
         self.selected_clip = Some((track, scene));
-        let name = &self.project.tracks[track].name;
-        self.status_message = format!("Track “{name}” — Device Rack");
+        if prev != track {
+            self.audio.live_all_notes_off();
+            self.piano_pointer_note = None;
+        }
+        let name = self.project.tracks[track].name.clone();
+        self.status_message = format!("Track “{name}” — MIDI + Device Rack");
     }
 
     fn add_track(&mut self) {
@@ -1130,6 +1135,7 @@ impl eframe::App for NeonSignalApp {
                     }
                 }
                 AppView::Arrangement => {
+                    let prev_track = self.selected_track;
                     let playhead = self.playhead_step_for_selected_clip();
                     let dirty = draw_arrangement_view(
                         ui,
@@ -1138,6 +1144,14 @@ impl eframe::App for NeonSignalApp {
                         &mut self.selected_clip,
                         playhead,
                     );
+                    if self.selected_track != prev_track {
+                        let t = self.selected_track;
+                        let clip = self.selected_clip;
+                        self.focus_track(t);
+                        if let Some(c) = clip {
+                            self.selected_clip = Some(c);
+                        }
+                    }
                     if dirty {
                         if let Some((t, s)) = self.selected_clip {
                             if self
