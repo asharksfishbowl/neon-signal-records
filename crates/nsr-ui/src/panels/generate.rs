@@ -3,6 +3,7 @@
 use egui::{RichText, Ui};
 use nsr_core::{InstrumentId, Project};
 
+use super::icons::{icon_button, icon_only_button, IconKind};
 use crate::theme::{BRAND_PURPLE_EGUI, NEON_CYAN, NEON_MAGENTA};
 
 const NOTE_NAMES: [&str; 12] = [
@@ -516,7 +517,7 @@ pub fn draw_generate_view(
             ui.horizontal(|ui| {
                 ui.label("Seed");
                 ui.add(egui::DragValue::new(&mut state.seed).speed(1.0));
-                if ui.button("↻ Reshuffle").clicked() {
+                if icon_button(ui, IconKind::Refresh, "Reshuffle", NEON_CYAN).clicked() {
                     state.seed = fresh_seed();
                     action.reshuffle = true;
                 }
@@ -583,26 +584,20 @@ pub fn draw_generate_view(
 
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        if ui
-            .add(
-                egui::Button::new(
-                    RichText::new(format!("✦ Generate {} on track", state.role.label()))
-                        .color(NEON_MAGENTA),
-                )
-                .min_size(egui::vec2(220.0, 34.0)),
-            )
-            .clicked()
+        if icon_button(
+            ui,
+            IconKind::Generate,
+            &format!("Generate {} on track", state.role.label()),
+            NEON_MAGENTA,
+        )
+        .clicked()
         {
             if state.mode == GenerateMode::Random {
                 state.seed = fresh_seed();
             }
             action.apply = true;
         }
-        if ui
-            .add(
-                egui::Button::new(RichText::new("✦ Random band (all tracks)").color(NEON_CYAN))
-                    .min_size(egui::vec2(200.0, 34.0)),
-            )
+        if icon_button(ui, IconKind::Generate, "Random band (all tracks)", NEON_CYAN)
             .on_hover_text("Auto-assign roles from instruments and fill every track")
             .clicked()
         {
@@ -652,7 +647,7 @@ pub fn draw_generate_window(
     }
 
     let mut still_open = *open;
-    egui::Window::new("✦ Generate")
+    egui::Window::new("Generate")
         .id(egui::Id::new("nsr_generate"))
         .open(&mut still_open)
         .collapsible(true)
@@ -660,11 +655,15 @@ pub fn draw_generate_window(
         .default_width(360.0)
         .default_pos([420.0, 80.0])
         .show(ctx, |ui| {
-            ui.label(
-                RichText::new("Roles, styles, random arrangements")
-                    .small()
-                    .weak(),
-            );
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                super::icons::paint_icon(ui.painter(), r, IconKind::Generate, NEON_CYAN);
+                ui.label(
+                    RichText::new("Roles, styles, random arrangements")
+                        .small()
+                        .weak(),
+                );
+            });
             ui.add_space(6.0);
 
             draw_role_style_row(ui, state);
@@ -692,7 +691,7 @@ pub fn draw_generate_window(
                 ui.selectable_value(&mut state.mode, GenerateMode::Preset, "Preset");
                 ui.label("Wild");
                 ui.add(egui::Slider::new(&mut state.wildness, 0.0..=1.0).show_value(false));
-                if ui.small_button("↻").on_hover_text("New seed").clicked() {
+                if icon_only_button(ui, IconKind::Refresh, NEON_CYAN, "New seed").clicked() {
                     state.seed = fresh_seed();
                     action.reshuffle = true;
                 }
@@ -718,7 +717,7 @@ pub fn draw_generate_window(
             ui.add_space(6.0);
             ui.label(
                 RichText::new(format!(
-                    "Target: {track_name} ← {} · {} · {}",
+                    "Target: {track_name} <- {} · {} · {}",
                     state.role.label(),
                     NOTE_NAMES[state.root as usize % 12],
                     state.style.label()
@@ -729,23 +728,20 @@ pub fn draw_generate_window(
 
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new(format!("Generate {}", state.role.label()))
-                                .color(NEON_MAGENTA),
-                        )
-                        .min_size(egui::vec2(160.0, 28.0)),
-                    )
-                    .clicked()
+                if icon_button(
+                    ui,
+                    IconKind::Generate,
+                    &format!("Generate {}", state.role.label()),
+                    NEON_MAGENTA,
+                )
+                .clicked()
                 {
                     if state.mode == GenerateMode::Random {
                         state.seed = fresh_seed();
                     }
                     action.apply = true;
                 }
-                if ui
-                    .button("Random band")
+                if icon_button(ui, IconKind::Generate, "Random band", NEON_CYAN)
                     .on_hover_text("Fill all tracks with role-matched parts")
                     .clicked()
                 {

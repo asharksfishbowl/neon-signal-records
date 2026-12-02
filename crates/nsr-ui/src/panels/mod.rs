@@ -3,6 +3,7 @@ mod browser;
 mod device_rack;
 mod dial;
 mod generate;
+mod icons;
 mod levels;
 mod midi_editor;
 mod midi_ports;
@@ -21,6 +22,7 @@ pub use generate::{
     apply_generate, apply_generate_band, auto_role_for_track, draw_generate_view,
     draw_generate_window, GenerateAction, GenerateState,
 };
+pub use icons::{icon_button, icon_only_button, paint_icon, IconKind};
 pub use levels::draw_levels;
 pub use midi_editor::draw_midi_editor;
 pub use midi_ports::MidiPortAction;

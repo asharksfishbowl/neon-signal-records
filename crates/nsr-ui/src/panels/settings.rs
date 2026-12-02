@@ -292,7 +292,14 @@ fn draw_audio_tab(
     ui.add_space(10.0);
     ui.horizontal(|ui| {
         ui.label(RichText::new("Output devices").strong());
-        if ui.button("↻ Rescan").clicked() {
+        if crate::panels::icon_button(
+            ui,
+            crate::panels::IconKind::Refresh,
+            "Rescan",
+            crate::theme::NEON_CYAN,
+        )
+        .clicked()
+        {
             action.refresh = true;
         }
     });

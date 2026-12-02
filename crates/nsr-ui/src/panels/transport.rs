@@ -1,6 +1,7 @@
 use egui::{RichText, Ui};
 use nsr_core::{Project, TransportState};
 
+use super::icons::{icon_button, IconKind};
 use crate::theme::BRAND_PURPLE_EGUI;
 
 pub fn draw_transport(ui: &mut Ui, project: &mut Project) -> TransportAction {
@@ -31,19 +32,16 @@ pub fn draw_transport(ui: &mut Ui, project: &mut Project) -> TransportAction {
 
             ui.separator();
 
-            let rec = ui
-                .add(
-                    egui::Button::new(RichText::new("● REC").color(egui::Color32::from_rgb(0xff, 0x55, 0x66)))
-                        .selected(project.transport == TransportState::Recording),
-                )
-                .clicked();
-            let stop = ui.button("■ Stop").clicked();
-            let play = ui
-                .add(
-                    egui::Button::new(RichText::new("▶ Play").color(BRAND_PURPLE_EGUI))
-                        .selected(project.transport == TransportState::Playing),
-                )
-                .clicked();
+            let rec_color = egui::Color32::from_rgb(0xff, 0x55, 0x66);
+            let rec = icon_button(ui, IconKind::Record, "REC", rec_color).clicked();
+            let stop = icon_button(
+                ui,
+                IconKind::Stop,
+                "Stop",
+                egui::Color32::from_rgb(0xc8, 0xb8, 0xd8),
+            )
+            .clicked();
+            let play = icon_button(ui, IconKind::Play, "Play", BRAND_PURPLE_EGUI).clicked();
 
             if play {
                 project.play();

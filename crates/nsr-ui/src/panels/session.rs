@@ -1,6 +1,7 @@
 use egui::{Color32, RichText, Sense, Ui, Vec2};
 use nsr_core::{ClipKind, Project};
 
+use super::icons::{paint_icon, IconKind};
 use crate::theme::{rgb, BRAND_PURPLE_EGUI};
 
 /// What the user launched or selected from Session View.
@@ -69,19 +70,31 @@ pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<SessionAc
                     for scene_idx in 0..scene_count {
                         let scene_name = project.scenes[scene_idx].name.clone();
 
-                        if ui
-                            .add(
-                                egui::Button::new("▶")
-                                    .fill(Color32::from_rgb(0x2a, 0x1c, 0x38))
-                                    .min_size(Vec2::new(28.0, 48.0)),
-                            )
-                            .on_hover_text(format!("Launch scene: {scene_name}"))
-                            .clicked()
                         {
-                            let _ = project.launch_scene(scene_idx);
-                            action = Some(SessionAction::Launch(SessionLaunch::Scene {
-                                scene: scene_idx,
-                            }));
+                            let (rect, resp) = ui.allocate_exact_size(
+                                Vec2::new(28.0, 48.0),
+                                Sense::click(),
+                            );
+                            ui.painter().rect_filled(
+                                rect,
+                                4.0,
+                                Color32::from_rgb(0x2a, 0x1c, 0x38),
+                            );
+                            paint_icon(
+                                ui.painter(),
+                                rect.shrink2(Vec2::new(6.0, 14.0)),
+                                IconKind::Play,
+                                BRAND_PURPLE_EGUI,
+                            );
+                            if resp
+                                .on_hover_text(format!("Launch scene: {scene_name}"))
+                                .clicked()
+                            {
+                                let _ = project.launch_scene(scene_idx);
+                                action = Some(SessionAction::Launch(SessionLaunch::Scene {
+                                    scene: scene_idx,
+                                }));
+                            }
                         }
 
                         for track_idx in 0..track_count {
@@ -150,7 +163,7 @@ pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<SessionAc
     ui.collapsing("Arrangement (stub)", |ui| {
         ui.label("Timeline markers — full arrangement editor coming later.");
         for m in &project.arrangement_markers {
-            ui.label(format!("▸ {m}"));
+            ui.label(format!("- {m}"));
         }
     });
 

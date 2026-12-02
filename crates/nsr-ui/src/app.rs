@@ -14,10 +14,11 @@ use crate::panels::{
     draw_arrangement_view, draw_browser, draw_device_rack, draw_generate_window, draw_levels,
     draw_midi_editor, draw_note_guide, draw_piano_overlay, draw_session_view, draw_settings,
     draw_transport, draw_view_switcher, draw_virtual_push, glow_from_clip_notes, guide_clip,
-    note_glow_off, note_glow_on, tick_note_glow, AppView, GenerateAction, GenerateState,
-    MidiPortAction, SessionAction, SessionLaunch, SettingsState, SettingsView, TransportAction,
+    icon_button, note_glow_off, note_glow_on, tick_note_glow, AppView, GenerateAction,
+    GenerateState, IconKind, MidiPortAction, SessionAction, SessionLaunch, SettingsState,
+    SettingsView, TransportAction,
 };
-use crate::theme::{neon_visuals, BRAND_PURPLE_EGUI};
+use crate::theme::{neon_visuals, BRAND_PURPLE_EGUI, NEON_CYAN};
 
 enum PushBackend {
     Stub(PushStub),
@@ -453,7 +454,7 @@ impl NeonSignalApp {
             .map(|t| t.name.as_str())
             .unwrap_or("?");
         self.status_message = format!(
-            "♪ {} vel {velocity} → {track_name}",
+            "Note {} vel {velocity} → {track_name}",
             midi_note_label(note)
         );
 
@@ -796,13 +797,11 @@ impl eframe::App for NeonSignalApp {
             ui.horizontal(|ui| {
                 ui.label(&self.status_message);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("⚙ Settings").clicked() {
+                    if icon_button(ui, IconKind::Settings, "Settings", BRAND_PURPLE_EGUI).clicked()
+                    {
                         self.settings.open = true;
                     }
-                    if ui
-                        .button(egui::RichText::new("✦ Generate").color(crate::theme::NEON_CYAN))
-                        .clicked()
-                    {
+                    if icon_button(ui, IconKind::Generate, "Generate", NEON_CYAN).clicked() {
                         self.generate_open = !self.generate_open;
                     }
 

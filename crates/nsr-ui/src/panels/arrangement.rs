@@ -168,7 +168,7 @@ pub fn draw_arrangement_view(
     } else {
         ui.label(RichText::new("Markers").small().strong().color(BRAND_PURPLE_EGUI));
         for (i, m) in project.arrangement_markers.iter().enumerate() {
-            ui.label(RichText::new(format!("▸ {i:02}  {m}")).small());
+            ui.label(RichText::new(format!("- {i:02}  {m}")).small());
         }
     }
 
