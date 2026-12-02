@@ -82,7 +82,7 @@ pub struct SettingsView<'a> {
     pub push_connected: bool,
     pub show_midi_editor: &'a mut bool,
     pub show_virtual_push: &'a mut bool,
-    pub show_teach: &'a mut bool,
+    pub show_piano_guide: &'a mut bool,
 }
 
 /// Draw the Settings window. Returns actions for the app to apply.
@@ -111,7 +111,7 @@ pub fn draw_settings(
         push_connected,
         show_midi_editor,
         show_virtual_push,
-        show_teach,
+        show_piano_guide,
     } = view;
 
     let mut open = state.open;
@@ -186,7 +186,7 @@ pub fn draw_settings(
                                 ui,
                                 show_midi_editor,
                                 show_virtual_push,
-                                show_teach,
+                                show_piano_guide,
                             );
                         }
                         SettingsTab::About => {
@@ -389,7 +389,7 @@ fn draw_interface_tab(
     ui: &mut Ui,
     show_midi_editor: &mut bool,
     show_virtual_push: &mut bool,
-    show_teach: &mut bool,
+    show_piano_guide: &mut bool,
 ) {
     ui.label(
         RichText::new("Interface")
@@ -405,9 +405,9 @@ fn draw_interface_tab(
 
     ui.checkbox(show_midi_editor, "MIDI clip editor");
     ui.checkbox(show_virtual_push, "Virtual Push pads");
-    ui.checkbox(show_teach, "Teach mode");
+    ui.checkbox(show_piano_guide, "Play guide (notes + neon keys)");
     ui.label(
-        RichText::new("Use the Levels strip (bottom status → Levels) for track + master faders.")
+        RichText::new("Guide shows which notes to play from your clip on Session & Arrangement.")
             .small()
             .weak(),
     );

@@ -45,7 +45,7 @@ pub fn draw_piano_overlay(ui: &mut Ui, glow: &[f32; 128]) -> Option<u8> {
                 .color(NEON_MAGENTA),
         );
         ui.label(
-            RichText::new("Play MiniLab / A–K — keys glow synthwave colors")
+            RichText::new("soft = pattern · bright = now — MiniLab / A–K / click")
                 .small()
                 .weak(),
         );

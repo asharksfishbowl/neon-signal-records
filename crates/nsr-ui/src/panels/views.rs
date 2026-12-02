@@ -2,41 +2,43 @@
 
 use egui::{RichText, Ui};
 
-use crate::theme::{BRAND_PURPLE_EGUI, NEON_CYAN, NEON_MAGENTA};
+use crate::theme::{BRAND_PURPLE_EGUI, NEON_CYAN};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AppView {
     #[default]
     Session,
     Arrangement,
-    Teach,
     Generate,
+    /// Legacy — redirects to Session (note guide lives on Session + Arrangement).
+    Teach,
 }
 
 impl AppView {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Session => "Session",
+            Self::Session | Self::Teach => "Session",
             Self::Arrangement => "Arrangement",
-            Self::Teach => "Teach",
             Self::Generate => "Generate",
         }
     }
 
-    pub fn all() -> [Self; 4] {
-        [Self::Session, Self::Arrangement, Self::Teach, Self::Generate]
+    pub fn all() -> [Self; 3] {
+        [Self::Session, Self::Arrangement, Self::Generate]
     }
 }
 
 /// Draw view tabs. Returns true if the view changed.
 pub fn draw_view_switcher(ui: &mut Ui, current: &mut AppView) -> bool {
+    if *current == AppView::Teach {
+        *current = AppView::Session;
+    }
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.label(RichText::new("View").small().weak());
         for view in AppView::all() {
             let selected = *current == view;
             let color = match view {
-                AppView::Teach => NEON_MAGENTA,
                 AppView::Generate => NEON_CYAN,
                 _ => BRAND_PURPLE_EGUI,
             };

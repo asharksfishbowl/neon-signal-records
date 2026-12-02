@@ -521,7 +521,7 @@ pub fn draw_generate_view(
 
     ui.add_space(8.0);
     ui.label(
-        RichText::new("Tip: open Teach after generating — clip notes light the neon keys as they play.")
+        RichText::new("Tip: after Generate, open Session — the play guide shows which notes to hit.")
             .small()
             .weak(),
     );

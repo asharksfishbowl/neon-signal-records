@@ -6,11 +6,11 @@ mod generate;
 mod levels;
 mod midi_editor;
 mod midi_ports;
+mod note_guide;
 mod piano_overlay;
 mod push_pads;
 mod session;
 mod settings;
-mod teach;
 mod transport;
 mod views;
 
@@ -21,6 +21,7 @@ pub use generate::{apply_generate, draw_generate_view, GenerateState};
 pub use levels::draw_levels;
 pub use midi_editor::draw_midi_editor;
 pub use midi_ports::MidiPortAction;
+pub use note_guide::{apply_guide_glow, draw_note_guide, guide_clip};
 pub use piano_overlay::{
     clip_step_at, draw_piano_overlay, glow_from_clip_notes, note_glow_off, note_glow_on,
     tick_note_glow,
@@ -28,6 +29,5 @@ pub use piano_overlay::{
 pub use push_pads::draw_virtual_push;
 pub use session::{draw_session_view, SessionAction, SessionLaunch};
 pub use settings::{draw_settings, SettingsState, SettingsView};
-pub use teach::{draw_teach_mode, TeachState};
 pub use transport::{draw_transport, TransportAction};
 pub use views::{draw_view_switcher, AppView};

@@ -10,12 +10,12 @@ use nsr_midi::{
 use nsr_plugins::PluginHost;
 
 use crate::panels::{
-    apply_generate, clip_step_at, draw_arrangement_view, draw_browser, draw_device_rack,
-    draw_generate_view, draw_levels, draw_midi_editor, draw_piano_overlay, draw_session_view,
-    draw_settings, draw_teach_mode, draw_transport, draw_view_switcher, draw_virtual_push,
-    glow_from_clip_notes, note_glow_off, note_glow_on, tick_note_glow, AppView, GenerateState,
-    MidiPortAction, SessionAction, SessionLaunch, SettingsState, SettingsView, TeachState,
-    TransportAction,
+    apply_generate, apply_guide_glow, clip_step_at, draw_arrangement_view, draw_browser,
+    draw_device_rack, draw_generate_view, draw_levels, draw_midi_editor, draw_note_guide,
+    draw_piano_overlay, draw_session_view, draw_settings, draw_transport, draw_view_switcher,
+    draw_virtual_push, glow_from_clip_notes, guide_clip, note_glow_off, note_glow_on,
+    tick_note_glow, AppView, GenerateState, MidiPortAction, SessionAction, SessionLaunch,
+    SettingsState, SettingsView, TransportAction,
 };
 use crate::theme::{neon_visuals, BRAND_PURPLE_EGUI};
 
@@ -65,12 +65,12 @@ pub struct NeonSignalApp {
     /// When true, notes 36–99 also launch session clips (Push-style grid).
     map_pads_to_session: bool,
     plugin_host: PluginHost,
-    teach: TeachState,
     selected_track: usize,
     selected_instrument: Option<usize>,
     /// Clip open in the MIDI editor (track, scene).
     selected_clip: Option<(usize, usize)>,
-    show_teach: bool,
+    /// Neon piano + “notes to play” strip under Session / Arrangement.
+    show_piano_guide: bool,
     show_virtual_push: bool,
     show_midi_editor: bool,
     show_levels: bool,
@@ -156,11 +156,10 @@ impl NeonSignalApp {
             midi_input_index,
             map_pads_to_session: false,
             plugin_host: PluginHost::new(sample_rate),
-            teach: TeachState::default(),
             selected_track: 0,
             selected_instrument: Some(0),
             selected_clip: Some((0, 0)),
-            show_teach: false,
+            show_piano_guide: true,
             show_virtual_push: true,
             show_midi_editor: true,
             show_levels: true,
@@ -600,22 +599,40 @@ impl NeonSignalApp {
         cells
     }
 
-    /// Mirror sequencer steps onto the neon piano so Teach shows clip playback.
+    /// Light keys for playing clips + soft preview of the selected clip’s notes to play.
     fn sync_clip_note_glow(&mut self) {
-        if self.project.transport != TransportState::Playing
-            && self.project.transport != TransportState::Recording
-        {
-            return;
-        }
         let beat = self.audio.beat_position();
-        let clips = self.playing_cells().into_iter().filter_map(|(t, s)| {
-            let clip = self.project.tracks.get(t)?.clips.get(s)?;
-            if clip.notes.is_empty() {
-                return None;
-            }
-            Some((clip.length_beats, clip.notes.clone()))
-        });
-        glow_from_clip_notes(&mut self.note_glow, beat, clips);
+        if self.project.transport == TransportState::Playing
+            || self.project.transport == TransportState::Recording
+        {
+            let clips = self.playing_cells().into_iter().filter_map(|(t, s)| {
+                let clip = self.project.tracks.get(t)?.clips.get(s)?;
+                if clip.notes.is_empty() {
+                    return None;
+                }
+                Some((clip.length_beats, clip.notes.clone()))
+            });
+            glow_from_clip_notes(&mut self.note_glow, beat, clips);
+        }
+
+        // Always preview the guided clip so you can relearn a sitting song.
+        if let Some((t, s, notes, len, _, _)) =
+            guide_clip(&self.project, self.selected_track, self.selected_clip)
+        {
+            let playing = self
+                .project
+                .tracks
+                .get(t)
+                .and_then(|tr| tr.clips.get(s))
+                .map(|c| c.is_playing)
+                .unwrap_or(false);
+            let playhead = if playing {
+                clip_step_at(beat, len, notes.len())
+            } else {
+                None
+            };
+            apply_guide_glow(&mut self.note_glow, notes, playhead);
+        }
     }
 
     fn playhead_step_for_selected_clip(&self) -> Option<usize> {
@@ -700,8 +717,8 @@ impl eframe::App for NeonSignalApp {
             || self.project.transport == TransportState::Recording
             || self.controller.is_connected()
             || self.show_levels
-            || self.view == AppView::Teach
             || self.view == AppView::Arrangement
+            || self.show_piano_guide
             || self.note_glow.iter().any(|g| *g > 0.01)
         {
             // Keep meters / piano glow / live MIDI animating smoothly.
@@ -798,7 +815,7 @@ impl eframe::App for NeonSignalApp {
                 push_connected,
                 show_midi_editor: &mut self.show_midi_editor,
                 show_virtual_push: &mut self.show_virtual_push,
-                show_teach: &mut self.show_teach,
+                show_piano_guide: &mut self.show_piano_guide,
             },
         );
         self.apply_midi_port_action(settings_action.midi);
@@ -1007,14 +1024,20 @@ impl eframe::App for NeonSignalApp {
                 });
         }
 
-        if self.view == AppView::Teach || self.view == AppView::Session {
+        let show_guide = self.show_piano_guide
+            && matches!(self.view, AppView::Session | AppView::Arrangement);
+        if show_guide {
             egui::TopBottomPanel::bottom("piano_overlay")
-                .exact_height(if self.view == AppView::Teach {
-                    148.0
-                } else {
-                    128.0
-                })
+                .exact_height(168.0)
                 .show(ctx, |ui| {
+                    draw_note_guide(
+                        ui,
+                        &self.project,
+                        self.selected_track,
+                        self.selected_clip,
+                        self.audio.beat_position(),
+                    );
+                    ui.add_space(4.0);
                     let held = draw_piano_overlay(ui, &self.note_glow);
                     match (self.piano_pointer_note, held) {
                         (None, Some(note)) => {
@@ -1115,7 +1138,8 @@ impl eframe::App for NeonSignalApp {
                     }
                 }
                 AppView::Teach => {
-                    draw_teach_mode(ui, &mut self.teach);
+                    // Legacy tab — note guide now lives on Session / Arrangement.
+                    self.view = AppView::Session;
                 }
                 AppView::Generate => {
                     let action = draw_generate_view(
