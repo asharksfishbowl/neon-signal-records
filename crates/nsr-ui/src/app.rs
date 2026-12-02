@@ -321,7 +321,7 @@ impl NeonSignalApp {
     }
 
     fn on_clip_launch(&mut self, track: usize, scene: usize) {
-        self.selected_track = track;
+        self.focus_track(track);
         self.selected_clip = Some((track, scene));
         if let Err(e) = self.project.launch_clip(track, scene) {
             self.status_message = format!("Launch failed: {e}");
@@ -1135,6 +1135,7 @@ impl eframe::App for NeonSignalApp {
                     }
                 }
                 AppView::Arrangement => {
+                    let prev_track = self.selected_track;
                     let playhead = self.playhead_step_for_selected_clip();
                     let dirty = draw_arrangement_view(
                         ui,
@@ -1143,6 +1144,14 @@ impl eframe::App for NeonSignalApp {
                         &mut self.selected_clip,
                         playhead,
                     );
+                    if self.selected_track != prev_track {
+                        let t = self.selected_track;
+                        let clip = self.selected_clip;
+                        self.focus_track(t);
+                        if let Some(c) = clip {
+                            self.selected_clip = Some(c);
+                        }
+                    }
                     if dirty {
                         if let Some((t, s)) = self.selected_clip {
                             if self
