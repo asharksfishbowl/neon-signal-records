@@ -83,6 +83,9 @@ pub struct SettingsView<'a> {
     pub show_midi_editor: &'a mut bool,
     pub show_virtual_push: &'a mut bool,
     pub show_piano_guide: &'a mut bool,
+    pub show_browser: &'a mut bool,
+    pub show_devices: &'a mut bool,
+    pub show_levels: &'a mut bool,
 }
 
 /// Draw the Settings window. Returns actions for the app to apply.
@@ -112,13 +115,16 @@ pub fn draw_settings(
         show_midi_editor,
         show_virtual_push,
         show_piano_guide,
+        show_browser,
+        show_devices,
+        show_levels,
     } = view;
 
     let mut open = state.open;
     egui::Window::new("Settings")
         .id(egui::Id::new("nsr_settings"))
         .open(&mut open)
-        .collapsible(false)
+        .collapsible(true)
         .resizable(true)
         .default_size([560.0, 420.0])
         .min_width(420.0)
@@ -187,6 +193,9 @@ pub fn draw_settings(
                                 show_midi_editor,
                                 show_virtual_push,
                                 show_piano_guide,
+                                show_browser,
+                                show_devices,
+                                show_levels,
                             );
                         }
                         SettingsTab::About => {
@@ -397,6 +406,9 @@ fn draw_interface_tab(
     show_midi_editor: &mut bool,
     show_virtual_push: &mut bool,
     show_piano_guide: &mut bool,
+    show_browser: &mut bool,
+    show_devices: &mut bool,
+    show_levels: &mut bool,
 ) {
     ui.label(
         RichText::new("Interface")
@@ -404,17 +416,20 @@ fn draw_interface_tab(
             .color(BRAND_PURPLE_EGUI),
     );
     ui.label(
-        RichText::new("Show or hide secondary panels.")
+        RichText::new("Show, hide, or collapse panels — same toggles as the status bar.")
             .small()
             .weak(),
     );
     ui.add_space(8.0);
 
+    ui.checkbox(show_browser, "Browser (left)");
+    ui.checkbox(show_devices, "Device Rack (right)");
+    ui.checkbox(show_levels, "Levels");
+    ui.checkbox(show_piano_guide, "Play guide (notes + neon keys)");
     ui.checkbox(show_midi_editor, "MIDI clip editor");
     ui.checkbox(show_virtual_push, "Virtual Push pads");
-    ui.checkbox(show_piano_guide, "Play guide (notes + neon keys)");
     ui.label(
-        RichText::new("Guide shows which notes to play from your clip on Session & Arrangement.")
+        RichText::new("Each panel also has a ▾ collapse control in its header.")
             .small()
             .weak(),
     );

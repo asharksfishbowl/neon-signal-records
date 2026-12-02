@@ -12,12 +12,6 @@ pub fn draw_device_rack(
     selected_track: usize,
     host: &mut PluginHost,
 ) -> Option<nsr_core::InstrumentId> {
-    ui.label(
-        RichText::new("Device Rack")
-            .strong()
-            .color(BRAND_PURPLE_EGUI),
-    );
-
     if selected_track >= project.tracks.len() {
         ui.label("No track selected.");
         return None;

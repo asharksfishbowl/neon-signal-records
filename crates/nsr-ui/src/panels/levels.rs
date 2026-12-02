@@ -17,18 +17,11 @@ pub fn draw_levels(
 ) -> Option<usize> {
     let mut select = None;
 
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new("Levels")
-                .strong()
-                .color(BRAND_PURPLE_EGUI),
-        );
-        ui.label(
-            RichText::new("Faders drive the mixer · gauges show live peaks")
-                .small()
-                .weak(),
-        );
-    });
+    ui.label(
+        RichText::new("Faders drive the mixer · gauges show live peaks")
+            .small()
+            .weak(),
+    );
     ui.add_space(4.0);
 
     ui.horizontal(|ui| {

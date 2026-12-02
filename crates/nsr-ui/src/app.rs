@@ -16,7 +16,7 @@ use crate::panels::{
     draw_transport, draw_view_switcher, draw_virtual_push, glow_from_clip_notes, guide_clip,
     icon_button, note_glow_off, note_glow_on, tick_note_glow, AppView, GenerateAction,
     GenerateState, IconKind, MidiPortAction, SessionAction, SessionLaunch, SettingsState,
-    SettingsView, TransportAction,
+    SettingsView, TransportAction, collapsible_panel_header,
 };
 use crate::theme::{neon_visuals, BRAND_PURPLE_EGUI, NEON_CYAN};
 
@@ -75,6 +75,8 @@ pub struct NeonSignalApp {
     show_virtual_push: bool,
     show_midi_editor: bool,
     show_levels: bool,
+    show_browser: bool,
+    show_devices: bool,
     view: AppView,
     /// Synthwave piano key glow intensities (MIDI note → 0..1).
     note_glow: [f32; 128],
@@ -165,6 +167,8 @@ impl NeonSignalApp {
             show_virtual_push: true,
             show_midi_editor: true,
             show_levels: true,
+            show_browser: true,
+            show_devices: true,
             view: AppView::Session,
             note_glow: [0.0; 128],
             piano_pointer_note: None,
@@ -837,7 +841,11 @@ impl eframe::App for NeonSignalApp {
                     );
 
                     ui.separator();
+                    ui.label(egui::RichText::new("Panels").small().weak());
+                    ui.checkbox(&mut self.show_browser, "Browser");
+                    ui.checkbox(&mut self.show_devices, "Devices");
                     ui.checkbox(&mut self.show_levels, "Levels");
+                    ui.checkbox(&mut self.show_piano_guide, "Keys");
                     ui.checkbox(&mut self.show_midi_editor, "MIDI");
                     if ui.button("Export JSON").clicked() {
                         let path = std::env::temp_dir().join("neon-signal-demo.nsrshare.json");
@@ -887,6 +895,9 @@ impl eframe::App for NeonSignalApp {
                 show_midi_editor: &mut self.show_midi_editor,
                 show_virtual_push: &mut self.show_virtual_push,
                 show_piano_guide: &mut self.show_piano_guide,
+                show_browser: &mut self.show_browser,
+                show_devices: &mut self.show_devices,
+                show_levels: &mut self.show_levels,
             },
         );
         self.apply_midi_port_action(settings_action.midi);
@@ -926,9 +937,14 @@ impl eframe::App for NeonSignalApp {
         let mut add_track = false;
         let mut remove_track = false;
 
+        if self.show_browser {
         egui::SidePanel::left("browser")
             .default_width(220.0)
+            .resizable(true)
             .show(ctx, |ui| {
+                if !collapsible_panel_header(ui, "Browser", &mut self.show_browser) {
+                    return;
+                }
                 let browser_action = draw_browser(
                     ui,
                     &mut self.project,
@@ -1004,6 +1020,7 @@ impl eframe::App for NeonSignalApp {
                     }
                 }
             });
+        }
 
         if add_track {
             self.add_track();
@@ -1036,9 +1053,14 @@ impl eframe::App for NeonSignalApp {
             self.handle_pad_coord(coord);
         }
 
+        if self.show_devices {
         egui::SidePanel::right("devices")
             .default_width(280.0)
+            .resizable(true)
             .show(ctx, |ui| {
+                if !collapsible_panel_header(ui, "Device Rack", &mut self.show_devices) {
+                    return;
+                }
                 if let Some(id) = draw_device_rack(
                     ui,
                     &mut self.project,
@@ -1084,14 +1106,18 @@ impl eframe::App for NeonSignalApp {
                 }
 
             });
+        }
 
         // Bottom stack above status: levels, then neon piano (egui stacks later panels higher).
         if self.show_levels {
             let meters = self.audio.meter_snapshot();
             egui::TopBottomPanel::bottom("levels")
-                .default_height(200.0)
+                .default_height(220.0)
                 .resizable(true)
                 .show(ctx, |ui| {
+                    if !collapsible_panel_header(ui, "Levels", &mut self.show_levels) {
+                        return;
+                    }
                     egui::ScrollArea::horizontal().show(ui, |ui| {
                         if let Some(i) =
                             draw_levels(ui, &mut self.project, self.selected_track, &meters)
@@ -1106,8 +1132,12 @@ impl eframe::App for NeonSignalApp {
             && matches!(self.view, AppView::Session | AppView::Arrangement);
         if show_guide {
             egui::TopBottomPanel::bottom("piano_overlay")
-                .exact_height(168.0)
+                .default_height(180.0)
+                .resizable(true)
                 .show(ctx, |ui| {
+                    if !collapsible_panel_header(ui, "Play guide", &mut self.show_piano_guide) {
+                        return;
+                    }
                     draw_note_guide(
                         ui,
                         &self.project,

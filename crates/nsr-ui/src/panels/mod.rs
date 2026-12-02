@@ -8,6 +8,7 @@ mod levels;
 mod midi_editor;
 mod midi_ports;
 mod note_guide;
+mod panel_chrome;
 mod piano_overlay;
 mod push_pads;
 mod session;
@@ -27,6 +28,7 @@ pub use levels::draw_levels;
 pub use midi_editor::draw_midi_editor;
 pub use midi_ports::MidiPortAction;
 pub use note_guide::{apply_guide_glow, draw_note_guide, guide_clip};
+pub use panel_chrome::collapsible_panel_header;
 pub use piano_overlay::{
     clip_step_at, draw_piano_overlay, glow_from_clip_notes, note_glow_off, note_glow_on,
     tick_note_glow,
