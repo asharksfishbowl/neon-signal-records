@@ -15,6 +15,8 @@ pub enum SessionAction {
     Launch(SessionLaunch),
     /// Select clip for MIDI editing (does not launch).
     Select { track: usize, scene: usize },
+    /// Focus a track (Device Rack / guide) without launching.
+    SelectTrack { track: usize },
     /// Create MIDI clip in empty slot and select it.
     CreateAndSelect { track: usize, scene: usize },
 }
@@ -45,8 +47,18 @@ pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<SessionAc
                 .min_col_width(96.0)
                 .show(ui, |ui| {
                     ui.label("");
-                    for track in &project.tracks {
-                        ui.label(RichText::new(&track.name).strong());
+                    for (track_idx, track) in project.tracks.iter().enumerate() {
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new(&track.name).strong())
+                                    .fill(Color32::from_rgb(0x22, 0x18, 0x30))
+                                    .min_size(Vec2::new(110.0, 28.0)),
+                            )
+                            .on_hover_text("Select track → Device Rack")
+                            .clicked()
+                        {
+                            action = Some(SessionAction::SelectTrack { track: track_idx });
+                        }
                     }
                     ui.label(RichText::new("Scene").weak());
                     ui.end_row();

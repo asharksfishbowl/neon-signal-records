@@ -53,10 +53,13 @@ pub fn draw_piano_overlay(ui: &mut Ui, glow: &[f32; 128]) -> Option<u8> {
     ui.add_space(4.0);
 
     let height = 96.0_f32;
-    let white_count = (PIANO_LOW..=PIANO_HIGH).filter(|n| !is_black(*n)).count();
+    let white_count = (PIANO_LOW..=PIANO_HIGH).filter(|n| !is_black(*n)).count().max(1);
+    let pad = 4.0_f32;
     let avail = ui.available_width().max(200.0);
-    let white_w = (avail / white_count as f32).clamp(14.0, 28.0);
-    let total_w = white_w * white_count as f32;
+    // Stretch white keys across the full panel width.
+    let inner_w = (avail - pad * 2.0).max(120.0);
+    let white_w = (inner_w / white_count as f32).max(12.0);
+    let total_w = avail;
     let (full_rect, _resp) =
         ui.allocate_exact_size(Vec2::new(total_w, height + 8.0), Sense::hover());
 
@@ -68,7 +71,7 @@ pub fn draw_piano_overlay(ui: &mut Ui, glow: &[f32; 128]) -> Option<u8> {
         Color32::from_rgba_unmultiplied(0x18, 0x08, 0x28, 220),
     );
 
-    let origin = Pos2::new(full_rect.left() + 4.0, full_rect.top() + 4.0);
+    let origin = Pos2::new(full_rect.left() + pad, full_rect.top() + 4.0);
     let key_h = height - 4.0;
 
     // Pass 1 — white keys
@@ -107,10 +110,10 @@ pub fn draw_piano_overlay(ui: &mut Ui, glow: &[f32; 128]) -> Option<u8> {
         }
         if note % 12 == 0 {
             painter.text(
-                Pos2::new(rect.center().x, rect.bottom() - 12.0),
+                Pos2::new(rect.center().x, rect.bottom() - 14.0),
                 egui::Align2::CENTER_BOTTOM,
                 note_name(note),
-                egui::FontId::proportional(9.0),
+                egui::FontId::proportional(11.0),
                 Color32::from_rgb(0x60, 0x40, 0x80),
             );
         }

@@ -653,6 +653,22 @@ impl NeonSignalApp {
         )
     }
 
+    /// Focus a track so Device Rack, Levels, and note guide follow it.
+    fn focus_track(&mut self, track: usize) {
+        if track >= self.project.tracks.len() {
+            return;
+        }
+        self.selected_track = track;
+        let scene = self
+            .selected_clip
+            .map(|(_, s)| s)
+            .unwrap_or(0)
+            .min(self.project.scenes.len().saturating_sub(1));
+        self.selected_clip = Some((track, scene));
+        let name = &self.project.tracks[track].name;
+        self.status_message = format!("Track “{name}” — Device Rack");
+    }
+
     fn add_track(&mut self) {
         let name = if self.new_track_name.trim().is_empty() {
             format!("Track {}", self.project.tracks.len() + 1)
@@ -877,6 +893,7 @@ impl eframe::App for NeonSignalApp {
                         .strong()
                         .color(BRAND_PURPLE_EGUI),
                 );
+                let mut focus = None;
                 for (i, track) in self.project.tracks.iter().enumerate() {
                     let inst = track
                         .instrument
@@ -895,8 +912,11 @@ impl eframe::App for NeonSignalApp {
                         )
                         .clicked()
                     {
-                        self.selected_track = i;
+                        focus = Some(i);
                     }
+                }
+                if let Some(i) = focus {
+                    self.focus_track(i);
                 }
 
                 ui.add_space(4.0);
@@ -1018,7 +1038,7 @@ impl eframe::App for NeonSignalApp {
                         if let Some(i) =
                             draw_levels(ui, &mut self.project, self.selected_track, &meters)
                         {
-                            self.selected_track = i;
+                            self.focus_track(i);
                         }
                     });
                 });
@@ -1072,7 +1092,7 @@ impl eframe::App for NeonSignalApp {
                                 self.on_scene_launch(scene);
                             }
                             SessionAction::Select { track, scene } => {
-                                self.selected_track = track;
+                                self.focus_track(track);
                                 self.selected_clip = Some((track, scene));
                                 self.show_midi_editor = true;
                                 self.status_message = format!(
@@ -1080,6 +1100,9 @@ impl eframe::App for NeonSignalApp {
                                     track + 1,
                                     scene + 1
                                 );
+                            }
+                            SessionAction::SelectTrack { track } => {
+                                self.focus_track(track);
                             }
                             SessionAction::CreateAndSelect { track, scene } => {
                                 let name = self.project.tracks[track].name.clone();

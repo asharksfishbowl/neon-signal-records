@@ -7,8 +7,9 @@ use crate::theme::{BRAND_PURPLE_EGUI, NEON_CYAN, NEON_MAGENTA, NEON_PINK, NEON_S
 
 const PITCH_LOW: u8 = 36; // C2
 const PITCH_HIGH: u8 = 84; // C6
-const CELL_W: f32 = 18.0;
-const CELL_H: f32 = 12.0;
+const CELL_H: f32 = 20.0;
+const LABEL_W: f32 = 52.0;
+const MIN_CELL_W: f32 = 28.0;
 
 fn note_name(note: u8) -> String {
     const NAMES: [&str; 12] = [
@@ -185,8 +186,7 @@ fn draw_piano_roll(
     let notes = project.tracks[track].clips[scene].notes.clone();
     let steps = notes.len().max(1);
     let pitch_count = (PITCH_HIGH - PITCH_LOW + 1) as usize;
-    let label_w = 36.0;
-    let grid_w = CELL_W * steps as f32;
+    let header_h = 22.0;
     let grid_h = CELL_H * pitch_count as f32;
 
     ui.label(
@@ -195,26 +195,50 @@ fn draw_piano_roll(
             .color(NEON_CYAN),
     );
     ui.label(
-        RichText::new("Left-click: set / toggle note · Right-click: rest · Drag paint")
+        RichText::new("Left-click: set / toggle · Right-click: rest · Drag to paint")
             .small()
             .weak(),
     );
 
+    let avail_w = ui.available_width().max(240.0);
+    let avail_h = ui.available_height().max(280.0).min(640.0);
+    // Stretch step columns across the full panel width.
+    let cell_w = ((avail_w - LABEL_W - 8.0) / steps as f32).max(MIN_CELL_W);
+    let grid_w = cell_w * steps as f32;
+
     egui::ScrollArea::both()
+        .id_salt(("piano_roll", track, scene))
         .auto_shrink([false, false])
-        .max_height(360.0)
+        .max_height(avail_h)
         .show(ui, |ui| {
             let (full, response) = ui.allocate_exact_size(
-                Vec2::new(label_w + grid_w + 8.0, grid_h + 4.0),
+                Vec2::new(LABEL_W + grid_w + 4.0, header_h + grid_h + 4.0),
                 Sense::click_and_drag(),
             );
             let painter = ui.painter_at(full);
-            let origin = Pos2::new(full.left() + label_w, full.top());
+            let origin = Pos2::new(full.left() + LABEL_W, full.top() + header_h);
+
+            // Step number header
+            for s in 0..steps {
+                let x = origin.x + s as f32 * cell_w + cell_w * 0.5;
+                let strong = s % 4 == 0;
+                painter.text(
+                    Pos2::new(x, full.top() + 10.0),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{}", s + 1),
+                    egui::FontId::proportional(if strong { 12.0 } else { 11.0 }),
+                    if strong {
+                        NEON_CYAN
+                    } else {
+                        Color32::from_rgb(0x90, 0x80, 0xa8)
+                    },
+                );
+            }
 
             // Background
             painter.rect_filled(
                 Rect::from_min_size(origin, Vec2::new(grid_w, grid_h)),
-                2.0,
+                3.0,
                 Color32::from_rgb(0x14, 0x0c, 0x1c),
             );
 
@@ -228,68 +252,81 @@ fn draw_piano_roll(
                 let row_bg = if is_black(pitch) {
                     Color32::from_rgb(0x1a, 0x12, 0x24)
                 } else if pitch % 12 == 0 {
-                    Color32::from_rgb(0x22, 0x16, 0x30)
+                    Color32::from_rgb(0x28, 0x18, 0x38)
                 } else {
                     Color32::from_rgb(0x18, 0x10, 0x22)
                 };
                 painter.rect_filled(row_rect, 0.0, row_bg);
 
-                // Keyboard label
-                let label_color = if pitch % 12 == 0 {
-                    NEON_PINK
-                } else if is_black(pitch) {
-                    Color32::from_rgb(0x70, 0x60, 0x80)
+                // Keyboard lane + label
+                let key_rect = Rect::from_min_size(
+                    Pos2::new(full.left() + 2.0, y + 1.0),
+                    Vec2::new(LABEL_W - 6.0, CELL_H - 2.0),
+                );
+                let key_fill = if is_black(pitch) {
+                    Color32::from_rgb(0x1c, 0x14, 0x28)
                 } else {
-                    Color32::from_rgb(0xa0, 0x90, 0xb0)
+                    Color32::from_rgb(0xe4, 0xdc, 0xf0)
+                };
+                painter.rect_filled(key_rect, 2.0, key_fill);
+                let label_color = if is_black(pitch) {
+                    Color32::from_rgb(0xc8, 0xb8, 0xd8)
+                } else if pitch % 12 == 0 {
+                    Color32::from_rgb(0x60, 0x20, 0x80)
+                } else {
+                    Color32::from_rgb(0x40, 0x30, 0x55)
                 };
                 painter.text(
-                    Pos2::new(full.left() + 2.0, y + CELL_H * 0.5),
-                    egui::Align2::LEFT_CENTER,
+                    key_rect.center(),
+                    egui::Align2::CENTER_CENTER,
                     note_name(pitch),
-                    egui::FontId::proportional(9.0),
+                    egui::FontId::proportional(11.0),
                     label_color,
                 );
             }
 
             // Vertical step lines + playhead
             for s in 0..=steps {
-                let x = origin.x + s as f32 * CELL_W;
+                let x = origin.x + s as f32 * cell_w;
                 let strong = s % 4 == 0;
                 painter.line_segment(
                     [Pos2::new(x, origin.y), Pos2::new(x, origin.y + grid_h)],
                     egui::Stroke::new(
-                        if strong { 1.2_f32 } else { 0.6_f32 },
+                        if strong { 1.6_f32 } else { 0.8_f32 },
                         if strong {
-                            Color32::from_rgb(0x50, 0x38, 0x68)
+                            Color32::from_rgb(0x60, 0x44, 0x78)
                         } else {
-                            Color32::from_rgb(0x30, 0x22, 0x40)
+                            Color32::from_rgb(0x34, 0x26, 0x44)
                         },
                     ),
                 );
             }
             if let Some(ph) = playhead_step {
                 if ph < steps {
-                    let x = origin.x + ph as f32 * CELL_W;
+                    let x = origin.x + ph as f32 * cell_w;
                     painter.rect_filled(
                         Rect::from_min_size(
                             Pos2::new(x, origin.y),
-                            Vec2::new(CELL_W, grid_h),
+                            Vec2::new(cell_w, grid_h),
                         ),
                         0.0,
-                        Color32::from_rgba_unmultiplied(0x00, 0xf0, 0xff, 28),
+                        Color32::from_rgba_unmultiplied(0x00, 0xf0, 0xff, 36),
                     );
                 }
             }
 
-            // Note blocks
+            // Note blocks with readable labels
             for (s, &n) in notes.iter().enumerate() {
                 if n == 0 || n < PITCH_LOW || n > PITCH_HIGH {
                     continue;
                 }
                 let row = (PITCH_HIGH - n) as usize;
                 let rect = Rect::from_min_size(
-                    Pos2::new(origin.x + s as f32 * CELL_W + 1.0, origin.y + row as f32 * CELL_H + 1.0),
-                    Vec2::new(CELL_W - 2.0, CELL_H - 2.0),
+                    Pos2::new(
+                        origin.x + s as f32 * cell_w + 2.0,
+                        origin.y + row as f32 * CELL_H + 2.0,
+                    ),
+                    Vec2::new(cell_w - 4.0, CELL_H - 4.0),
                 );
                 let color = match n % 5 {
                     0 => NEON_MAGENTA,
@@ -298,17 +335,25 @@ fn draw_piano_roll(
                     3 => NEON_SUNSET,
                     _ => NEON_PINK,
                 };
-                painter.rect_filled(rect, 2.0, color);
+                painter.rect_filled(rect, 4.0, color);
                 painter.rect_stroke(
                     rect,
-                    2.0,
-                    egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 60)),
+                    4.0,
+                    egui::Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 90)),
+                );
+                painter.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    note_name(n),
+                    egui::FontId::proportional(11.0),
+                    Color32::from_rgb(0x12, 0x08, 0x1a),
                 );
             }
 
             // Interaction
             let pointer = response.interact_pointer_pos();
-            let primary = response.clicked() || (response.dragged() && ui.input(|i| i.pointer.primary_down()));
+            let primary =
+                response.clicked() || (response.dragged() && ui.input(|i| i.pointer.primary_down()));
             let secondary = response.secondary_clicked();
 
             if let Some(pos) = pointer {
@@ -317,7 +362,7 @@ fn draw_piano_roll(
                     && pos.x < origin.x + grid_w
                     && pos.y < origin.y + grid_h
                 {
-                    let step = ((pos.x - origin.x) / CELL_W).floor() as usize;
+                    let step = ((pos.x - origin.x) / cell_w).floor() as usize;
                     let row = ((pos.y - origin.y) / CELL_H).floor() as usize;
                     if step < steps && row < pitch_count {
                         let pitch = PITCH_HIGH - row as u8;
@@ -329,7 +374,6 @@ fn draw_piano_roll(
                             }
                         } else if primary {
                             let cur = clip.notes.get(step).copied().unwrap_or(0);
-                            // Click same pitch → rest; otherwise set pitch
                             let next = if response.clicked() && cur == pitch {
                                 0
                             } else {

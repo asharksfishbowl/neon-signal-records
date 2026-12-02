@@ -22,8 +22,24 @@ pub fn draw_device_rack(
         return;
     }
 
+    // Scope all widgets to this track so switching tracks remounts the rack cleanly.
+    ui.push_id(selected_track, |ui| {
+        draw_device_rack_inner(ui, project, selected_track, host);
+    });
+}
+
+fn draw_device_rack_inner(
+    ui: &mut Ui,
+    project: &mut Project,
+    selected_track: usize,
+    host: &mut PluginHost,
+) {
     let track_name = project.tracks[selected_track].name.clone();
-    ui.label(format!("Track: {track_name}"));
+    ui.label(
+        RichText::new(format!("Track: {track_name}"))
+            .strong()
+            .color(NEON_CYAN),
+    );
 
     // Instrument picker
     let current_id = project.tracks[selected_track].instrument;
@@ -38,7 +54,7 @@ pub fn draw_device_rack(
         .unwrap_or_else(|| "No instrument".into());
 
     let mut assign_id = None;
-    egui::ComboBox::from_id_salt("track_instrument")
+    egui::ComboBox::from_id_salt(("track_instrument", selected_track))
         .selected_text(current_label)
         .show_ui(ui, |ui| {
             for inst in &project.instruments {
