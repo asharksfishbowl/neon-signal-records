@@ -293,11 +293,33 @@ impl Project {
     }
 
     pub fn launch_clip(&mut self, track_index: usize, scene_index: usize) -> Result<(), ProjectError> {
+        if track_index >= self.tracks.len() {
+            return Err(ProjectError::SceneOutOfRange(track_index));
+        }
+        if scene_index
+            >= self
+                .tracks
+                .get(track_index)
+                .map(|t| t.clips.len())
+                .unwrap_or(0)
+        {
+            return Err(ProjectError::SceneOutOfRange(scene_index));
+        }
+
+        // Row exclusivity — launching a clip stops every other scene (Ableton-style session row).
+        for track in &mut self.tracks {
+            for (si, clip) in track.clips.iter_mut().enumerate() {
+                if si != scene_index {
+                    clip.is_playing = false;
+                }
+            }
+        }
+
         let track = self
             .tracks
             .get_mut(track_index)
             .ok_or(ProjectError::SceneOutOfRange(track_index))?;
-        // Stop other clips on same track
+        // Only one clip per track.
         for clip in &mut track.clips {
             clip.is_playing = false;
         }
@@ -313,12 +335,21 @@ impl Project {
         Ok(())
     }
 
+    /// Launch every non-empty clip in a scene row (stops other rows).
     pub fn launch_scene(&mut self, scene_index: usize) -> Result<(), ProjectError> {
         if scene_index >= self.scenes.len() {
             return Err(ProjectError::SceneOutOfRange(scene_index));
         }
-        for t in 0..self.tracks.len() {
-            let _ = self.launch_clip(t, scene_index);
+        // Clear every other row first, then start this row's clips.
+        for track in &mut self.tracks {
+            for (si, clip) in track.clips.iter_mut().enumerate() {
+                clip.is_playing = si == scene_index
+                    && clip.kind != crate::ClipKind::Empty
+                    && !clip.notes.is_empty();
+            }
+        }
+        if self.tracks.iter().any(|t| t.clips.iter().any(|c| c.is_playing)) {
+            self.transport = TransportState::Playing;
         }
         Ok(())
     }

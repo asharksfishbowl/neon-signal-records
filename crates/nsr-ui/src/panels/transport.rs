@@ -43,14 +43,12 @@ pub fn draw_transport(ui: &mut Ui, project: &mut Project) -> TransportAction {
             .clicked();
             let play = icon_button(ui, IconKind::Play, "Play", BRAND_PURPLE_EGUI).clicked();
 
+            // State changes happen in apply_transport so Play can launch the selected row.
             if play {
-                project.play();
                 action = TransportAction::Play;
             } else if stop {
-                project.stop();
                 action = TransportAction::Stop;
             } else if rec {
-                project.record();
                 action = TransportAction::Record;
             }
 

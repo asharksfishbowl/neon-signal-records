@@ -1,8 +1,8 @@
-use egui::{Color32, RichText, Sense, Ui, Vec2};
+use egui::{Color32, RichText, Sense, Stroke, Ui, Vec2};
 use nsr_core::{ClipKind, Project};
 
 use super::icons::{paint_icon, IconKind};
-use crate::theme::{rgb, BRAND_PURPLE_EGUI};
+use crate::theme::{rgb, BRAND_PURPLE_EGUI, NEON_CYAN, NEON_MAGENTA};
 
 /// What the user launched or selected from Session View.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,7 +23,12 @@ pub enum SessionAction {
 }
 
 /// Session grid: scenes (rows) × tracks (columns) with launchable clips.
-pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<SessionAction> {
+pub fn draw_session_view(
+    ui: &mut Ui,
+    project: &mut Project,
+    selected_clip: Option<(usize, usize)>,
+    selected_track: usize,
+) -> Option<SessionAction> {
     let mut action: Option<SessionAction> = None;
 
     ui.horizontal(|ui| {
@@ -33,9 +38,11 @@ pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<SessionAc
                 .color(BRAND_PURPLE_EGUI),
         );
         ui.label(
-            RichText::new("Click launch · Right-click edit · Empty: double-click create")
-                .small()
-                .weak(),
+            RichText::new(
+                "Click launch · Right-click select · Empty: double-click create · Play starts selected row",
+            )
+            .small()
+            .weak(),
         );
     });
     ui.add_space(4.0);
@@ -49,12 +56,24 @@ pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<SessionAc
                 .show(ui, |ui| {
                     ui.label("");
                     for (track_idx, track) in project.tracks.iter().enumerate() {
+                        let focused = selected_track == track_idx;
+                        let fill = if focused {
+                            Color32::from_rgb(0x2e, 0x22, 0x48)
+                        } else {
+                            Color32::from_rgb(0x22, 0x18, 0x30)
+                        };
+                        let mut btn = egui::Button::new(
+                            RichText::new(&track.name)
+                                .strong()
+                                .color(if focused { NEON_CYAN } else { Color32::WHITE }),
+                        )
+                        .fill(fill)
+                        .min_size(Vec2::new(110.0, 28.0));
+                        if focused {
+                            btn = btn.stroke(Stroke::new(1.5_f32, NEON_CYAN));
+                        }
                         if ui
-                            .add(
-                                egui::Button::new(RichText::new(&track.name).strong())
-                                    .fill(Color32::from_rgb(0x22, 0x18, 0x30))
-                                    .min_size(Vec2::new(110.0, 28.0)),
-                            )
+                            .add(btn)
                             .on_hover_text("Select track → Device Rack")
                             .clicked()
                         {
@@ -69,28 +88,55 @@ pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<SessionAc
 
                     for scene_idx in 0..scene_count {
                         let scene_name = project.scenes[scene_idx].name.clone();
+                        let row_playing = (0..track_count).any(|t| {
+                            project.tracks[t]
+                                .clips
+                                .get(scene_idx)
+                                .map(|c| c.is_playing)
+                                .unwrap_or(false)
+                        });
+                        let row_selected = selected_clip.map(|(_, s)| s) == Some(scene_idx);
 
                         {
-                            let (rect, resp) = ui.allocate_exact_size(
-                                Vec2::new(28.0, 48.0),
-                                Sense::click(),
-                            );
-                            ui.painter().rect_filled(
-                                rect,
-                                4.0,
-                                Color32::from_rgb(0x2a, 0x1c, 0x38),
-                            );
+                            let (rect, resp) =
+                                ui.allocate_exact_size(Vec2::new(28.0, 48.0), Sense::click());
+                            let bg = if row_playing {
+                                Color32::from_rgb(0x3a, 0x28, 0x50)
+                            } else {
+                                Color32::from_rgb(0x2a, 0x1c, 0x38)
+                            };
+                            ui.painter().rect_filled(rect, 4.0, bg);
+                            let icon_color = if row_playing {
+                                NEON_MAGENTA
+                            } else if row_selected {
+                                NEON_CYAN
+                            } else {
+                                BRAND_PURPLE_EGUI
+                            };
                             paint_icon(
                                 ui.painter(),
                                 rect.shrink2(Vec2::new(6.0, 14.0)),
                                 IconKind::Play,
-                                BRAND_PURPLE_EGUI,
+                                icon_color,
                             );
+                            if row_selected || row_playing {
+                                ui.painter().rect_stroke(
+                                    rect,
+                                    4.0,
+                                    Stroke::new(
+                                        1.6_f32,
+                                        if row_playing {
+                                            NEON_MAGENTA
+                                        } else {
+                                            NEON_CYAN
+                                        },
+                                    ),
+                                );
+                            }
                             if resp
                                 .on_hover_text(format!("Launch scene: {scene_name}"))
                                 .clicked()
                             {
-                                let _ = project.launch_scene(scene_idx);
                                 action = Some(SessionAction::Launch(SessionLaunch::Scene {
                                     scene: scene_idx,
                                 }));
@@ -107,13 +153,27 @@ pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<SessionAc
                                     clip.kind == ClipKind::Empty,
                                 )
                             };
+                            let selected =
+                                selected_clip == Some((track_idx, scene_idx));
 
-                            let fill = if empty {
+                            let base = if empty {
                                 Color32::from_rgb(0x1a, 0x14, 0x22)
-                            } else if playing {
-                                BRAND_PURPLE_EGUI
                             } else {
-                                rgb(color).linear_multiply(0.75)
+                                rgb(color).linear_multiply(if playing { 0.95 } else { 0.72 })
+                            };
+
+                            // Selected = neon glow outline (not opaque purple fill).
+                            // Playing = brighter clip color + magenta edge.
+                            let fill = if empty {
+                                base
+                            } else if playing {
+                                Color32::from_rgb(
+                                    base.r().saturating_add(28),
+                                    base.g().saturating_add(18),
+                                    base.b().saturating_add(32),
+                                )
+                            } else {
+                                base
                             };
 
                             let label = if empty {
@@ -122,13 +182,32 @@ pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<SessionAc
                                 RichText::new(&name).color(Color32::WHITE)
                             };
 
-                            let response = ui.add_sized(
-                                Vec2::new(110.0, 48.0),
-                                egui::Button::new(label).fill(fill).sense(Sense::click()),
-                            );
+                            let mut button = egui::Button::new(label)
+                                .fill(fill)
+                                .sense(Sense::click());
+                            if selected {
+                                button = button.stroke(Stroke::new(2.0_f32, NEON_CYAN));
+                            } else if playing {
+                                button = button.stroke(Stroke::new(1.5_f32, NEON_MAGENTA));
+                            }
+
+                            let response = ui.add_sized(Vec2::new(110.0, 48.0), button);
+
+                            // Soft outer glow for selection / playing.
+                            if selected || playing {
+                                let glow = if selected {
+                                    Color32::from_rgba_unmultiplied(0x00, 0xf0, 0xff, 90)
+                                } else {
+                                    Color32::from_rgba_unmultiplied(0xff, 0x2b, 0xd6, 70)
+                                };
+                                ui.painter().rect_stroke(
+                                    response.rect.expand(2.0),
+                                    6.0,
+                                    Stroke::new(2.5_f32, glow),
+                                );
+                            }
 
                             if response.clicked() && !empty {
-                                let _ = project.launch_clip(track_idx, scene_idx);
                                 action = Some(SessionAction::Launch(SessionLaunch::Clip {
                                     track: track_idx,
                                     scene: scene_idx,
@@ -147,7 +226,7 @@ pub fn draw_session_view(ui: &mut Ui, project: &mut Project) -> Option<SessionAc
                                 });
                             }
                             if !empty {
-                                response.on_hover_text("Launch · right-click to edit MIDI");
+                                response.on_hover_text("Launch · right-click to select / edit");
                             } else {
                                 response.on_hover_text("Double-click to create MIDI clip");
                             }

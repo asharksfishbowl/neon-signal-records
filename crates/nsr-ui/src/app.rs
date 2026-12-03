@@ -308,14 +308,31 @@ impl NeonSignalApp {
         match action {
             TransportAction::None => {}
             TransportAction::Play => {
-                self.project.play();
-                self.audio.set_playing(true);
-                self.resync_playing_clips();
-                self.status_message = "Playing".into();
+                let any_playing = self
+                    .project
+                    .tracks
+                    .iter()
+                    .any(|t| t.clips.iter().any(|c| c.is_playing));
+                if any_playing {
+                    self.project.play();
+                    self.audio.set_playing(true);
+                    self.resync_playing_clips();
+                    self.status_message = "Playing".into();
+                } else {
+                    // Start the selected scene row (or scene 1) — “loaded” clips.
+                    let scene = self
+                        .selected_clip
+                        .map(|(_, s)| s)
+                        .unwrap_or(0)
+                        .min(self.project.scenes.len().saturating_sub(1));
+                    self.on_scene_launch(scene);
+                    self.status_message = format!("Playing scene {}", scene + 1);
+                }
             }
             TransportAction::Stop => {
                 self.project.stop();
                 self.audio.stop_all_clips();
+                self.audio.set_playing(false);
                 self.push.as_device().clear_pads();
                 self.status_message = "Stopped".into();
             }
@@ -361,8 +378,10 @@ impl NeonSignalApp {
         })
     }
 
+    /// Match audio engine to `is_playing` flags — launch active clips, silence the rest.
     fn resync_playing_clips(&mut self) {
         let mut launches = Vec::new();
+        let mut stops = Vec::new();
         for t in 0..self.project.tracks.len() {
             if let Some(scene) = self.project.tracks[t]
                 .clips
@@ -371,8 +390,15 @@ impl NeonSignalApp {
             {
                 if let Some(launch) = self.clip_launch_for(t, scene) {
                     launches.push(launch);
+                } else {
+                    stops.push(t);
                 }
+            } else {
+                stops.push(t);
             }
+        }
+        for t in stops {
+            self.audio.stop_track(t);
         }
         for launch in launches {
             self.audio.launch_clip(launch);
@@ -387,33 +413,28 @@ impl NeonSignalApp {
             return;
         }
 
-        if let Some(launch) = self.clip_launch_for(track, scene) {
+        self.resync_playing_clips();
+        if self.project.tracks[track].clips[scene].is_playing {
             let name = self.project.tracks[track].clips[scene].name.clone();
-            self.audio.launch_clip(launch);
             self.status_message =
                 format!("Launched “{name}” (track {}, scene {})", track + 1, scene + 1);
+            if let Some(coord) = self.push.as_device().pad_for_clip(track, scene) {
+                self.push
+                    .as_device()
+                    .set_pad_color(coord, PadColor::NEON_PURPLE);
+            }
         } else {
-            self.audio.stop_track(track);
             self.status_message = format!("Empty slot (track {}, scene {})", track + 1, scene + 1);
-            return;
-        }
-
-        if let Some(coord) = self.push.as_device().pad_for_clip(track, scene) {
-            self.push
-                .as_device()
-                .set_pad_color(coord, PadColor::NEON_PURPLE);
         }
     }
 
     fn on_scene_launch(&mut self, scene: usize) {
-        let _ = self.project.launch_scene(scene);
-        for t in 0..self.project.tracks.len() {
-            if let Some(launch) = self.clip_launch_for(t, scene) {
-                self.audio.launch_clip(launch);
-            } else {
-                self.audio.stop_track(t);
-            }
+        if let Err(e) = self.project.launch_scene(scene) {
+            self.status_message = format!("Scene launch failed: {e}");
+            return;
         }
+        self.selected_clip = Some((self.selected_track, scene));
+        self.resync_playing_clips();
         let name = self
             .project
             .scenes
@@ -1243,7 +1264,12 @@ impl eframe::App for NeonSignalApp {
         egui::CentralPanel::default().show(ctx, |ui| {
             match self.view {
                 AppView::Session => {
-                    if let Some(action) = draw_session_view(ui, &mut self.project) {
+                    if let Some(action) = draw_session_view(
+                        ui,
+                        &mut self.project,
+                        self.selected_clip,
+                        self.selected_track,
+                    ) {
                         match action {
                             SessionAction::Launch(SessionLaunch::Clip { track, scene }) => {
                                 self.on_clip_launch(track, scene);
