@@ -10,13 +10,13 @@ use nsr_midi::{
 use nsr_plugins::PluginHost;
 
 use crate::panels::{
-    apply_generate, apply_generate_band, auto_role_for_track, clip_step_at, draw_arrangement_view,
-    draw_browser, draw_device_rack, draw_generate_window, draw_levels, draw_midi_editor,
-    draw_note_guide, draw_piano_overlay, draw_session_view, draw_settings, draw_transport,
-    draw_view_switcher, draw_virtual_push, glow_from_clip_notes, icon_button, note_glow_off,
-    note_glow_on, tick_note_glow, AppView, GenerateAction, GenerateState, IconKind,
-    MidiPortAction, SessionAction, SessionLaunch, SettingsState, SettingsView, TransportAction,
-    collapsible_panel_header,
+    apply_generate, apply_generate_band, auto_role_for_track, clamp_piano_low, clip_step_at,
+    collapsible_panel_header, draw_arrangement_view, draw_browser, draw_device_rack,
+    draw_generate_window, draw_levels, draw_midi_editor, draw_note_guide, draw_piano_overlay,
+    draw_session_view, draw_settings, draw_transport, draw_view_switcher, draw_virtual_push,
+    ensure_note_visible, glow_from_clip_notes, icon_button, note_glow_off, note_glow_on,
+    tick_note_glow, AppView, GenerateAction, GenerateState, IconKind, MidiPortAction,
+    SessionAction, SessionLaunch, SettingsState, SettingsView, TransportAction, PIANO_DEFAULT_LOW,
 };
 use crate::theme::{neon_visuals, BRAND_PURPLE_EGUI, NEON_CYAN};
 
@@ -80,6 +80,10 @@ pub struct NeonSignalApp {
     view: AppView,
     /// Synthwave piano key glow intensities (MIDI note → 0..1).
     note_glow: [f32; 128],
+    /// Notes currently held (controller / computer / click) — stay fully lit.
+    notes_held: [bool; 128],
+    /// Lowest C of the two-octave neon keyboard window.
+    piano_low: u8,
     /// Mouse-held key on the neon piano overlay.
     piano_pointer_note: Option<u8>,
     generate: GenerateState,
@@ -171,6 +175,8 @@ impl NeonSignalApp {
             show_devices: true,
             view: AppView::Session,
             note_glow: [0.0; 128],
+            notes_held: [false; 128],
+            piano_low: PIANO_DEFAULT_LOW,
             piano_pointer_note: None,
             generate: GenerateState::default(),
             generate_open: false,
@@ -217,31 +223,71 @@ impl NeonSignalApp {
         }
     }
 
+    fn shift_piano_octave(&mut self, delta: i8) {
+        if delta == 0 {
+            return;
+        }
+        // Release computer-keyboard / click notes tied to the old window — leave MiniLab alone.
+        let old_base = self.piano_low.saturating_add(12);
+        for offset in 0..=12u8 {
+            let note = old_base.saturating_add(offset).min(127);
+            if self.notes_held.get(note as usize).copied().unwrap_or(false) {
+                self.handle_live_note_off(note);
+            }
+        }
+        if let Some(n) = self.piano_pointer_note.take() {
+            self.handle_live_note_off(n);
+        }
+
+        let next = (self.piano_low as i16 + delta as i16 * 12).clamp(12, 96) as u8;
+        self.piano_low = clamp_piano_low(next);
+        let oct = (self.piano_low as i16 / 12) - 1;
+        self.status_message = format!("Keyboard → C{oct}–C{}", oct + 2);
+    }
+
     /// Computer keyboard → MIDI notes (same live path as the hardware controller).
     fn handle_computer_keyboard(&mut self, ctx: &egui::Context) {
         // Skip when typing into a text field.
         if ctx.wants_keyboard_input() {
             return;
         }
+
+        let mut octave_delta = 0i8;
+        ctx.input(|input| {
+            if input.key_pressed(egui::Key::Z) {
+                octave_delta -= 1;
+            }
+            if input.key_pressed(egui::Key::X) {
+                octave_delta += 1;
+            }
+        });
+        if octave_delta != 0 {
+            self.shift_piano_octave(octave_delta);
+        }
+
+        // A–K map relative to the visible keyboard: A = C one octave above `piano_low`
+        // when the window is the default C3–C5 (low=48 → A plays C4=60).
+        let base = self.piano_low.saturating_add(12); // C of the upper displayed octave
         let map: &[(egui::Key, u8)] = &[
-            (egui::Key::A, 60), // C4
-            (egui::Key::W, 61),
-            (egui::Key::S, 62),
-            (egui::Key::E, 63),
-            (egui::Key::D, 64),
-            (egui::Key::F, 65),
-            (egui::Key::T, 66),
-            (egui::Key::G, 67),
-            (egui::Key::Y, 68),
-            (egui::Key::H, 69),
-            (egui::Key::U, 70),
-            (egui::Key::J, 71),
-            (egui::Key::K, 72), // C5
+            (egui::Key::A, 0),  // C
+            (egui::Key::W, 1),
+            (egui::Key::S, 2),
+            (egui::Key::E, 3),
+            (egui::Key::D, 4),
+            (egui::Key::F, 5),
+            (egui::Key::T, 6),
+            (egui::Key::G, 7),
+            (egui::Key::Y, 8),
+            (egui::Key::H, 9),
+            (egui::Key::U, 10),
+            (egui::Key::J, 11),
+            (egui::Key::K, 12), // C + 1oct
         ];
         let mut ons = Vec::new();
         let mut offs = Vec::new();
         ctx.input(|input| {
-            for &(key, note) in map {
+            for &(key, offset) in map {
+                let note = base.saturating_add(offset).min(127);
                 if input.key_pressed(key) {
                     ons.push(note);
                 }
@@ -441,7 +487,11 @@ impl NeonSignalApp {
     }
 
     fn handle_live_note_on(&mut self, note: u8, velocity: u8) {
+        if let Some(slot) = self.notes_held.get_mut(note as usize) {
+            *slot = true;
+        }
         note_glow_on(&mut self.note_glow, note);
+        ensure_note_visible(&mut self.piano_low, note);
         let track = self.live_target_track();
         let (kind, gain) = self.track_instrument(track);
         let preset = self
@@ -495,6 +545,9 @@ impl NeonSignalApp {
     }
 
     fn handle_live_note_off(&mut self, note: u8) {
+        if let Some(slot) = self.notes_held.get_mut(note as usize) {
+            *slot = false;
+        }
         note_glow_off(&mut self.note_glow, note);
         let track = self.live_target_track();
         self.audio.live_note_off(track, note);
@@ -683,7 +736,7 @@ impl NeonSignalApp {
         self.selected_clip = Some((track, scene));
         if prev != track {
             self.audio.live_all_notes_off();
-            self.piano_pointer_note = None;
+            self.clear_live_note_state();
             // Suggest a generate role that matches this track.
             self.generate.role = auto_role_for_track(&self.project, track);
         }
@@ -691,9 +744,18 @@ impl NeonSignalApp {
         self.status_message = format!("Track “{name}” — MIDI + Device Rack");
     }
 
+    fn clear_live_note_state(&mut self) {
+        self.piano_pointer_note = None;
+        self.notes_held = [false; 128];
+        // Soft-fade any remaining glow rather than hard-cutting.
+        for g in self.note_glow.iter_mut() {
+            *g *= 0.35;
+        }
+    }
+
     fn on_instrument_changed(&mut self, id: nsr_core::InstrumentId) {
         self.audio.live_all_notes_off();
-        self.piano_pointer_note = None;
+        self.clear_live_note_state();
         self.resync_playing_clips();
         let name = self
             .project
@@ -779,7 +841,7 @@ impl eframe::App for NeonSignalApp {
         self.sync_mixer_levels();
 
         let dt = ctx.input(|i| i.stable_dt).clamp(1.0 / 120.0, 0.05);
-        tick_note_glow(&mut self.note_glow, dt);
+        tick_note_glow(&mut self.note_glow, &self.notes_held, dt);
         self.sync_clip_note_glow();
 
         if self.project.transport == TransportState::Playing
@@ -1153,8 +1215,11 @@ impl eframe::App for NeonSignalApp {
                         self.audio.beat_position(),
                     );
                     ui.add_space(4.0);
-                    let held = draw_piano_overlay(ui, &self.note_glow);
-                    match (self.piano_pointer_note, held) {
+                    let piano = draw_piano_overlay(ui, &self.note_glow, self.piano_low);
+                    if piano.octave_delta != 0 {
+                        self.shift_piano_octave(piano.octave_delta);
+                    }
+                    match (self.piano_pointer_note, piano.held) {
                         (None, Some(note)) => {
                             self.handle_live_note_on(note, 100);
                             self.piano_pointer_note = Some(note);

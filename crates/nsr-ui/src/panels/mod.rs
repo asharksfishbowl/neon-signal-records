@@ -30,8 +30,8 @@ pub use midi_ports::MidiPortAction;
 pub use note_guide::draw_note_guide;
 pub use panel_chrome::collapsible_panel_header;
 pub use piano_overlay::{
-    clip_step_at, draw_piano_overlay, glow_from_clip_notes, note_glow_off, note_glow_on,
-    tick_note_glow,
+    clamp_piano_low, clip_step_at, draw_piano_overlay, ensure_note_visible,
+    glow_from_clip_notes, note_glow_off, note_glow_on, tick_note_glow, PIANO_DEFAULT_LOW,
 };
 pub use push_pads::draw_virtual_push;
 pub use session::{draw_session_view, SessionAction, SessionLaunch};
