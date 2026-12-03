@@ -64,7 +64,7 @@ impl GenerateStyle {
             Self::Rock => "Rock",
             Self::Ambient => "Ambient",
             Self::Jazz => "Jazz",
-            Self::Chaos => "Chaos",
+            Self::Chaos => "Breaks",
         }
     }
 
@@ -391,10 +391,10 @@ impl Default for GenerateState {
             octave: 3,
             include_sevenths: false,
             borrow_chords: true,
-            wildness: 0.72,
+            wildness: 0.28,
             seed: fresh_seed(),
             role: TrackRole::Melody,
-            style: GenerateStyle::Synthwave,
+            style: GenerateStyle::HipHop,
         }
     }
 }
@@ -1174,134 +1174,168 @@ fn push_hit(step: &mut Vec<u8>, note: u8) {
     }
 }
 
-/// Layered full-beat patterns — kick / snare / hats (and extras) can land together.
+/// Build a musical 16-step (2-bar / 8th-note) groove, then resample to `steps`.
+/// Keeps kick/snare pocket intact — wildness only adds light hats / pickups, never shreds the beat.
 fn render_drums(steps: usize, style: GenerateStyle, seed: &mut u32, wild: f32) -> Vec<Vec<u8>> {
-    let mut out = vec![Vec::<u8>::new(); steps];
     if steps == 0 {
-        return out;
+        return Vec::new();
     }
-    for i in 0..steps {
-        let beat = i % 4;
-        let bar_step = i % steps.max(1);
-        match style {
-            GenerateStyle::House | GenerateStyle::Synthwave => {
-                // Four-on-floor + backbeat snare + 8th hats.
-                if beat == 0 {
-                    push_hit(&mut out[i], KICK);
-                }
-                if beat == 1 || beat == 3 {
-                    push_hit(&mut out[i], SNARE);
-                    if style == GenerateStyle::House && rng_f32(seed) < 0.25 + wild * 0.2 {
-                        push_hit(&mut out[i], CLAP);
-                    }
-                }
+    let groove = groove_16(style, seed, wild.clamp(0.0, 1.0));
+    resample_groove(&groove, steps)
+}
+
+/// Classic pocket templates on a 16-slot 8th-note grid (2 bars of 4/4).
+fn groove_16(style: GenerateStyle, seed: &mut u32, wild: f32) -> [Vec<u8>; 16] {
+    let mut g: [Vec<u8>; 16] = std::array::from_fn(|_| Vec::new());
+
+    // Pick a kick skeleton per style (boom-bap / four-on-floor / rock).
+    let kicks: &[usize] = match style {
+        // Boom-bap / boats-n-cats: boom on 1, cats (snare) on 2 & 4.
+        GenerateStyle::HipHop => match rng_usize(seed, 4) {
+            0 => &[0, 8, 10],           // boom … boom-cat lead-in
+            1 => &[0, 6, 8],            // boom, syncopated & boom
+            2 => &[0, 3, 8],            // boom, late 16th, boom
+            _ => &[0, 8],               // straight boom / boom
+        },
+        GenerateStyle::House | GenerateStyle::Synthwave => {
+            // Four-on-floor (every quarter).
+            &[0, 2, 4, 6, 8, 10, 12, 14]
+        }
+        GenerateStyle::Rock => match rng_usize(seed, 3) {
+            0 => &[0, 4, 8, 12],        // kick on quarters of bar 1/2 beat 1&3
+            1 => &[0, 4, 8, 11, 12],    // + pickup into bar 2
+            _ => &[0, 4, 7, 8, 12],
+        },
+        GenerateStyle::Ambient => &[0, 8],
+        GenerateStyle::Jazz => &[0, 10],
+        GenerateStyle::Chaos => match rng_usize(seed, 3) {
+            // Amen-ish / breakbeat — still patterned, not random soup.
+            0 => &[0, 2, 7, 8, 10],
+            1 => &[0, 3, 6, 8, 11],
+            _ => &[0, 2, 5, 8, 10, 13],
+        },
+    };
+
+    for &i in kicks {
+        push_hit(&mut g[i], KICK);
+    }
+
+    // Snare / clap backbeat — “cats” on 2 and 4 of each bar (slots 4, 12).
+    let snares: &[usize] = match style {
+        GenerateStyle::Ambient => &[8],
+        GenerateStyle::Jazz => &[4, 12],
+        GenerateStyle::Chaos => match rng_usize(seed, 2) {
+            0 => &[4, 7, 12],
+            _ => &[4, 12, 14],
+        },
+        _ => &[4, 12],
+    };
+    for &i in snares {
+        let hit = match style {
+            GenerateStyle::House if rng_f32(seed) < 0.55 => CLAP,
+            GenerateStyle::HipHop if rng_f32(seed) < 0.2 => CLAP,
+            GenerateStyle::Jazz if rng_f32(seed) < 0.45 => SIDE_STICK,
+            _ => SNARE,
+        };
+        push_hit(&mut g[i], hit);
+    }
+
+    // Hats / ride — steady grid, not random spray.
+    match style {
+        GenerateStyle::House | GenerateStyle::Synthwave => {
+            for i in 0..16 {
                 if i % 2 == 0 {
-                    push_hit(&mut out[i], HAT_C);
-                } else if style == GenerateStyle::Synthwave && beat == 3 {
-                    push_hit(&mut out[i], HAT_O);
-                } else {
-                    push_hit(&mut out[i], HAT_C);
-                }
-                if bar_step == 0 && rng_f32(seed) < 0.35 {
-                    push_hit(&mut out[i], CRASH);
-                }
-            }
-            GenerateStyle::HipHop => {
-                if beat == 0 || (beat == 2 && rng_f32(seed) < 0.6) {
-                    push_hit(&mut out[i], KICK);
-                }
-                if beat == 1 || beat == 3 {
-                    push_hit(&mut out[i], SNARE);
-                }
-                if i % 2 == 0 || rng_f32(seed) < 0.45 {
-                    push_hit(&mut out[i], HAT_C);
-                }
-                if rng_f32(seed) < 0.1 + wild * 0.15 {
-                    push_hit(&mut out[i], TOM_L);
-                }
-                if beat == 3 && rng_f32(seed) < 0.2 + wild * 0.2 {
-                    push_hit(&mut out[i], HAT_O);
-                }
-            }
-            GenerateStyle::Rock => {
-                if beat == 0 || beat == 2 {
-                    push_hit(&mut out[i], KICK);
-                }
-                if beat == 1 || beat == 3 {
-                    push_hit(&mut out[i], SNARE);
-                }
-                push_hit(&mut out[i], HAT_C);
-                if bar_step == 0 {
-                    push_hit(&mut out[i], CRASH);
-                }
-                if beat == 3 && rng_f32(seed) < 0.3 + wild * 0.25 {
-                    push_hit(&mut out[i], TOM_M);
-                    push_hit(&mut out[i], TOM_H);
-                }
-            }
-            GenerateStyle::Ambient => {
-                if i % 8 == 0 {
-                    push_hit(&mut out[i], KICK);
-                }
-                if i % 8 == 4 && rng_f32(seed) < 0.55 {
-                    push_hit(&mut out[i], SNARE);
-                }
-                if i % 4 == 2 || rng_f32(seed) < 0.12 {
-                    push_hit(&mut out[i], HAT_O);
-                }
-                if rng_f32(seed) < 0.08 {
-                    push_hit(&mut out[i], RIDE);
-                }
-            }
-            GenerateStyle::Jazz => {
-                if i % 3 == 0 {
-                    push_hit(&mut out[i], RIDE);
-                } else if rng_f32(seed) < 0.35 {
-                    push_hit(&mut out[i], RIDE_BELL);
-                }
-                if beat == 1 || beat == 3 {
-                    if rng_f32(seed) < 0.7 {
-                        push_hit(&mut out[i], SNARE);
-                    } else {
-                        push_hit(&mut out[i], SIDE_STICK);
-                    }
-                }
-                if beat == 0 || (beat == 2 && rng_f32(seed) < 0.4) {
-                    push_hit(&mut out[i], KICK);
-                }
-                if rng_f32(seed) < 0.15 {
-                    push_hit(&mut out[i], HAT_P);
-                }
-            }
-            GenerateStyle::Chaos => {
-                let pool = [
-                    KICK, SNARE, CLAP, HAT_C, HAT_O, TOM_L, TOM_M, CRASH, RIDE, 0, 0,
-                ];
-                let n = 1 + rng_usize(seed, 3);
-                for _ in 0..n {
-                    let hit = pool[rng_usize(seed, pool.len())];
-                    push_hit(&mut out[i], hit);
+                    push_hit(&mut g[i], HAT_C);
+                } else if style == GenerateStyle::Synthwave && (i == 7 || i == 15) {
+                    push_hit(&mut g[i], HAT_O);
+                } else if wild > 0.4 {
+                    push_hit(&mut g[i], HAT_C);
                 }
             }
         }
-        // Wild ghost notes / drops / fills
-        if wild > 0.25 && rng_f32(seed) < wild * 0.22 {
-            if out[i].is_empty() {
-                push_hit(
-                    &mut out[i],
-                    [KICK, SNARE, HAT_C, CLAP][rng_usize(seed, 4)],
-                );
-            } else if rng_f32(seed) < 0.35 {
-                out[i].clear();
-            } else if rng_f32(seed) < 0.5 {
-                push_hit(
-                    &mut out[i],
-                    [HAT_O, TOM_L, CLAP, RIDE][rng_usize(seed, 4)],
-                );
+        GenerateStyle::HipHop => {
+            // Straight 8ths — the pocket under boom-bap.
+            for i in 0..16 {
+                push_hit(&mut g[i], HAT_C);
+            }
+            if wild > 0.35 && rng_f32(seed) < 0.5 {
+                push_hit(&mut g[15], HAT_O);
+            }
+        }
+        GenerateStyle::Rock => {
+            for i in 0..16 {
+                push_hit(&mut g[i], HAT_C);
+            }
+            if rng_f32(seed) < 0.4 {
+                push_hit(&mut g[0], CRASH);
+            }
+        }
+        GenerateStyle::Ambient => {
+            for i in [0, 4, 8, 12] {
+                push_hit(&mut g[i], HAT_O);
+            }
+            if rng_f32(seed) < 0.4 {
+                push_hit(&mut g[6], RIDE);
+            }
+        }
+        GenerateStyle::Jazz => {
+            for i in [0, 3, 6, 8, 11, 14] {
+                push_hit(&mut g[i], RIDE);
+            }
+            if rng_f32(seed) < 0.5 {
+                push_hit(&mut g[4], RIDE_BELL);
+            }
+            if rng_f32(seed) < 0.35 {
+                push_hit(&mut g[12], HAT_P);
+            }
+        }
+        GenerateStyle::Chaos => {
+            for i in 0..16 {
+                if i % 2 == 0 {
+                    push_hit(&mut g[i], HAT_C);
+                }
+            }
+            // Controlled fill at end of phrase — not mid-pocket chaos.
+            if rng_f32(seed) < 0.55 + wild * 0.3 {
+                push_hit(&mut g[13], TOM_L);
+                push_hit(&mut g[14], TOM_M);
+                push_hit(&mut g[15], TOM_H);
             }
         }
     }
-    out
+
+    // Mild wildness: ghost hats / kick pickups only — never delete snare backbeats.
+    if wild > 0.2 {
+        for i in 0..16 {
+            let is_backbeat = i == 4 || i == 12;
+            if is_backbeat {
+                continue;
+            }
+            if rng_f32(seed) < wild * 0.12 {
+                push_hit(&mut g[i], HAT_C);
+            }
+            // Occasional kick pickup before a downbeat.
+            if matches!(i, 7 | 15) && rng_f32(seed) < wild * 0.25 {
+                push_hit(&mut g[i], KICK);
+            }
+        }
+    }
+
+    g
+}
+
+fn resample_groove(groove: &[Vec<u8>; 16], steps: usize) -> Vec<Vec<u8>> {
+    (0..steps)
+        .map(|i| {
+            let src = if steps == 16 {
+                i
+            } else {
+                // Map evenly across the 16-slot pocket.
+                ((i as f32 + 0.5) * 16.0 / steps as f32).floor() as usize % 16
+            };
+            groove[src].clone()
+        })
+        .collect()
 }
 
 fn prefer_drum_kit(project: &Project, style: GenerateStyle) -> Option<InstrumentId> {
