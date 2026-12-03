@@ -20,6 +20,16 @@ use crate::panels::{
 };
 use crate::theme::{neon_visuals, BRAND_PURPLE_EGUI, NEON_CYAN};
 
+/// Session MIDI capture into the selected clip (Ableton-style clip record).
+#[derive(Debug, Clone)]
+struct MidiClipRecord {
+    track: usize,
+    scene: usize,
+    length_beats: f32,
+    notes: Vec<u8>,
+    poly: Vec<Vec<u8>>,
+}
+
 enum PushBackend {
     Stub(PushStub),
     Midir(PushMidir),
@@ -86,6 +96,8 @@ pub struct NeonSignalApp {
     piano_low: u8,
     /// Mouse-held key on the neon piano overlay.
     piano_pointer_note: Option<u8>,
+    /// Active Session MIDI record into a clip (None when not recording MIDI).
+    midi_clip_record: Option<MidiClipRecord>,
     generate: GenerateState,
     generate_open: bool,
     settings: SettingsState,
@@ -178,6 +190,7 @@ impl NeonSignalApp {
             notes_held: [false; 128],
             piano_low: PIANO_DEFAULT_LOW,
             piano_pointer_note: None,
+            midi_clip_record: None,
             generate: GenerateState::default(),
             generate_open: false,
             settings: SettingsState::default(),
@@ -330,6 +343,7 @@ impl NeonSignalApp {
                 }
             }
             TransportAction::Stop => {
+                self.finish_midi_clip_record();
                 self.project.stop();
                 self.audio.stop_all_clips();
                 self.audio.set_playing(false);
@@ -337,11 +351,18 @@ impl NeonSignalApp {
                 self.status_message = "Stopped".into();
             }
             TransportAction::Record => {
-                self.project.record();
-                self.audio.set_playing(true);
-                self.audio.start_record();
-                self.resync_playing_clips();
-                self.status_message = "Recording…".into();
+                match self.begin_midi_clip_record() {
+                    Ok(msg) => {
+                        self.project.record();
+                        self.audio.set_playing(true);
+                        self.audio.start_record(); // master bus buffer (secondary)
+                        self.resync_playing_clips();
+                        self.status_message = msg;
+                    }
+                    Err(e) => {
+                        self.status_message = format!("Record failed: {e}");
+                    }
+                }
             }
             TransportAction::TempoChanged(bpm) => {
                 self.project.set_tempo(bpm);
@@ -514,6 +535,9 @@ impl NeonSignalApp {
         note_glow_on(&mut self.note_glow, note);
         ensure_note_visible(&mut self.piano_low, note);
         let track = self.live_target_track();
+        if self.project.transport == TransportState::Recording {
+            self.capture_midi_record_note(note);
+        }
         let (kind, gain) = self.track_instrument(track);
         let preset = self
             .project
@@ -702,22 +726,188 @@ impl NeonSignalApp {
         cells
     }
 
-    /// Light keys only while clips (or live input) are actually sounding.
+    /// Light keys only for the selected track’s playing clip (plus live held notes).
     fn sync_clip_note_glow(&mut self) {
         if self.project.transport != TransportState::Playing
             && self.project.transport != TransportState::Recording
         {
             return;
         }
+        let track = self.live_target_track();
         let beat = self.audio.beat_position();
-        let clips = self.playing_cells().into_iter().filter_map(|(t, s)| {
-            let clip = self.project.tracks.get(t)?.clips.get(s)?;
-            if clip.notes.is_empty() {
-                return None;
-            }
-            Some((clip.length_beats, clip.notes.clone(), clip.poly.clone()))
-        });
+        // Prefer the selected track’s playing clip; fall back to in-progress record buffer.
+        let clips = self
+            .playing_cells()
+            .into_iter()
+            .filter(|(t, _)| *t == track)
+            .filter_map(|(t, s)| {
+                let clip = self.project.tracks.get(t)?.clips.get(s)?;
+                if clip.notes.is_empty() {
+                    return None;
+                }
+                Some((clip.length_beats, clip.notes.clone(), clip.poly.clone()))
+            });
         glow_from_clip_notes(&mut self.note_glow, beat, clips);
+
+        if let Some(rec) = &self.midi_clip_record {
+            if rec.track == track && !rec.notes.is_empty() {
+                glow_from_clip_notes(
+                    &mut self.note_glow,
+                    beat,
+                    std::iter::once((rec.length_beats, rec.notes.clone(), rec.poly.clone())),
+                );
+            }
+        }
+    }
+
+    /// Start Session MIDI record into the selected track/scene clip.
+    fn begin_midi_clip_record(&mut self) -> Result<String, String> {
+        let track = self.live_target_track();
+        if track >= self.project.tracks.len() {
+            return Err("no track".into());
+        }
+        let scene = self
+            .selected_clip
+            .map(|(_, s)| s)
+            .unwrap_or(0)
+            .min(self.project.scenes.len().saturating_sub(1));
+        self.focus_track(track);
+        self.selected_clip = Some((track, scene));
+
+        let track_name = self.project.tracks[track].name.clone();
+        let instrument = self.project.tracks[track]
+            .instrument
+            .or_else(|| self.project.instruments.first().map(|i| i.id))
+            .ok_or_else(|| "no instrument".to_string())?;
+
+        // Ensure a MIDI clip exists in the slot.
+        let (length_beats, existing_notes, existing_poly) = {
+            let clip = self
+                .project
+                .tracks
+                .get_mut(track)
+                .and_then(|t| t.clips.get_mut(scene))
+                .ok_or_else(|| "invalid clip slot".to_string())?;
+            if clip.kind == ClipKind::Empty || clip.notes.is_empty() {
+                let steps = 16usize;
+                clip.become_midi(
+                    format!("{track_name} Rec"),
+                    instrument,
+                    vec![0u8; steps],
+                    [0xff, 0x55, 0x66],
+                );
+                clip.length_beats = 8.0;
+                (8.0_f32, vec![0u8; steps], vec![Vec::new(); steps])
+            } else {
+                // Overdub into existing pattern.
+                let steps = clip.notes.len().max(1);
+                let mut poly = clip.poly.clone();
+                while poly.len() < steps {
+                    poly.push(Vec::new());
+                }
+                (clip.length_beats.max(1.0), clip.notes.clone(), poly)
+            }
+        };
+
+        // Mark this clip playing so the step grid advances while recording.
+        let _ = self.project.launch_clip(track, scene);
+        if let Some(clip) = self
+            .project
+            .tracks
+            .get_mut(track)
+            .and_then(|t| t.clips.get_mut(scene))
+        {
+            // Keep a silent looping placeholder so the metronomic step advances.
+            if clip.notes.iter().all(|&n| n == 0) && clip.poly.iter().all(|p| p.is_empty()) {
+                // still fine — empty rests
+            }
+            clip.is_playing = true;
+        }
+
+        self.midi_clip_record = Some(MidiClipRecord {
+            track,
+            scene,
+            length_beats,
+            notes: existing_notes,
+            poly: existing_poly,
+        });
+
+        Ok(format!(
+            "Recording MIDI → {track_name} · scene {} · play keys, Stop to finish",
+            scene + 1
+        ))
+    }
+
+    fn capture_midi_record_note(&mut self, note: u8) {
+        let Some(rec) = self.midi_clip_record.as_mut() else {
+            return;
+        };
+        if note == 0 || rec.notes.is_empty() {
+            return;
+        }
+        let beat = self.audio.beat_position();
+        let len = rec.length_beats.max(0.25) as f64;
+        let local = beat.rem_euclid(len);
+        let steps = rec.notes.len();
+        let step = ((local / len) * steps as f64).floor() as usize % steps;
+
+        // Primary slot empty → fill it; else layer into poly (drums / chords).
+        if rec.notes[step] == 0 {
+            rec.notes[step] = note;
+        } else if rec.notes[step] != note {
+            if rec.poly.len() <= step {
+                rec.poly.resize(step + 1, Vec::new());
+            }
+            if !rec.poly[step].contains(&note) {
+                rec.poly[step].push(note);
+            }
+        }
+
+        // Live preview on the clip so piano / arrangement update while recording.
+        if let Some(clip) = self
+            .project
+            .tracks
+            .get_mut(rec.track)
+            .and_then(|t| t.clips.get_mut(rec.scene))
+        {
+            clip.notes = rec.notes.clone();
+            clip.poly = rec.poly.clone();
+            clip.kind = ClipKind::Midi;
+        }
+    }
+
+    fn finish_midi_clip_record(&mut self) {
+        let Some(rec) = self.midi_clip_record.take() else {
+            return;
+        };
+        let hits = rec
+            .notes
+            .iter()
+            .filter(|&&n| n != 0)
+            .count()
+            + rec.poly.iter().map(|p| p.len()).sum::<usize>();
+        if let Some(clip) = self
+            .project
+            .tracks
+            .get_mut(rec.track)
+            .and_then(|t| t.clips.get_mut(rec.scene))
+        {
+            clip.notes = rec.notes;
+            clip.poly = rec.poly;
+            clip.length_beats = rec.length_beats;
+            clip.kind = ClipKind::Midi;
+            clip.is_playing = false;
+        }
+        self.selected_clip = Some((rec.track, rec.scene));
+        self.status_message = if hits == 0 {
+            "Record stopped — no notes captured".into()
+        } else {
+            format!(
+                "Recorded {hits} hits → track {} · scene {}",
+                rec.track + 1,
+                rec.scene + 1
+            )
+        };
     }
 
     fn playhead_step_for_selected_clip(&self) -> Option<usize> {
@@ -1236,7 +1426,14 @@ impl eframe::App for NeonSignalApp {
                         self.audio.beat_position(),
                     );
                     ui.add_space(4.0);
-                    let piano = draw_piano_overlay(ui, &self.note_glow, self.piano_low);
+                    let track_name = self
+                        .project
+                        .tracks
+                        .get(self.live_target_track())
+                        .map(|t| t.name.as_str())
+                        .unwrap_or("Track");
+                    let piano =
+                        draw_piano_overlay(ui, &self.note_glow, self.piano_low, track_name);
                     if piano.octave_delta != 0 {
                         self.shift_piano_octave(piano.octave_delta);
                     }

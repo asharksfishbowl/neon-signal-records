@@ -76,6 +76,7 @@ pub fn draw_piano_overlay(
     ui: &mut Ui,
     glow: &[f32; 128],
     piano_low: u8,
+    track_name: &str,
 ) -> PianoOverlayResult {
     let mut result = PianoOverlayResult::default();
     let piano_low = clamp_piano_low(piano_low);
@@ -91,7 +92,7 @@ pub fn draw_piano_overlay(
         );
         ui.label(
             RichText::new(format!(
-                "C{low_oct}–C{high_oct} · held keys stay lit · Z/X octave · MiniLab / A–K / click"
+                "{track_name} only · C{low_oct}–C{high_oct} · Z/X octave · MiniLab / A–K / click"
             ))
             .small()
             .weak(),
