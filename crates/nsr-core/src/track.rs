@@ -120,6 +120,14 @@ impl Track {
         }
     }
 
+    /// Return / send stub — same clip grid, no default instrument.
+    pub fn return_track(name: impl Into<String>, scenes: usize) -> Self {
+        let mut t = Self::midi(name, scenes);
+        t.kind = TrackKind::Return;
+        t.volume = 0.7;
+        t
+    }
+
     pub fn clip_mut(&mut self, scene_index: usize) -> Option<&mut Clip> {
         self.clips.get_mut(scene_index)
     }

@@ -78,6 +78,7 @@ fn draw_device_rack_inner(
         ui.label("Volume");
         ui.add(egui::Slider::new(&mut track.volume, 0.0..=1.0).show_value(true));
         ui.checkbox(&mut track.muted, "Mute");
+        ui.checkbox(&mut track.solo, "Solo");
         ui.checkbox(&mut track.armed, "Arm");
     });
 
@@ -225,6 +226,22 @@ fn draw_device_rack_inner(
             }
         }
     }
+
+    ui.add_space(8.0);
+    ui.collapsing("Automation (stub)", |ui| {
+        ui.label(
+            RichText::new(
+                "Lane recording for volume / pan / dials lands next — Arm a clip and tweak dials to sketch automation later.",
+            )
+            .small()
+            .weak(),
+        );
+        ui.label(
+            RichText::new("Returns: add a Return track from the browser panel for send-style routing stubs.")
+                .small()
+                .weak(),
+        );
+    });
 
     changed
 }

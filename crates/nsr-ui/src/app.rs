@@ -1,8 +1,8 @@
 use eframe::egui;
 use nsr_audio::{
-    list_output_devices, AudioDeviceInfo, AudioEngine, ClipLaunch, EngineStatus,
+    list_output_devices, AudioDeviceInfo, AudioEngine, ClipLaunch, EngineStatus, FxSlotSync,
 };
-use nsr_core::{ClipKind, InstrumentKind, Project, TransportState};
+use nsr_core::{ClipKind, FollowAction, InstrumentKind, LaunchQuantize, Project, TransportState};
 use nsr_midi::{
     ControllerEvent, MidiController, MidiHub, PadColor, PadCoord, PushDevice, PushEvent,
     PushMidir, PushModel, PushStub,
@@ -28,6 +28,26 @@ struct MidiClipRecord {
     length_beats: f32,
     notes: Vec<u8>,
     poly: Vec<Vec<u8>>,
+    /// Beat position when REC was pressed (count-in starts here).
+    armed_at_beat: f64,
+    count_in_beats: f64,
+}
+
+/// Queued Session launch waiting for launch quantization.
+#[derive(Debug, Clone)]
+struct PendingLaunch {
+    /// `None` = launch entire scene.
+    track: Option<usize>,
+    scene: usize,
+    fire_at_beat: f64,
+}
+
+/// Recent MIDI for Capture MIDI (rolling history).
+#[derive(Debug, Clone, Copy)]
+struct CapturedHit {
+    beat: f64,
+    note: u8,
+    track: usize,
 }
 
 enum PushBackend {
@@ -98,6 +118,14 @@ pub struct NeonSignalApp {
     piano_pointer_note: Option<u8>,
     /// Active Session MIDI record into a clip (None when not recording MIDI).
     midi_clip_record: Option<MidiClipRecord>,
+    /// Launches waiting for quantize boundary.
+    pending_launches: Vec<PendingLaunch>,
+    /// Rolling MIDI history for Capture MIDI (~8 bars).
+    midi_capture_buf: Vec<CapturedHit>,
+    /// Beat when each track's playing clip started (for follow actions).
+    clip_started_beat: Vec<f64>,
+    /// Fingerprint of last FX sync (avoid redundant rebuilds from UI side).
+    last_fx_fingerprint: u64,
     generate: GenerateState,
     generate_open: bool,
     settings: SettingsState,
@@ -191,6 +219,10 @@ impl NeonSignalApp {
             piano_low: PIANO_DEFAULT_LOW,
             piano_pointer_note: None,
             midi_clip_record: None,
+            pending_launches: Vec::new(),
+            midi_capture_buf: Vec::new(),
+            clip_started_beat: vec![0.0; tracks],
+            last_fx_fingerprint: 0,
             generate: GenerateState::default(),
             generate_open: false,
             settings: SettingsState::default(),
@@ -344,6 +376,7 @@ impl NeonSignalApp {
             }
             TransportAction::Stop => {
                 self.finish_midi_clip_record();
+                self.pending_launches.clear();
                 self.project.stop();
                 self.audio.stop_all_clips();
                 self.audio.set_playing(false);
@@ -363,6 +396,9 @@ impl NeonSignalApp {
                         self.status_message = format!("Record failed: {e}");
                     }
                 }
+            }
+            TransportAction::CaptureMidi => {
+                self.capture_recent_midi();
             }
             TransportAction::TempoChanged(bpm) => {
                 self.project.set_tempo(bpm);
@@ -429,6 +465,12 @@ impl NeonSignalApp {
     fn on_clip_launch(&mut self, track: usize, scene: usize) {
         self.focus_track(track);
         self.selected_clip = Some((track, scene));
+        self.queue_or_launch_clip(track, scene);
+    }
+
+    fn fire_clip_launch(&mut self, track: usize, scene: usize) {
+        self.focus_track(track);
+        self.selected_clip = Some((track, scene));
         if let Err(e) = self.project.launch_clip(track, scene) {
             self.status_message = format!("Launch failed: {e}");
             return;
@@ -436,6 +478,8 @@ impl NeonSignalApp {
 
         self.resync_playing_clips();
         if self.project.tracks[track].clips[scene].is_playing {
+            self.remember_clip_start(track);
+            self.append_arrangement_if_recording(track, scene);
             let name = self.project.tracks[track].clips[scene].name.clone();
             self.status_message =
                 format!("Launched “{name}” (track {}, scene {})", track + 1, scene + 1);
@@ -444,18 +488,37 @@ impl NeonSignalApp {
                     .as_device()
                     .set_pad_color(coord, PadColor::NEON_PURPLE);
             }
+            if self.project.transport == TransportState::Stopped {
+                self.project.play();
+                self.audio.set_playing(true);
+            }
         } else {
             self.status_message = format!("Empty slot (track {}, scene {})", track + 1, scene + 1);
         }
     }
 
     fn on_scene_launch(&mut self, scene: usize) {
+        self.queue_or_launch_scene(scene);
+    }
+
+    fn fire_scene_launch(&mut self, scene: usize) {
         if let Err(e) = self.project.launch_scene(scene) {
             self.status_message = format!("Scene launch failed: {e}");
             return;
         }
         self.selected_clip = Some((self.selected_track, scene));
         self.resync_playing_clips();
+        for t in 0..self.project.tracks.len() {
+            if self.project.tracks[t]
+                .clips
+                .get(scene)
+                .map(|c| c.is_playing)
+                .unwrap_or(false)
+            {
+                self.remember_clip_start(t);
+                self.append_arrangement_if_recording(t, scene);
+            }
+        }
         let name = self
             .project
             .scenes
@@ -463,6 +526,10 @@ impl NeonSignalApp {
             .map(|s| s.name.clone())
             .unwrap_or_else(|| format!("Scene {}", scene + 1));
         self.status_message = format!("Scene “{name}” launched");
+        if self.project.transport == TransportState::Stopped {
+            self.project.play();
+            self.audio.set_playing(true);
+        }
     }
 
     fn handle_pad_coord(&mut self, coord: PadCoord) {
@@ -499,11 +566,15 @@ impl NeonSignalApp {
     }
 
     fn sync_mixer_levels(&mut self) {
+        let any_solo = self.project.tracks.iter().any(|t| t.solo);
         let levels: Vec<(f32, bool, f32)> = self
             .project
             .tracks
             .iter()
-            .map(|t| (t.volume, t.muted, t.controls.pan))
+            .map(|t| {
+                let effective_mute = t.muted || (any_solo && !t.solo);
+                (t.volume, effective_mute, t.controls.pan)
+            })
             .collect();
         self.audio
             .sync_levels(&levels, self.project.master_volume);
@@ -526,6 +597,344 @@ impl NeonSignalApp {
                 c.pan,
             );
         }
+
+        self.sync_track_fx();
+    }
+
+    fn sync_track_fx(&mut self) {
+        let mut fingerprint: u64 = 0xcbf29ce484222325;
+        let mut racks: Vec<Vec<FxSlotSync>> = Vec::with_capacity(self.project.tracks.len());
+        for track in &self.project.tracks {
+            let mut slots = Vec::with_capacity(track.device_rack.len());
+            for slot in &track.device_rack {
+                fingerprint = fingerprint
+                    .wrapping_mul(0x100000001b3)
+                    .wrapping_add(slot.plugin.name.len() as u64);
+                fingerprint = fingerprint
+                    .wrapping_mul(0x100000001b3)
+                    .wrapping_add(slot.bypassed as u64);
+                for (name, val) in &slot.params {
+                    fingerprint = fingerprint
+                        .wrapping_mul(0x100000001b3)
+                        .wrapping_add(name.len() as u64);
+                    fingerprint = fingerprint
+                        .wrapping_mul(0x100000001b3)
+                        .wrapping_add(val.to_bits() as u64);
+                }
+                slots.push(FxSlotSync {
+                    name: slot.plugin.name.clone(),
+                    bypassed: slot.bypassed,
+                    params: slot.params.clone(),
+                });
+            }
+            racks.push(slots);
+        }
+        if fingerprint != self.last_fx_fingerprint {
+            self.last_fx_fingerprint = fingerprint;
+            self.audio.sync_track_fx(&racks);
+        }
+    }
+
+    fn quantize_fire_beat(&self) -> f64 {
+        let q = self.project.launch_quantize.beats();
+        let now = self.audio.beat_position();
+        if q <= 0.0 {
+            return now;
+        }
+        let next = ((now / q).floor() + 1.0) * q;
+        // If we're extremely close to a boundary, fire on the next one still.
+        if (next - now).abs() < 1e-6 {
+            next + q
+        } else {
+            next
+        }
+    }
+
+    fn queue_or_launch_clip(&mut self, track: usize, scene: usize) {
+        if self.project.launch_quantize == LaunchQuantize::None
+            || self.project.transport == TransportState::Stopped
+        {
+            self.fire_clip_launch(track, scene);
+            return;
+        }
+        let fire_at = self.quantize_fire_beat();
+        self.pending_launches.retain(|p| p.track != Some(track));
+        self.pending_launches.push(PendingLaunch {
+            track: Some(track),
+            scene,
+            fire_at_beat: fire_at,
+        });
+        self.status_message = format!(
+            "Queued clip T{} S{} @ beat {:.2} ({})",
+            track + 1,
+            scene + 1,
+            fire_at,
+            self.project.launch_quantize.label()
+        );
+        // Ensure transport is rolling so the queue can fire.
+        if self.project.transport == TransportState::Stopped {
+            self.project.play();
+            self.audio.set_playing(true);
+        }
+    }
+
+    fn queue_or_launch_scene(&mut self, scene: usize) {
+        if self.project.launch_quantize == LaunchQuantize::None
+            || self.project.transport == TransportState::Stopped
+        {
+            self.fire_scene_launch(scene);
+            return;
+        }
+        let fire_at = self.quantize_fire_beat();
+        self.pending_launches.clear();
+        self.pending_launches.push(PendingLaunch {
+            track: None,
+            scene,
+            fire_at_beat: fire_at,
+        });
+        self.status_message = format!(
+            "Queued scene {} @ beat {:.2} ({})",
+            scene + 1,
+            fire_at,
+            self.project.launch_quantize.label()
+        );
+        if self.project.transport == TransportState::Stopped {
+            self.project.play();
+            self.audio.set_playing(true);
+        }
+    }
+
+    fn tick_pending_launches(&mut self) {
+        if self.pending_launches.is_empty() {
+            return;
+        }
+        let now = self.audio.beat_position();
+        let due: Vec<PendingLaunch> = self
+            .pending_launches
+            .iter()
+            .filter(|p| now + 1e-4 >= p.fire_at_beat)
+            .cloned()
+            .collect();
+        self.pending_launches
+            .retain(|p| now + 1e-4 < p.fire_at_beat);
+        for p in due {
+            match p.track {
+                Some(track) => self.fire_clip_launch(track, p.scene),
+                None => self.fire_scene_launch(p.scene),
+            }
+        }
+    }
+
+    fn remember_clip_start(&mut self, track: usize) {
+        if self.clip_started_beat.len() <= track {
+            self.clip_started_beat.resize(track + 1, 0.0);
+        }
+        self.clip_started_beat[track] = self.audio.beat_position();
+    }
+
+    fn append_arrangement_if_recording(&mut self, track: usize, scene: usize) {
+        if !self.project.record_to_arrangement {
+            return;
+        }
+        let Some(clip) = self
+            .project
+            .tracks
+            .get(track)
+            .and_then(|t| t.clips.get(scene))
+        else {
+            return;
+        };
+        if !clip.is_playing || clip.kind == ClipKind::Empty {
+            return;
+        }
+        let name = clip.name.clone();
+        let color = clip.color;
+        let len = clip.length_beats.max(0.25);
+        let start = self.audio.beat_position() as f32;
+        self.project.arrangement.add_region(nsr_core::ArrangementRegion {
+            track,
+            scene,
+            start_beats: start,
+            length_beats: len,
+            name: name.clone(),
+            color,
+        });
+        self.project
+            .arrangement_markers
+            .push(format!("{name} @ {start:.1}"));
+    }
+
+    fn tick_follow_actions(&mut self) {
+        if self.project.transport == TransportState::Stopped {
+            return;
+        }
+        let now = self.audio.beat_position();
+        let mut launches: Vec<(usize, usize)> = Vec::new();
+        let mut stops: Vec<usize> = Vec::new();
+
+        for (t, track) in self.project.tracks.iter().enumerate() {
+            let Some((scene, clip)) = track
+                .clips
+                .iter()
+                .enumerate()
+                .find(|(_, c)| c.is_playing)
+            else {
+                continue;
+            };
+            if clip.follow_action == FollowAction::None {
+                continue;
+            }
+            let started = self.clip_started_beat.get(t).copied().unwrap_or(now);
+            let wait = if clip.follow_time_beats > 0.0 {
+                clip.follow_time_beats as f64
+            } else {
+                clip.length_beats.max(0.25) as f64
+            };
+            if now - started + 1e-4 < wait {
+                continue;
+            }
+            match clip.follow_action {
+                FollowAction::None => {}
+                FollowAction::Stop => stops.push(t),
+                FollowAction::Next => {
+                    let next = (scene + 1) % track.clips.len().max(1);
+                    launches.push((t, next));
+                }
+                FollowAction::Prev => {
+                    let prev = if scene == 0 {
+                        track.clips.len().saturating_sub(1)
+                    } else {
+                        scene - 1
+                    };
+                    launches.push((t, prev));
+                }
+                FollowAction::Random => {
+                    let candidates: Vec<usize> = track
+                        .clips
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, c)| *i != scene && c.kind != ClipKind::Empty)
+                        .map(|(i, _)| i)
+                        .collect();
+                    if let Some(&pick) = candidates.first() {
+                        // Cheap deterministic pick from beat position.
+                        let idx = (now.floor() as usize) % candidates.len();
+                        launches.push((t, candidates.get(idx).copied().unwrap_or(pick)));
+                    }
+                }
+            }
+        }
+
+        for t in stops {
+            if let Some(track) = self.project.tracks.get_mut(t) {
+                for c in &mut track.clips {
+                    c.is_playing = false;
+                }
+            }
+            self.audio.stop_track(t);
+            self.status_message = format!("Follow → stop track {}", t + 1);
+        }
+        for (t, s) in launches {
+            self.fire_clip_launch(t, s);
+        }
+    }
+
+    fn push_capture_hit(&mut self, note: u8) {
+        if note == 0 {
+            return;
+        }
+        let beat = self.audio.beat_position();
+        let track = self.live_target_track();
+        self.midi_capture_buf.push(CapturedHit { beat, note, track });
+        // Keep ~8 bars at current tempo (32 beats).
+        let cutoff = beat - 32.0;
+        self.midi_capture_buf.retain(|h| h.beat >= cutoff);
+    }
+
+    fn capture_recent_midi(&mut self) {
+        let track = self.live_target_track();
+        let scene = self
+            .selected_clip
+            .map(|(_, s)| s)
+            .unwrap_or(0)
+            .min(self.project.scenes.len().saturating_sub(1));
+        let hits: Vec<CapturedHit> = self
+            .midi_capture_buf
+            .iter()
+            .copied()
+            .filter(|h| h.track == track)
+            .collect();
+        if hits.is_empty() {
+            self.status_message = "Capture MIDI — nothing recent on this track".into();
+            return;
+        }
+
+        let instrument = self
+            .project
+            .tracks
+            .get(track)
+            .and_then(|t| t.instrument)
+            .or_else(|| self.project.instruments.first().map(|i| i.id));
+        let Some(instrument) = instrument else {
+            self.status_message = "Capture MIDI — no instrument".into();
+            return;
+        };
+
+        let track_name = self
+            .project
+            .tracks
+            .get(track)
+            .map(|t| t.name.clone())
+            .unwrap_or_else(|| "Track".into());
+
+        let start = hits.iter().map(|h| h.beat).fold(f64::INFINITY, f64::min);
+        let end = hits.iter().map(|h| h.beat).fold(f64::NEG_INFINITY, f64::max);
+        let span = (end - start).max(1.0);
+        let length_beats = ((span / 4.0).ceil() * 4.0).clamp(4.0, 32.0) as f32;
+        let steps = 16usize;
+        let mut notes = vec![0u8; steps];
+        let mut poly = vec![Vec::new(); steps];
+        for h in &hits {
+            let local = (h.beat - start).rem_euclid(length_beats as f64);
+            let step = ((local / length_beats as f64) * steps as f64).floor() as usize % steps;
+            if notes[step] == 0 {
+                notes[step] = h.note;
+            } else if notes[step] != h.note && !poly[step].contains(&h.note) {
+                poly[step].push(h.note);
+            }
+        }
+
+        if let Some(clip) = self
+            .project
+            .tracks
+            .get_mut(track)
+            .and_then(|t| t.clips.get_mut(scene))
+        {
+            if clip.kind == ClipKind::Empty {
+                clip.become_midi(
+                    format!("{track_name} Capture"),
+                    instrument,
+                    notes.clone(),
+                    [0x00, 0xf0, 0xff],
+                );
+            } else {
+                clip.notes = notes;
+                clip.kind = ClipKind::Midi;
+            }
+            clip.poly = poly;
+            clip.length_beats = length_beats;
+            if clip.instrument.is_none() {
+                clip.instrument = Some(instrument);
+            }
+        }
+        self.selected_clip = Some((track, scene));
+        let count = hits.len();
+        self.status_message = format!(
+            "Captured {count} hits → track {} · scene {} ({length_beats:.0} beats)",
+            track + 1,
+            scene + 1
+        );
+        self.resync_playing_clips();
     }
 
     fn handle_live_note_on(&mut self, note: u8, velocity: u8) {
@@ -535,6 +944,7 @@ impl NeonSignalApp {
         note_glow_on(&mut self.note_glow, note);
         ensure_note_visible(&mut self.piano_low, note);
         let track = self.live_target_track();
+        self.push_capture_hit(note);
         if self.project.transport == TransportState::Recording {
             self.capture_midi_record_note(note);
         }
@@ -824,18 +1234,30 @@ impl NeonSignalApp {
             clip.is_playing = true;
         }
 
+        let armed_at = self.audio.beat_position();
+        let count_in_beats = (self.project.count_in_bars as f64) * 4.0;
         self.midi_clip_record = Some(MidiClipRecord {
             track,
             scene,
             length_beats,
             notes: existing_notes,
             poly: existing_poly,
+            armed_at_beat: armed_at,
+            count_in_beats,
         });
 
-        Ok(format!(
-            "Recording MIDI → {track_name} · scene {} · play keys, Stop to finish",
-            scene + 1
-        ))
+        if count_in_beats > 0.0 {
+            Ok(format!(
+                "Recording MIDI → {track_name} · scene {} · count-in {:.0} beats, then play",
+                scene + 1,
+                count_in_beats
+            ))
+        } else {
+            Ok(format!(
+                "Recording MIDI → {track_name} · scene {} · play keys, Stop to finish",
+                scene + 1
+            ))
+        }
     }
 
     fn capture_midi_record_note(&mut self, note: u8) {
@@ -846,10 +1268,17 @@ impl NeonSignalApp {
             return;
         }
         let beat = self.audio.beat_position();
+        if beat + 1e-4 < rec.armed_at_beat + rec.count_in_beats {
+            return; // still in count-in
+        }
         let len = rec.length_beats.max(0.25) as f64;
-        let local = beat.rem_euclid(len);
+        // Time relative to end of count-in so step 0 lands on first bar of the take.
+        let record_origin = rec.armed_at_beat + rec.count_in_beats;
+        let local = (beat - record_origin).rem_euclid(len);
         let steps = rec.notes.len();
-        let step = ((local / len) * steps as f64).floor() as usize % steps;
+        // Quantize to nearest step (Ableton-style grid snap on note-on).
+        let step_f = (local / len) * steps as f64;
+        let step = step_f.round() as usize % steps;
 
         // Primary slot empty → fill it; else layer into poly (drums / chords).
         if rec.notes[step] == 0 {
@@ -1009,8 +1438,25 @@ impl NeonSignalApp {
             }
         }
         self.selected_track = idx;
+        self.clip_started_beat.resize(self.project.tracks.len(), 0.0);
         self.new_track_name.clear();
         self.status_message = format!("Added track “{name}”");
+    }
+
+    fn add_return_track(&mut self) {
+        let n = self
+            .project
+            .tracks
+            .iter()
+            .filter(|t| t.kind == nsr_core::TrackKind::Return)
+            .count()
+            + 1;
+        let name = format!("Return {n}");
+        let idx = self.project.add_return_track(&name);
+        self.selected_track = idx;
+        self.clip_started_beat.resize(self.project.tracks.len(), 0.0);
+        self.status_message =
+            format!("Added return “{name}” — stub for send FX (route from Device Rack later)");
     }
 
     fn remove_selected_track(&mut self) {
@@ -1050,6 +1496,23 @@ impl eframe::App for NeonSignalApp {
         self.handle_push_events();
         self.handle_computer_keyboard(ctx);
         self.sync_mixer_levels();
+        self.tick_pending_launches();
+        self.tick_follow_actions();
+        self.project.arrangement.playhead_beats = self.audio.beat_position();
+
+        // Count-in status while recording.
+        if let Some(rec) = &self.midi_clip_record {
+            let now = self.audio.beat_position();
+            let remaining = (rec.armed_at_beat + rec.count_in_beats) - now;
+            if remaining > 0.05 {
+                self.status_message = format!(
+                    "Count-in… {:.1} beats — then recording track {} · scene {}",
+                    remaining,
+                    rec.track + 1,
+                    rec.scene + 1
+                );
+            }
+        }
 
         let dt = ctx.input(|i| i.stable_dt).clamp(1.0 / 120.0, 0.05);
         tick_note_glow(&mut self.note_glow, &self.notes_held, dt);
@@ -1057,6 +1520,7 @@ impl eframe::App for NeonSignalApp {
 
         if self.project.transport == TransportState::Playing
             || self.project.transport == TransportState::Recording
+            || !self.pending_launches.is_empty()
             || self.controller.is_connected()
             || self.show_levels
             || self.view == AppView::Arrangement
@@ -1215,6 +1679,7 @@ impl eframe::App for NeonSignalApp {
         let mut stub_simulate = None;
         let mut assign_instrument = None;
         let mut add_track = false;
+        let mut add_return = false;
         let mut remove_track = false;
 
         if self.show_browser {
@@ -1280,6 +1745,13 @@ impl eframe::App for NeonSignalApp {
                     if ui.button("+ Track").clicked() {
                         add_track = true;
                     }
+                    if ui
+                        .small_button("+ Return")
+                        .on_hover_text("Add a Return track stub for send-style FX")
+                        .clicked()
+                    {
+                        add_return = true;
+                    }
                 });
                 if ui.small_button("Remove track").clicked() {
                     remove_track = true;
@@ -1304,6 +1776,9 @@ impl eframe::App for NeonSignalApp {
 
         if add_track {
             self.add_track();
+        }
+        if add_return {
+            self.add_return_track();
         }
         if remove_track {
             self.remove_selected_track();

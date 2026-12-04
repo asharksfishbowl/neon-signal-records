@@ -3,6 +3,7 @@
 //! Tracks, clips, scenes, instruments, and plugin slot metadata for the
 //! Session View DAW starter.
 
+mod arrangement;
 mod clip;
 mod instrument;
 mod plugin;
@@ -10,10 +11,11 @@ mod project;
 mod scene;
 mod track;
 
-pub use clip::{Clip, ClipId, ClipKind};
+pub use arrangement::{Arrangement, ArrangementRegion};
+pub use clip::{Clip, ClipId, ClipKind, FollowAction};
 pub use instrument::{InstrumentId, InstrumentKind, InstrumentPreset};
 pub use plugin::{PluginDescriptor, PluginId, PluginSlot};
-pub use project::{Project, ProjectError, TransportState};
+pub use project::{LaunchQuantize, Project, ProjectError, TransportState};
 pub use scene::{Scene, SceneId};
 pub use track::{Track, TrackControls, TrackId, TrackKind};
 

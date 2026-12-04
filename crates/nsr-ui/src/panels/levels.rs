@@ -62,13 +62,31 @@ pub fn draw_levels(
                     );
                 });
 
-                let track = &mut project.tracks[i];
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut track.muted, "M");
-                    ui.checkbox(&mut track.armed, "R");
-                });
-                let pct = (track.volume * 100.0).round() as i32;
-                ui.label(RichText::new(format!("{pct}%")).small().weak());
+                let mut exclusive_solo = false;
+                {
+                    let track = &mut project.tracks[i];
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut track.muted, "M");
+                        if ui
+                            .checkbox(&mut track.solo, "S")
+                            .on_hover_text("Solo — mutes non-solo tracks")
+                            .changed()
+                            && track.solo
+                        {
+                            exclusive_solo = true;
+                        }
+                        ui.checkbox(&mut track.armed, "R");
+                    });
+                    let pct = (track.volume * 100.0).round() as i32;
+                    ui.label(RichText::new(format!("{pct}%")).small().weak());
+                }
+                if exclusive_solo {
+                    for (j, other) in project.tracks.iter_mut().enumerate() {
+                        if j != i {
+                            other.solo = false;
+                        }
+                    }
+                }
             });
             ui.separator();
         }
@@ -92,7 +110,13 @@ pub fn draw_levels(
                 for t in &mut project.tracks {
                     t.volume = 0.8;
                     t.muted = false;
+                    t.solo = false;
                     t.controls.pan = 0.0;
+                }
+            }
+            if ui.small_button("Solo Off").clicked() {
+                for t in &mut project.tracks {
+                    t.solo = false;
                 }
             }
         });

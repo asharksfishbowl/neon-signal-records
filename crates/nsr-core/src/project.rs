@@ -2,8 +2,42 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::{
-    Clip, InstrumentId, InstrumentPreset, Scene, Track, TrackId, DEFAULT_TEMPO_BPM,
+    Arrangement, Clip, InstrumentId, InstrumentPreset, Scene, Track, TrackId, DEFAULT_TEMPO_BPM,
 };
+
+/// Global Session launch quantization (Ableton-style).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum LaunchQuantize {
+    None,
+    #[default]
+    Beat,
+    Bar,
+    TwoBars,
+}
+
+impl LaunchQuantize {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Beat => "1 Beat",
+            Self::Bar => "1 Bar",
+            Self::TwoBars => "2 Bars",
+        }
+    }
+
+    pub fn beats(self) -> f64 {
+        match self {
+            Self::None => 0.0,
+            Self::Beat => 1.0,
+            Self::Bar => 4.0,
+            Self::TwoBars => 8.0,
+        }
+    }
+
+    pub fn all() -> [Self; 4] {
+        [Self::None, Self::Beat, Self::Bar, Self::TwoBars]
+    }
+}
 
 #[derive(Debug, Error)]
 pub enum ProjectError {
@@ -38,6 +72,22 @@ pub struct Project {
     pub master_volume: f32,
     /// Arrangement view stub — ordered clip launch history / timeline markers.
     pub arrangement_markers: Vec<String>,
+    /// Linear Arrangement timeline (Session clips placed on a ruler).
+    #[serde(default)]
+    pub arrangement: Arrangement,
+    /// Global Session launch quantization.
+    #[serde(default)]
+    pub launch_quantize: LaunchQuantize,
+    /// When true, Session launches are also appended to the Arrangement.
+    #[serde(default)]
+    pub record_to_arrangement: bool,
+    /// Bars of count-in before Session MIDI record accepts notes (0 = immediate).
+    #[serde(default = "default_count_in")]
+    pub count_in_bars: u8,
+}
+
+fn default_count_in() -> u8 {
+    1
 }
 
 fn default_master_volume() -> f32 {
@@ -272,6 +322,10 @@ impl Project {
                 "C Chorus".into(),
                 "G Breakdown".into(),
             ],
+            arrangement: Arrangement::default(),
+            launch_quantize: LaunchQuantize::Beat,
+            record_to_arrangement: false,
+            count_in_bars: 1,
         }
     }
 
@@ -375,6 +429,18 @@ impl Project {
         let scenes = self.scenes.len().max(1);
         let mut track = Track::midi(name, scenes);
         // Align clip count if scenes were expanded later
+        while track.clips.len() < self.scenes.len() {
+            let i = track.clips.len();
+            track.clips.push(Clip::empty(format!("Slot {}", i + 1)));
+        }
+        self.tracks.push(track);
+        self.tracks.len() - 1
+    }
+
+    /// Add a Return track stub (send-style routing placeholder).
+    pub fn add_return_track(&mut self, name: impl Into<String>) -> usize {
+        let scenes = self.scenes.len().max(1);
+        let mut track = Track::return_track(name, scenes);
         while track.clips.len() < self.scenes.len() {
             let i = track.clips.len();
             track.clips.push(Clip::empty(format!("Slot {}", i + 1)));

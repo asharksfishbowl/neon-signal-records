@@ -6,7 +6,7 @@ use std::path::Path;
 
 use nsr_core::{ClipKind, InstrumentKind, Project};
 
-use crate::{Mixer, SessionSequencer, TransportClock};
+use crate::{FxSlotSync, Mixer, SessionSequencer, TrackFxBank, TransportClock};
 
 /// One clip to feed into the offline sequencer.
 #[derive(Debug, Clone)]
@@ -60,6 +60,31 @@ pub fn render_progression(
     let mut clock = TransportClock::new(project.tempo_bpm, sample_rate);
     let mut sequencer = SessionSequencer::new(tracks, sample_rate);
     let mut mixer = Mixer::new(tracks);
+    let mut track_fx = TrackFxBank::new(tracks, sample_rate);
+    let racks: Vec<Vec<FxSlotSync>> = project
+        .tracks
+        .iter()
+        .map(|t| {
+            t.device_rack
+                .iter()
+                .map(|slot| FxSlotSync {
+                    name: slot.plugin.name.clone(),
+                    bypassed: slot.bypassed,
+                    params: slot.params.clone(),
+                })
+                .collect()
+        })
+        .collect();
+    track_fx.sync(&racks);
+
+    let any_solo = project.tracks.iter().any(|t| t.solo);
+    for (i, t) in project.tracks.iter().enumerate() {
+        let muted = t.muted || (any_solo && !t.solo);
+        mixer.set_channel_level(i, t.volume, muted);
+        mixer.set_channel_pan(i, t.controls.pan);
+    }
+    mixer.set_master(project.master_volume);
+
     let mut sampled = crate::SampledPiano::try_load(sample_rate);
     let mut scratch = vec![0.0f32; tracks];
     let mut pcm = Vec::new();
@@ -102,6 +127,8 @@ pub fn render_progression(
             clock.advance(1);
             scratch.fill(0.0);
             sequencer.process_tracks(clock.beat_position, &mut scratch, &mut sampled);
+            // Device Rack FX per track (before mixer), matching the realtime callback.
+            track_fx.process_tracks(&mut scratch);
             let (l, _r) = mixer.mix_mono(&mut scratch);
             let sf = sampled.process_mono();
 

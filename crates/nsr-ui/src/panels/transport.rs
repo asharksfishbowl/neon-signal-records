@@ -1,8 +1,8 @@
 use egui::{RichText, Ui};
-use nsr_core::{Project, TransportState};
+use nsr_core::{LaunchQuantize, Project, TransportState};
 
 use super::icons::{icon_button, IconKind};
-use crate::theme::BRAND_PURPLE_EGUI;
+use crate::theme::{BRAND_PURPLE_EGUI, NEON_CYAN};
 
 pub fn draw_transport(ui: &mut Ui, project: &mut Project) -> TransportAction {
     let mut action = TransportAction::None;
@@ -13,7 +13,7 @@ pub fn draw_transport(ui: &mut Ui, project: &mut Project) -> TransportAction {
                 .color(BRAND_PURPLE_EGUI)
                 .strong(),
         );
-        ui.add_space(16.0);
+        ui.add_space(12.0);
         ui.label(RichText::new(&project.name).weak());
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -32,6 +32,41 @@ pub fn draw_transport(ui: &mut Ui, project: &mut Project) -> TransportAction {
 
             ui.separator();
 
+            ui.add(
+                egui::DragValue::new(&mut project.count_in_bars)
+                    .speed(1.0)
+                    .range(0..=4u8)
+                    .suffix(" bar"),
+            )
+            .on_hover_text("Count-in bars before Session MIDI record accepts notes");
+            ui.label(RichText::new("Count-in").small().weak());
+
+            ui.separator();
+
+            egui::ComboBox::from_id_salt("launch_q")
+                .selected_text(project.launch_quantize.label())
+                .width(72.0)
+                .show_ui(ui, |ui| {
+                    for q in LaunchQuantize::all() {
+                        ui.selectable_value(&mut project.launch_quantize, q, q.label());
+                    }
+                });
+            ui.label(RichText::new("Quantize").small().weak());
+
+            ui.separator();
+
+            ui.checkbox(&mut project.record_to_arrangement, "Arr")
+                .on_hover_text("Record Session launches onto the Arrangement timeline");
+
+            ui.separator();
+
+            if icon_button(ui, IconKind::Generate, "Capture", NEON_CYAN)
+                .on_hover_text("Capture recent MIDI into the selected clip (no prior REC needed)")
+                .clicked()
+            {
+                action = TransportAction::CaptureMidi;
+            }
+
             let rec_color = egui::Color32::from_rgb(0xff, 0x55, 0x66);
             let rec = icon_button(ui, IconKind::Record, "REC", rec_color).clicked();
             let stop = icon_button(
@@ -43,7 +78,6 @@ pub fn draw_transport(ui: &mut Ui, project: &mut Project) -> TransportAction {
             .clicked();
             let play = icon_button(ui, IconKind::Play, "Play", BRAND_PURPLE_EGUI).clicked();
 
-            // State changes happen in apply_transport so Play can launch the selected row.
             if play {
                 action = TransportAction::Play;
             } else if stop {
@@ -71,5 +105,6 @@ pub enum TransportAction {
     Play,
     Stop,
     Record,
+    CaptureMidi,
     TempoChanged(f32),
 }

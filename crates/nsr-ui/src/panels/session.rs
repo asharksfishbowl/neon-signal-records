@@ -239,10 +239,25 @@ pub fn draw_session_view(
         });
 
     ui.add_space(8.0);
-    ui.collapsing("Arrangement (stub)", |ui| {
-        ui.label("Timeline markers — full arrangement editor coming later.");
+    ui.collapsing("Arrangement capture", |ui| {
+        ui.label(
+            RichText::new(
+                "Enable Arr on the transport to append Session launches to the timeline. Switch to Arrangement view for the ruler.",
+            )
+            .small()
+            .weak(),
+        );
+        ui.checkbox(&mut project.record_to_arrangement, "Record launches to Arrangement");
+        ui.label(
+            RichText::new(format!(
+                "{} timeline regions · {} markers",
+                project.arrangement.regions.len(),
+                project.arrangement_markers.len()
+            ))
+            .small(),
+        );
         for m in &project.arrangement_markers {
-            ui.label(format!("- {m}"));
+            ui.label(RichText::new(format!("- {m}")).small());
         }
     });
 

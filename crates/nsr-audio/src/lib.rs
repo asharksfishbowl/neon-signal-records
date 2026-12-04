@@ -14,6 +14,7 @@ mod render;
 mod section;
 mod sequencer;
 mod sf_piano;
+mod track_fx;
 
 pub use clock::TransportClock;
 pub use engine::{
@@ -30,3 +31,4 @@ pub use render::{
 pub use section::{SectionPoly, SectionVoice};
 pub use sequencer::{SessionSequencer, TrackClipPlayer};
 pub use sf_piano::SampledPiano;
+pub use track_fx::{FxSlotSync, TrackFxBank};

@@ -27,6 +27,21 @@ pub enum ClipKind {
     Empty,
 }
 
+/// Ableton-style follow action after the clip plays for `follow_time_beats`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum FollowAction {
+    #[default]
+    None,
+    /// Launch the next scene on this track.
+    Next,
+    /// Launch the previous scene on this track.
+    Prev,
+    /// Stop this track.
+    Stop,
+    /// Random other non-empty clip on this track.
+    Random,
+}
+
 /// A launchable session clip (one cell in the scenes × tracks grid).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Clip {
@@ -46,6 +61,11 @@ pub struct Clip {
     /// Extra simultaneous hits per step (layered drums). Index-aligned with `notes`.
     #[serde(default)]
     pub poly: Vec<Vec<u8>>,
+    #[serde(default)]
+    pub follow_action: FollowAction,
+    /// How long (beats) before follow action fires. 0 = one clip length.
+    #[serde(default)]
+    pub follow_time_beats: f32,
 }
 
 impl Clip {
@@ -60,6 +80,8 @@ impl Clip {
             is_playing: false,
             notes: Vec::new(),
             poly: Vec::new(),
+            follow_action: FollowAction::None,
+            follow_time_beats: 0.0,
         }
     }
 
@@ -79,6 +101,8 @@ impl Clip {
             is_playing: false,
             notes,
             poly: Vec::new(),
+            follow_action: FollowAction::None,
+            follow_time_beats: 0.0,
         }
     }
 
@@ -100,6 +124,8 @@ impl Clip {
             is_playing: false,
             notes,
             poly,
+            follow_action: FollowAction::None,
+            follow_time_beats: 0.0,
         }
     }
 

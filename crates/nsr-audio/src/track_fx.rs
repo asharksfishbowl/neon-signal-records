@@ -1,0 +1,125 @@
+//! Per-track device-rack FX chains running on the audio thread.
+
+use nsr_plugins::PluginHost;
+
+/// Snapshot of one plugin slot for syncing UI → audio.
+#[derive(Debug, Clone)]
+pub struct FxSlotSync {
+    pub name: String,
+    pub bypassed: bool,
+    pub params: Vec<(String, f32)>,
+}
+
+/// One track’s realtime FX rack (owned by the audio engine).
+pub struct TrackFxRack {
+    host: PluginHost,
+    /// Parallel bypass flags matching host instance order.
+    bypassed: Vec<bool>,
+    /// Plugin names currently loaded (detect rebuild vs param-only sync).
+    loaded_names: Vec<String>,
+}
+
+impl std::fmt::Debug for TrackFxRack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TrackFxRack")
+            .field("plugins", &self.host.len())
+            .field("bypassed", &self.bypassed)
+            .finish()
+    }
+}
+
+impl TrackFxRack {
+    pub fn new(sample_rate: f32) -> Self {
+        Self {
+            host: PluginHost::new(sample_rate),
+            bypassed: Vec::new(),
+            loaded_names: Vec::new(),
+        }
+    }
+
+    pub fn sync_slots(&mut self, sample_rate: f32, slots: &[FxSlotSync]) {
+        let names: Vec<String> = slots.iter().map(|s| s.name.clone()).collect();
+        let structure_changed = names != self.loaded_names;
+        if structure_changed {
+            self.host = PluginHost::new(sample_rate);
+            self.bypassed.clear();
+            self.loaded_names.clear();
+            for slot in slots {
+                if self.host.load(&slot.name).is_ok() {
+                    self.bypassed.push(slot.bypassed);
+                    self.loaded_names.push(slot.name.clone());
+                }
+            }
+        } else {
+            self.bypassed.clear();
+            for slot in slots {
+                self.bypassed.push(slot.bypassed);
+            }
+        }
+
+        for (i, slot) in slots.iter().enumerate() {
+            if let Some(p) = self.host.get_mut(i) {
+                for (k, v) in &slot.params {
+                    p.set_param(k, *v);
+                }
+            }
+        }
+    }
+
+    /// Process a mono frame (single sample) through the rack.
+    pub fn process_sample(&mut self, sample: f32) -> f32 {
+        if self.host.is_empty() {
+            return sample;
+        }
+        let mut buf = [sample];
+        for i in 0..self.host.len() {
+            if self.bypassed.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            if let Some(p) = self.host.get_mut(i) {
+                p.process(&mut buf);
+            }
+        }
+        buf[0]
+    }
+}
+
+/// Bank of per-track FX racks.
+#[derive(Debug)]
+pub struct TrackFxBank {
+    pub racks: Vec<TrackFxRack>,
+    sample_rate: f32,
+}
+
+impl TrackFxBank {
+    pub fn new(tracks: usize, sample_rate: f32) -> Self {
+        Self {
+            racks: (0..tracks).map(|_| TrackFxRack::new(sample_rate)).collect(),
+            sample_rate,
+        }
+    }
+
+    pub fn ensure_tracks(&mut self, n: usize) {
+        while self.racks.len() < n {
+            self.racks.push(TrackFxRack::new(self.sample_rate));
+        }
+    }
+
+    pub fn sync(&mut self, racks: &[Vec<FxSlotSync>]) {
+        self.ensure_tracks(racks.len());
+        for (i, slots) in racks.iter().enumerate() {
+            if let Some(rack) = self.racks.get_mut(i) {
+                rack.sync_slots(self.sample_rate, slots);
+            }
+        }
+    }
+
+    pub fn process_tracks(&mut self, samples: &mut [f32]) {
+        self.ensure_tracks(samples.len());
+        for (i, s) in samples.iter_mut().enumerate() {
+            if let Some(rack) = self.racks.get_mut(i) {
+                *s = rack.process_sample(*s);
+            }
+        }
+    }
+}

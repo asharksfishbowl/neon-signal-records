@@ -1,7 +1,7 @@
-//! Arrangement view — Ableton-style MIDI clip piano roll (step grid).
+//! Arrangement view — linear timeline + Ableton-style MIDI clip piano roll.
 
 use egui::{Color32, Pos2, Rect, RichText, Sense, Ui, Vec2};
-use nsr_core::{ClipKind, Project};
+use nsr_core::{ClipKind, FollowAction, Project};
 
 use crate::theme::{BRAND_PURPLE_EGUI, NEON_CYAN, NEON_MAGENTA, NEON_PINK, NEON_SUNSET};
 
@@ -41,10 +41,17 @@ pub fn draw_arrangement_view(
             .color(BRAND_PURPLE_EGUI),
     );
     ui.label(
-        RichText::new("Edit MIDI like Ableton — click a cell to place a note, click again to clear.")
-            .weak(),
+        RichText::new(
+            "Timeline captures Session launches (enable Arr on transport). Edit clip MIDI below.",
+        )
+        .weak(),
     );
-    ui.add_space(8.0);
+    ui.add_space(6.0);
+
+    dirty |= draw_timeline(ui, project);
+    ui.add_space(10.0);
+    ui.separator();
+    ui.add_space(6.0);
 
     // Scene strip — pick scene for the selected track
     ui.label(RichText::new("Scenes").strong().color(NEON_CYAN));
@@ -108,7 +115,7 @@ pub fn draw_arrangement_view(
         return dirty;
     }
 
-    // Name / length
+    // Name / length / follow action
     {
         let clip = &mut project.tracks[track].clips[scene];
         ui.horizontal(|ui| {
@@ -123,6 +130,39 @@ pub fn draw_arrangement_view(
                         .speed(0.25)
                         .range(0.25..=64.0),
                 )
+                .changed()
+            {
+                dirty = true;
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Follow").small());
+            let label = match clip.follow_action {
+                FollowAction::None => "None",
+                FollowAction::Next => "Next",
+                FollowAction::Prev => "Prev",
+                FollowAction::Stop => "Stop",
+                FollowAction::Random => "Random",
+            };
+            egui::ComboBox::from_id_salt(("follow", track, scene))
+                .selected_text(label)
+                .width(80.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut clip.follow_action, FollowAction::None, "None");
+                    ui.selectable_value(&mut clip.follow_action, FollowAction::Next, "Next");
+                    ui.selectable_value(&mut clip.follow_action, FollowAction::Prev, "Prev");
+                    ui.selectable_value(&mut clip.follow_action, FollowAction::Stop, "Stop");
+                    ui.selectable_value(&mut clip.follow_action, FollowAction::Random, "Random");
+                });
+            ui.label(RichText::new("after").small().weak());
+            if ui
+                .add(
+                    egui::DragValue::new(&mut clip.follow_time_beats)
+                        .speed(0.25)
+                        .range(0.0..=64.0)
+                        .suffix(" beats"),
+                )
+                .on_hover_text("0 = one full clip length")
                 .changed()
             {
                 dirty = true;
@@ -170,6 +210,166 @@ pub fn draw_arrangement_view(
         for (i, m) in project.arrangement_markers.iter().enumerate() {
             ui.label(RichText::new(format!("- {i:02}  {m}")).small());
         }
+    }
+
+    dirty
+}
+
+fn draw_timeline(ui: &mut Ui, project: &mut Project) -> bool {
+    let mut dirty = false;
+    ui.label(
+        RichText::new("Timeline")
+            .strong()
+            .color(NEON_CYAN),
+    );
+
+    ui.horizontal(|ui| {
+        if ui
+            .button("Capture playing → timeline")
+            .on_hover_text("Drop currently playing Session clips onto the Arrangement")
+            .clicked()
+        {
+            let beat = project.arrangement.playhead_beats.max(0.0) as f32;
+            for (t, track) in project.tracks.iter().enumerate() {
+                if let Some((s, clip)) = track
+                    .clips
+                    .iter()
+                    .enumerate()
+                    .find(|(_, c)| c.is_playing)
+                {
+                    project.arrangement.add_region(nsr_core::ArrangementRegion {
+                        track: t,
+                        scene: s,
+                        start_beats: beat,
+                        length_beats: clip.length_beats.max(0.25),
+                        name: clip.name.clone(),
+                        color: clip.color,
+                    });
+                    dirty = true;
+                }
+            }
+            if dirty {
+                project.arrangement_markers.push(format!(
+                    "Capture @ {:.1} beats",
+                    project.arrangement.playhead_beats
+                ));
+            }
+        }
+        if ui.button("Clear timeline").clicked() {
+            project.arrangement.clear();
+            dirty = true;
+        }
+        ui.label(
+            RichText::new(format!(
+                "{} regions · {:.0} beats",
+                project.arrangement.regions.len(),
+                project.arrangement.length_beats
+            ))
+            .small()
+            .weak(),
+        );
+    });
+
+    let tracks = project.tracks.len().max(1);
+    let length = project.arrangement.length_beats.max(16.0);
+    let lane_h = 22.0;
+    let label_w = 88.0;
+    let avail_w = ui.available_width().max(280.0);
+    let ruler_h = 18.0;
+    let height = ruler_h + lane_h * tracks as f32 + 8.0;
+    let (full, _resp) = ui.allocate_exact_size(Vec2::new(avail_w, height), Sense::hover());
+    let painter = ui.painter_at(full);
+    let origin = Pos2::new(full.left() + label_w, full.top() + ruler_h);
+    let grid_w = (full.width() - label_w - 4.0).max(64.0);
+    let px_per_beat = grid_w / length;
+
+    painter.rect_filled(
+        Rect::from_min_size(
+            Pos2::new(origin.x, full.top()),
+            Vec2::new(grid_w, height - 4.0),
+        ),
+        3.0,
+        Color32::from_rgb(0x12, 0x0a, 0x18),
+    );
+
+    // Beat ruler
+    let step = if length > 64.0 { 4.0 } else { 1.0 };
+    let mut b = 0.0;
+    while b <= length {
+        let x = origin.x + b * px_per_beat;
+        let strong = (b as i32) % 4 == 0;
+        painter.line_segment(
+            [
+                Pos2::new(x, full.top() + 2.0),
+                Pos2::new(x, full.bottom() - 2.0),
+            ],
+            egui::Stroke::new(
+                if strong { 1.2_f32 } else { 0.6_f32 },
+                if strong {
+                    Color32::from_rgb(0x50, 0x38, 0x68)
+                } else {
+                    Color32::from_rgb(0x2a, 0x1c, 0x38)
+                },
+            ),
+        );
+        if strong {
+            painter.text(
+                Pos2::new(x + 3.0, full.top() + 8.0),
+                egui::Align2::LEFT_CENTER,
+                format!("{b:.0}"),
+                egui::FontId::proportional(10.0),
+                Color32::from_rgb(0x90, 0x80, 0xa8),
+            );
+        }
+        b += step;
+    }
+
+    // Playhead
+    let ph = project.arrangement.playhead_beats.clamp(0.0, length as f64) as f32;
+    let ph_x = origin.x + ph * px_per_beat;
+    painter.line_segment(
+        [
+            Pos2::new(ph_x, full.top()),
+            Pos2::new(ph_x, full.bottom()),
+        ],
+        egui::Stroke::new(1.5_f32, NEON_CYAN),
+    );
+
+    for (t, track) in project.tracks.iter().enumerate() {
+        let y = origin.y + t as f32 * lane_h;
+        painter.text(
+            Pos2::new(full.left() + 4.0, y + lane_h * 0.5),
+            egui::Align2::LEFT_CENTER,
+            &track.name,
+            egui::FontId::proportional(11.0),
+            Color32::from_rgb(0xc8, 0xb8, 0xd8),
+        );
+        painter.line_segment(
+            [
+                Pos2::new(origin.x, y + lane_h),
+                Pos2::new(origin.x + grid_w, y + lane_h),
+            ],
+            egui::Stroke::new(0.5_f32, Color32::from_rgb(0x28, 0x1c, 0x36)),
+        );
+    }
+
+    for region in &project.arrangement.regions {
+        if region.track >= tracks {
+            continue;
+        }
+        let x = origin.x + region.start_beats * px_per_beat;
+        let w = (region.length_beats * px_per_beat).max(6.0);
+        let y = origin.y + region.track as f32 * lane_h + 2.0;
+        let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, lane_h - 4.0));
+        let [r, g, b] = region.color;
+        painter.rect_filled(rect, 3.0, Color32::from_rgb(r, g, b));
+        painter.text(
+            rect.left_center() + Vec2::new(4.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            &region.name,
+            egui::FontId::proportional(10.0),
+            Color32::from_rgb(0x12, 0x08, 0x1a),
+        );
     }
 
     dirty

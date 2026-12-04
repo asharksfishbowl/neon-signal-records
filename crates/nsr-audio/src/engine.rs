@@ -5,7 +5,8 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use crate::{
-    LivePlay, MeterLevels, Mixer, RecordBuffer, SampledPiano, SessionSequencer, TransportClock,
+    FxSlotSync, LivePlay, MeterLevels, Mixer, RecordBuffer, SampledPiano, SessionSequencer,
+    TrackFxBank, TransportClock,
 };
 
 #[derive(Debug, Error)]
@@ -43,6 +44,8 @@ pub struct EngineShared {
     pub sf_meter_track: usize,
     /// Scratch buffer for per-track samples (sized to track count).
     pub track_scratch: Vec<f32>,
+    /// Per-track device-rack FX (synced from UI).
+    pub track_fx: TrackFxBank,
 }
 
 impl EngineShared {
@@ -59,6 +62,7 @@ impl EngineShared {
             sf_pan: 0.0,
             sf_meter_track: 0,
             track_scratch: vec![0.0; tracks],
+            track_fx: TrackFxBank::new(tracks, sample_rate),
         }
     }
 }
@@ -581,6 +585,7 @@ impl AudioEngine {
     }
 
     /// Push project track volumes / mutes / pans + master into the realtime mixer.
+    /// `muted` should already include solo logic (effective mute).
     pub fn sync_levels(&self, track_volumes: &[(f32, bool, f32)], master: f32) {
         let mut s = self.shared.lock();
         s.mixer.ensure_channels(track_volumes.len());
@@ -589,6 +594,12 @@ impl AudioEngine {
             s.mixer.set_channel_pan(i, pan);
         }
         s.mixer.set_master(master);
+    }
+
+    /// Rebuild per-track FX racks from Device Rack slots (UI → audio thread).
+    pub fn sync_track_fx(&self, racks: &[Vec<FxSlotSync>]) {
+        let mut s = self.shared.lock();
+        s.track_fx.sync(racks);
     }
 
     /// Push instrument dials (attack / hardness / …) into the sampled piano.
@@ -769,6 +780,7 @@ where
                         record,
                         track_scratch,
                         sf_meter_track,
+                        track_fx,
                         ..
                     } = &mut *state;
 
@@ -783,6 +795,9 @@ where
                         scratch.resize(ti + 1, 0.0);
                     }
                     scratch[ti] += sf;
+
+                    // Device Rack FX per track (before mixer faders).
+                    track_fx.process_tracks(&mut scratch);
 
                     let (out_l, out_r) = mixer.mix_mono(&mut scratch);
                     *track_scratch = scratch;
