@@ -2246,6 +2246,7 @@ dependencies = [
  "cpal",
  "log",
  "nsr-core",
+ "nsr-plugins",
  "oxisynth",
  "parking_lot",
  "thiserror 1.0.69",
