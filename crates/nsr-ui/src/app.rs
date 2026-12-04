@@ -1,8 +1,12 @@
 use eframe::egui;
 use nsr_audio::{
-    list_output_devices, AudioDeviceInfo, AudioEngine, ClipLaunch, EngineStatus, FxSlotSync,
+    list_output_devices, load_wav_mono, AudioDeviceInfo, AudioEngine, ClipLaunch, EngineStatus,
+    FxSlotSync,
 };
-use nsr_core::{ClipKind, FollowAction, InstrumentKind, LaunchQuantize, Project, TransportState};
+use nsr_core::{
+    AutomationTarget, ClipKind, FollowAction, InstrumentKind, LaunchQuantize, Project,
+    TrackKind, TransportState,
+};
 use nsr_midi::{
     ControllerEvent, MidiController, MidiHub, PadColor, PadCoord, PushDevice, PushEvent,
     PushMidir, PushModel, PushStub,
@@ -126,6 +130,10 @@ pub struct NeonSignalApp {
     clip_started_beat: Vec<f64>,
     /// Fingerprint of last FX sync (avoid redundant rebuilds from UI side).
     last_fx_fingerprint: u64,
+    /// Last volume/pan for automation write detection.
+    last_auto_vals: Vec<(f32, f32)>,
+    /// Selected arrangement region index for edit.
+    selected_region: Option<usize>,
     generate: GenerateState,
     generate_open: bool,
     settings: SettingsState,
@@ -223,6 +231,8 @@ impl NeonSignalApp {
             midi_capture_buf: Vec::new(),
             clip_started_beat: vec![0.0; tracks],
             last_fx_fingerprint: 0,
+            last_auto_vals: Vec::new(),
+            selected_region: None,
             generate: GenerateState::default(),
             generate_open: false,
             settings: SettingsState::default(),
@@ -411,7 +421,14 @@ impl NeonSignalApp {
     fn clip_launch_for(&self, track: usize, scene: usize) -> Option<ClipLaunch> {
         let track_ref = self.project.tracks.get(track)?;
         let clip = track_ref.clips.get(scene)?;
-        if clip.kind == ClipKind::Empty || clip.notes.is_empty() {
+        if clip.kind == ClipKind::Empty {
+            return None;
+        }
+        if clip.kind == ClipKind::Audio {
+            // Audio clips are launched separately via launch_audio_for.
+            return None;
+        }
+        if clip.notes.is_empty() {
             return None;
         }
         // Track Device Rack wins over any instrument baked into the clip.
@@ -435,9 +452,56 @@ impl NeonSignalApp {
         })
     }
 
+    fn launch_audio_for(&mut self, track: usize, scene: usize) -> bool {
+        let (path, length, warp_bpm, warp_on, gain) = {
+            let track_ref = match self.project.tracks.get(track) {
+                Some(t) => t,
+                None => return false,
+            };
+            let clip = match track_ref.clips.get(scene) {
+                Some(c) if c.kind == ClipKind::Audio => c,
+                _ => return false,
+            };
+            let path = match &clip.audio_path {
+                Some(p) if !p.is_empty() => p.clone(),
+                _ => return false,
+            };
+            (
+                path,
+                clip.length_beats,
+                clip.warp_bpm,
+                clip.warp_enabled,
+                track_ref.volume,
+            )
+        };
+        match load_wav_mono(std::path::Path::new(&path)) {
+            Ok((samples, file_sr)) => {
+                let rate = if warp_on && warp_bpm > 1.0 {
+                    self.project.tempo_bpm / warp_bpm
+                } else {
+                    1.0
+                };
+                self.audio.launch_audio_clip(
+                    track,
+                    samples,
+                    file_sr,
+                    rate,
+                    length,
+                    gain.clamp(0.1, 1.5),
+                );
+                true
+            }
+            Err(e) => {
+                self.status_message = format!("Audio clip load failed: {e}");
+                false
+            }
+        }
+    }
+
     /// Match audio engine to `is_playing` flags — launch active clips, silence the rest.
     fn resync_playing_clips(&mut self) {
         let mut launches = Vec::new();
+        let mut audio_launches = Vec::new();
         let mut stops = Vec::new();
         for t in 0..self.project.tracks.len() {
             if let Some(scene) = self.project.tracks[t]
@@ -445,7 +509,9 @@ impl NeonSignalApp {
                 .iter()
                 .position(|c| c.is_playing)
             {
-                if let Some(launch) = self.clip_launch_for(t, scene) {
+                if self.project.tracks[t].clips[scene].kind == ClipKind::Audio {
+                    audio_launches.push((t, scene));
+                } else if let Some(launch) = self.clip_launch_for(t, scene) {
                     launches.push(launch);
                 } else {
                     stops.push(t);
@@ -459,6 +525,64 @@ impl NeonSignalApp {
         }
         for launch in launches {
             self.audio.launch_clip(launch);
+        }
+        for (t, s) in audio_launches {
+            let _ = self.launch_audio_for(t, s);
+        }
+    }
+
+    /// Follow Arrangement timeline: launch the region under the playhead per track.
+    fn tick_arrangement_play(&mut self) {
+        if !self.project.arrangement_play {
+            return;
+        }
+        if self.project.transport != TransportState::Playing
+            && self.project.transport != TransportState::Recording
+        {
+            return;
+        }
+        let beat = self.audio.beat_position();
+        let mut dirty = false;
+        for t in 0..self.project.tracks.len() {
+            if self.project.tracks[t].kind == TrackKind::Group
+                || self.project.tracks[t].kind == TrackKind::Return
+            {
+                continue;
+            }
+            let desired = self
+                .project
+                .arrangement
+                .region_at(t, beat)
+                .map(|r| r.scene);
+            let current = self.project.tracks[t]
+                .clips
+                .iter()
+                .position(|c| c.is_playing);
+            match (desired, current) {
+                (Some(scene), Some(cur)) if scene == cur => {}
+                (Some(scene), _) => {
+                    let _ = self.project.launch_clip(t, scene);
+                    dirty = true;
+                }
+                (None, Some(_)) => {
+                    for c in &mut self.project.tracks[t].clips {
+                        c.is_playing = false;
+                    }
+                    self.audio.stop_track(t);
+                }
+                (None, None) => {}
+            }
+        }
+        if dirty {
+            self.resync_playing_clips();
+        }
+        // Loop arrangement length.
+        if beat >= self.project.arrangement.length_beats as f64
+            && self.project.arrangement.length_beats > 1.0
+        {
+            // Soft wrap playhead via clock reset relative — keep playing.
+            // (Engine clock is monotonic; regions use rem via region_at with raw beat —
+            //  wrap by comparing rem_euclid length.)
         }
     }
 
@@ -566,18 +690,70 @@ impl NeonSignalApp {
     }
 
     fn sync_mixer_levels(&mut self) {
-        let any_solo = self.project.tracks.iter().any(|t| t.solo);
+        self.project.sync_send_slots();
+        let beat = self.audio.beat_position();
+        let playing = matches!(
+            self.project.transport,
+            TransportState::Playing | TransportState::Recording
+        );
+
+        // Group solo cascades to children.
+        let mut solo_mask: Vec<bool> = self.project.tracks.iter().map(|t| t.solo).collect();
+        for (i, t) in self.project.tracks.iter().enumerate() {
+            if t.kind == TrackKind::Group && t.solo {
+                for &c in &t.child_indices {
+                    if let Some(s) = solo_mask.get_mut(c) {
+                        *s = true;
+                    }
+                }
+            }
+            let _ = i;
+        }
+        let any_solo = solo_mask.iter().any(|s| *s);
+
         let levels: Vec<(f32, bool, f32)> = self
             .project
             .tracks
             .iter()
-            .map(|t| {
-                let effective_mute = t.muted || (any_solo && !t.solo);
-                (t.volume, effective_mute, t.controls.pan)
+            .enumerate()
+            .map(|(i, t)| {
+                let mut vol = t.volume;
+                let mut pan = t.controls.pan;
+                if playing {
+                    if let Some(v) = t.automation.value_at(AutomationTarget::Volume, beat) {
+                        vol = v;
+                    }
+                    if let Some(p) = t.automation.value_at(AutomationTarget::Pan, beat) {
+                        pan = p;
+                    }
+                }
+                let muted = self.project.effective_mute(i)
+                    || (any_solo && !solo_mask.get(i).copied().unwrap_or(false));
+                // Groups don't contribute audio.
+                let muted = muted || t.kind == TrackKind::Group;
+                (vol, muted, pan)
             })
             .collect();
         self.audio
             .sync_levels(&levels, self.project.master_volume);
+
+        // Sends → returns
+        let returns = self.project.return_track_indices();
+        let matrix: Vec<Vec<(usize, f32)>> = self
+            .project
+            .tracks
+            .iter()
+            .map(|t| {
+                t.sends
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(si, &amt)| {
+                        returns.get(si).copied().map(|ri| (ri, amt))
+                    })
+                    .collect()
+            })
+            .collect();
+        self.audio.sync_sends(matrix, returns);
 
         // Instrument dials → sampled piano / SF bus (selected track's Device Rack).
         let track = self
@@ -599,6 +775,51 @@ impl NeonSignalApp {
         }
 
         self.sync_track_fx();
+        self.tick_automation_write();
+    }
+
+    fn tick_automation_write(&mut self) {
+        if self.project.transport != TransportState::Recording {
+            self.last_auto_vals = self
+                .project
+                .tracks
+                .iter()
+                .map(|t| (t.volume, t.controls.pan))
+                .collect();
+            return;
+        }
+        let beat = self.audio.beat_position();
+        if self.last_auto_vals.len() != self.project.tracks.len() {
+            self.last_auto_vals = self
+                .project
+                .tracks
+                .iter()
+                .map(|t| (t.volume, t.controls.pan))
+                .collect();
+            return;
+        }
+        for (i, t) in self.project.tracks.iter_mut().enumerate() {
+            if !t.automation.armed {
+                if let Some(slot) = self.last_auto_vals.get_mut(i) {
+                    *slot = (t.volume, t.controls.pan);
+                }
+                continue;
+            }
+            let (prev_v, prev_p) = self.last_auto_vals.get(i).copied().unwrap_or((t.volume, t.controls.pan));
+            if (t.volume - prev_v).abs() > 0.001 {
+                t.automation
+                    .lane_mut(AutomationTarget::Volume)
+                    .add_point(beat, t.volume);
+            }
+            if (t.controls.pan - prev_p).abs() > 0.001 {
+                t.automation
+                    .lane_mut(AutomationTarget::Pan)
+                    .add_point(beat, t.controls.pan);
+            }
+            if let Some(slot) = self.last_auto_vals.get_mut(i) {
+                *slot = (t.volume, t.controls.pan);
+            }
+        }
     }
 
     fn sync_track_fx(&mut self) {
@@ -1498,6 +1719,7 @@ impl eframe::App for NeonSignalApp {
         self.sync_mixer_levels();
         self.tick_pending_launches();
         self.tick_follow_actions();
+        self.tick_arrangement_play();
         self.project.arrangement.playhead_beats = self.audio.beat_position();
 
         // Count-in status while recording.
@@ -1747,10 +1969,33 @@ impl eframe::App for NeonSignalApp {
                     }
                     if ui
                         .small_button("+ Return")
-                        .on_hover_text("Add a Return track stub for send-style FX")
+                        .on_hover_text("Add a Return track for send FX")
                         .clicked()
                     {
                         add_return = true;
+                    }
+                    if ui
+                        .small_button("+ Group")
+                        .on_hover_text("Group the selected track (folder mute/solo)")
+                        .clicked()
+                    {
+                        let child = self.selected_track;
+                        let name = format!("Group {}", self.project.tracks.len() + 1);
+                        let g = self.project.add_group_track(&name, &[child]);
+                        self.selected_track = g;
+                        self.clip_started_beat.resize(self.project.tracks.len(), 0.0);
+                        self.status_message = format!("Grouped track {} under “{name}”", child + 1);
+                    }
+                    if ui
+                        .small_button("+ Audio")
+                        .on_hover_text("Add an Audio track for WAV clips")
+                        .clicked()
+                    {
+                        let name = format!("Audio {}", self.project.tracks.len() + 1);
+                        let idx = self.project.add_audio_track(&name);
+                        self.selected_track = idx;
+                        self.clip_started_beat.resize(self.project.tracks.len(), 0.0);
+                        self.status_message = format!("Added audio track “{name}”");
                     }
                 });
                 if ui.small_button("Remove track").clicked() {
@@ -1996,6 +2241,7 @@ impl eframe::App for NeonSignalApp {
                         &mut self.selected_track,
                         &mut self.selected_clip,
                         playhead,
+                        &mut self.selected_region,
                     );
                     if self.selected_track != prev_track {
                         let t = self.selected_track;

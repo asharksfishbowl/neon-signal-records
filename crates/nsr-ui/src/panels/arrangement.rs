@@ -32,6 +32,7 @@ pub fn draw_arrangement_view(
     selected_track: &mut usize,
     selected_clip: &mut Option<(usize, usize)>,
     playhead_step: Option<usize>,
+    selected_region: &mut Option<usize>,
 ) -> bool {
     let mut dirty = false;
 
@@ -42,13 +43,13 @@ pub fn draw_arrangement_view(
     );
     ui.label(
         RichText::new(
-            "Timeline captures Session launches (enable Arr on transport). Edit clip MIDI below.",
+            "Enable Arr Play on transport to follow the timeline. Drag-edit regions below.",
         )
         .weak(),
     );
     ui.add_space(6.0);
 
-    dirty |= draw_timeline(ui, project);
+    dirty |= draw_timeline(ui, project, selected_region);
     ui.add_space(10.0);
     ui.separator();
     ui.add_space(6.0);
@@ -107,11 +108,65 @@ pub fn draw_arrangement_view(
 
     let is_empty = project.tracks[track].clips[scene].kind == ClipKind::Empty;
     if is_empty {
-        if ui.button("Create MIDI clip").clicked() {
-            let _ = project.ensure_midi_clip(track, scene, format!("{track_name} Clip"));
-            dirty = true;
-        }
-        ui.label(RichText::new("Empty slot — create a clip to edit notes.").weak());
+        ui.horizontal(|ui| {
+            if ui.button("Create MIDI clip").clicked() {
+                let _ = project.ensure_midi_clip(track, scene, format!("{track_name} Clip"));
+                dirty = true;
+            }
+            if ui
+                .button("Create Audio clip…")
+                .on_hover_text("Paste a 16-bit WAV path into the clip after creating")
+                .clicked()
+            {
+                let clip = &mut project.tracks[track].clips[scene];
+                clip.become_audio(format!("{track_name} Audio"), "");
+                dirty = true;
+            }
+        });
+        ui.label(RichText::new("Empty slot — create a MIDI or Audio clip.").weak());
+        return dirty;
+    }
+
+    if project.tracks[track].clips[scene].kind == ClipKind::Audio {
+        let clip = &mut project.tracks[track].clips[scene];
+        ui.horizontal(|ui| {
+            ui.label("WAV path");
+            let mut path = clip.audio_path.clone().unwrap_or_default();
+            if ui.text_edit_singleline(&mut path).changed() {
+                clip.audio_path = Some(path);
+                dirty = true;
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut clip.warp_enabled, "Warp");
+            ui.label("Warp BPM");
+            if ui
+                .add(
+                    egui::DragValue::new(&mut clip.warp_bpm)
+                        .speed(0.5)
+                        .range(40.0..=300.0),
+                )
+                .changed()
+            {
+                dirty = true;
+            }
+            ui.label("Beats");
+            if ui
+                .add(
+                    egui::DragValue::new(&mut clip.length_beats)
+                        .speed(0.25)
+                        .range(0.25..=64.0),
+                )
+                .changed()
+            {
+                dirty = true;
+            }
+        });
+        ui.label(
+            RichText::new("Audio clips play via Arrangement/Session launch with tempo warp.")
+                .small()
+                .weak(),
+        );
         return dirty;
     }
 
@@ -215,7 +270,11 @@ pub fn draw_arrangement_view(
     dirty
 }
 
-fn draw_timeline(ui: &mut Ui, project: &mut Project) -> bool {
+fn draw_timeline(
+    ui: &mut Ui,
+    project: &mut Project,
+    selected_region: &mut Option<usize>,
+) -> bool {
     let mut dirty = false;
     ui.label(
         RichText::new("Timeline")
@@ -257,8 +316,10 @@ fn draw_timeline(ui: &mut Ui, project: &mut Project) -> bool {
         }
         if ui.button("Clear timeline").clicked() {
             project.arrangement.clear();
+            *selected_region = None;
             dirty = true;
         }
+        ui.checkbox(&mut project.arrangement_play, "Arr Play");
         ui.label(
             RichText::new(format!(
                 "{} regions · {:.0} beats",
@@ -270,6 +331,37 @@ fn draw_timeline(ui: &mut Ui, project: &mut Project) -> bool {
         );
     });
 
+    if let Some(idx) = *selected_region {
+        if idx < project.arrangement.regions.len() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("Region {idx}")).strong());
+                if ui.small_button("←1").clicked() {
+                    project.arrangement.nudge_region(idx, -1.0);
+                    dirty = true;
+                }
+                if ui.small_button("→1").clicked() {
+                    project.arrangement.nudge_region(idx, 1.0);
+                    dirty = true;
+                }
+                let mut len = project.arrangement.regions[idx].length_beats;
+                if ui
+                    .add(egui::DragValue::new(&mut len).speed(0.25).range(0.25..=64.0).prefix("len "))
+                    .changed()
+                {
+                    project.arrangement.set_region_length(idx, len);
+                    dirty = true;
+                }
+                if ui.small_button("Delete").clicked() {
+                    project.arrangement.remove_region(idx);
+                    *selected_region = None;
+                    dirty = true;
+                }
+            });
+        } else {
+            *selected_region = None;
+        }
+    }
+
     let tracks = project.tracks.len().max(1);
     let length = project.arrangement.length_beats.max(16.0);
     let lane_h = 22.0;
@@ -277,7 +369,7 @@ fn draw_timeline(ui: &mut Ui, project: &mut Project) -> bool {
     let avail_w = ui.available_width().max(280.0);
     let ruler_h = 18.0;
     let height = ruler_h + lane_h * tracks as f32 + 8.0;
-    let (full, _resp) = ui.allocate_exact_size(Vec2::new(avail_w, height), Sense::hover());
+    let (full, resp) = ui.allocate_exact_size(Vec2::new(avail_w, height), Sense::click());
     let painter = ui.painter_at(full);
     let origin = Pos2::new(full.left() + label_w, full.top() + ruler_h);
     let grid_w = (full.width() - label_w - 4.0).max(64.0);
@@ -353,7 +445,7 @@ fn draw_timeline(ui: &mut Ui, project: &mut Project) -> bool {
         );
     }
 
-    for region in &project.arrangement.regions {
+    for (ri, region) in project.arrangement.regions.iter().enumerate() {
         if region.track >= tracks {
             continue;
         }
@@ -363,6 +455,13 @@ fn draw_timeline(ui: &mut Ui, project: &mut Project) -> bool {
         let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, lane_h - 4.0));
         let [r, g, b] = region.color;
         painter.rect_filled(rect, 3.0, Color32::from_rgb(r, g, b));
+        if *selected_region == Some(ri) {
+            painter.rect_stroke(
+                rect,
+                3.0,
+                egui::Stroke::new(1.5_f32, NEON_CYAN),
+            );
+        }
         painter.text(
             rect.left_center() + Vec2::new(4.0, 0.0),
             egui::Align2::LEFT_CENTER,
@@ -370,6 +469,26 @@ fn draw_timeline(ui: &mut Ui, project: &mut Project) -> bool {
             egui::FontId::proportional(10.0),
             Color32::from_rgb(0x12, 0x08, 0x1a),
         );
+    }
+
+    if resp.clicked() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let mut hit = None;
+            for (ri, region) in project.arrangement.regions.iter().enumerate() {
+                if region.track >= tracks {
+                    continue;
+                }
+                let x = origin.x + region.start_beats * px_per_beat;
+                let w = (region.length_beats * px_per_beat).max(6.0);
+                let y = origin.y + region.track as f32 * lane_h + 2.0;
+                let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, lane_h - 4.0));
+                if rect.contains(pos) {
+                    hit = Some(ri);
+                    break;
+                }
+            }
+            *selected_region = hit;
+        }
     }
 
     dirty

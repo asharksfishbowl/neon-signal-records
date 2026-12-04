@@ -66,6 +66,19 @@ pub struct Clip {
     /// How long (beats) before follow action fires. 0 = one clip length.
     #[serde(default)]
     pub follow_time_beats: f32,
+    /// Filesystem path for Audio clips (WAV).
+    #[serde(default)]
+    pub audio_path: Option<String>,
+    /// Source tempo used for warping (Ableton-style).
+    #[serde(default = "default_warp_bpm")]
+    pub warp_bpm: f32,
+    /// When true, playback rate tracks project tempo / warp_bpm.
+    #[serde(default)]
+    pub warp_enabled: bool,
+}
+
+fn default_warp_bpm() -> f32 {
+    120.0
 }
 
 impl Clip {
@@ -82,6 +95,9 @@ impl Clip {
             poly: Vec::new(),
             follow_action: FollowAction::None,
             follow_time_beats: 0.0,
+            audio_path: None,
+            warp_bpm: 120.0,
+            warp_enabled: false,
         }
     }
 
@@ -103,6 +119,9 @@ impl Clip {
             poly: Vec::new(),
             follow_action: FollowAction::None,
             follow_time_beats: 0.0,
+            audio_path: None,
+            warp_bpm: 120.0,
+            warp_enabled: false,
         }
     }
 
@@ -126,11 +145,51 @@ impl Clip {
             poly,
             follow_action: FollowAction::None,
             follow_time_beats: 0.0,
+            audio_path: None,
+            warp_bpm: 120.0,
+            warp_enabled: false,
+        }
+    }
+
+    pub fn audio(name: impl Into<String>, path: impl Into<String>, length_beats: f32) -> Self {
+        Self {
+            id: ClipId::new(),
+            name: name.into(),
+            kind: ClipKind::Audio,
+            length_beats: length_beats.max(0.25),
+            instrument: None,
+            color: [0x4d, 0x7c, 0xff],
+            is_playing: false,
+            notes: Vec::new(),
+            poly: Vec::new(),
+            follow_action: FollowAction::None,
+            follow_time_beats: 0.0,
+            audio_path: Some(path.into()),
+            warp_bpm: 120.0,
+            warp_enabled: true,
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        matches!(self.kind, ClipKind::Empty) || self.notes.is_empty() && self.kind != ClipKind::Audio
+        match self.kind {
+            ClipKind::Empty => true,
+            ClipKind::Audio => self.audio_path.as_ref().map(|p| p.is_empty()).unwrap_or(true),
+            ClipKind::Midi => self.notes.is_empty(),
+        }
+    }
+
+    pub fn become_audio(&mut self, name: impl Into<String>, path: impl Into<String>) {
+        self.name = name.into();
+        self.kind = ClipKind::Audio;
+        self.audio_path = Some(path.into());
+        self.notes.clear();
+        self.poly.clear();
+        self.instrument = None;
+        self.color = [0x4d, 0x7c, 0xff];
+        self.warp_enabled = true;
+        if self.length_beats < 0.25 {
+            self.length_beats = 4.0;
+        }
     }
 
     /// All MIDI notes sounding on a step (primary + layered).

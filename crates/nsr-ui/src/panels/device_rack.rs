@@ -228,16 +228,46 @@ fn draw_device_rack_inner(
     }
 
     ui.add_space(8.0);
-    ui.collapsing("Automation (stub)", |ui| {
+    ui.collapsing("Automation", |ui| {
+        ui.checkbox(&mut track.automation.armed, "Arm automation write")
+            .on_hover_text("While Recording, volume/pan moves write breakpoints");
+        let vol_pts = track
+            .automation
+            .lanes
+            .iter()
+            .find(|l| l.target == nsr_core::AutomationTarget::Volume)
+            .map(|l| l.points.len())
+            .unwrap_or(0);
+        let pan_pts = track
+            .automation
+            .lanes
+            .iter()
+            .find(|l| l.target == nsr_core::AutomationTarget::Pan)
+            .map(|l| l.points.len())
+            .unwrap_or(0);
         ui.label(
-            RichText::new(
-                "Lane recording for volume / pan / dials lands next — Arm a clip and tweak dials to sketch automation later.",
-            )
-            .small()
-            .weak(),
+            RichText::new(format!("Volume points: {vol_pts} · Pan points: {pan_pts}"))
+                .small()
+                .weak(),
         );
+        if ui.small_button("Clear volume lane").clicked() {
+            track
+                .automation
+                .lane_mut(nsr_core::AutomationTarget::Volume)
+                .clear();
+        }
+        if ui.small_button("Clear pan lane").clicked() {
+            track
+                .automation
+                .lane_mut(nsr_core::AutomationTarget::Pan)
+                .clear();
+        }
+    });
+
+    ui.add_space(6.0);
+    ui.collapsing("Sends", |ui| {
         ui.label(
-            RichText::new("Returns: add a Return track from the browser panel for send-style routing stubs.")
+            RichText::new("Send levels also appear on the Levels strip. Add Return tracks to route FX.")
                 .small()
                 .weak(),
         );

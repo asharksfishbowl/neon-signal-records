@@ -5,8 +5,8 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use crate::{
-    FxSlotSync, LivePlay, MeterLevels, Mixer, RecordBuffer, SampledPiano, SessionSequencer,
-    TrackFxBank, TransportClock,
+    AudioClipPlayer, FxSlotSync, LivePlay, MeterLevels, Mixer, RecordBuffer, SampledPiano,
+    SessionSequencer, TrackFxBank, TransportClock,
 };
 
 #[derive(Debug, Error)]
@@ -46,6 +46,12 @@ pub struct EngineShared {
     pub track_scratch: Vec<f32>,
     /// Per-track device-rack FX (synced from UI).
     pub track_fx: TrackFxBank,
+    /// Audio-clip voices (WAV + warp).
+    pub audio_clips: AudioClipPlayer,
+    /// Post-fader send matrix: per source track → `(return_index, amount)`.
+    pub send_matrix: Vec<Vec<(usize, f32)>>,
+    /// Return track indices (FX after sends).
+    pub return_indices: Vec<usize>,
 }
 
 impl EngineShared {
@@ -63,6 +69,9 @@ impl EngineShared {
             sf_meter_track: 0,
             track_scratch: vec![0.0; tracks],
             track_fx: TrackFxBank::new(tracks, sample_rate),
+            audio_clips: AudioClipPlayer::new(),
+            send_matrix: vec![Vec::new(); tracks],
+            return_indices: Vec::new(),
         }
     }
 }
@@ -449,9 +458,11 @@ impl AudioEngine {
         let EngineShared {
             sequencer,
             sampled_piano,
+            audio_clips,
             ..
         } = &mut *s;
         sequencer.stop_track(track, sampled_piano);
+        audio_clips.stop_track(track);
     }
 
     pub fn stop_all_clips(&self) {
@@ -461,11 +472,13 @@ impl AudioEngine {
             sampled_piano,
             live,
             clock,
+            audio_clips,
             ..
         } = &mut *s;
         sequencer.stop_all(sampled_piano);
         live.all_notes_off();
         sampled_piano.all_notes_off();
+        audio_clips.stop_all();
         clock.playing = false;
         clock.reset();
     }
@@ -600,6 +613,32 @@ impl AudioEngine {
     pub fn sync_track_fx(&self, racks: &[Vec<FxSlotSync>]) {
         let mut s = self.shared.lock();
         s.track_fx.sync(racks);
+    }
+
+    /// Sync send matrix + return track indices for the mixer.
+    pub fn sync_sends(&self, matrix: Vec<Vec<(usize, f32)>>, returns: Vec<usize>) {
+        let mut s = self.shared.lock();
+        s.send_matrix = matrix;
+        s.return_indices = returns;
+    }
+
+    /// Launch a warped audio clip on a track.
+    pub fn launch_audio_clip(
+        &self,
+        track: usize,
+        samples: Vec<f32>,
+        file_sr: f32,
+        rate: f32,
+        length_beats: f32,
+        gain: f32,
+    ) {
+        let mut s = self.shared.lock();
+        s.audio_clips
+            .launch(track, samples, file_sr, rate, length_beats, gain);
+    }
+
+    pub fn stop_audio_track(&self, track: usize) {
+        self.shared.lock().audio_clips.stop_track(track);
     }
 
     /// Push instrument dials (attack / hardness / …) into the sampled piano.
@@ -781,11 +820,19 @@ where
                         track_scratch,
                         sf_meter_track,
                         track_fx,
+                        audio_clips,
+                        send_matrix,
+                        return_indices,
+                        clock,
                         ..
                     } = &mut *state;
 
+                    let tempo = clock.tempo_bpm;
+                    let sr = clock.sample_rate;
+
                     sequencer.process_tracks(beat, &mut scratch, sampled_piano);
                     live.mix_into(&mut scratch);
+                    audio_clips.mix_into(&mut scratch, tempo, sr);
 
                     // Route SF piano into the owning track so volume / mute / pan / master apply.
                     let sf = sampled_piano.process_mono();
@@ -796,8 +843,18 @@ where
                     }
                     scratch[ti] += sf;
 
-                    // Device Rack FX per track (before mixer faders).
-                    track_fx.process_tracks(&mut scratch);
+                    // FX on sources, then sends into returns, then FX on returns.
+                    let returns = return_indices.clone();
+                    if returns.is_empty() {
+                        track_fx.process_tracks(&mut scratch);
+                    } else {
+                        let n = scratch.len();
+                        let source_idxs: Vec<usize> =
+                            (0..n).filter(|i| !returns.contains(i)).collect();
+                        track_fx.process_indices(&mut scratch, &source_idxs);
+                        mixer.apply_sends(&mut scratch, send_matrix);
+                        track_fx.process_indices(&mut scratch, &returns);
+                    }
 
                     let (out_l, out_r) = mixer.mix_mono(&mut scratch);
                     *track_scratch = scratch;

@@ -112,6 +112,36 @@ impl Mixer {
         (out_l, out_r)
     }
 
+    /// Apply post-fader sends into return buses, then return summed scratch.
+    ///
+    /// `sends[src]` is a list of `(return_track_index, amount 0..1)`.
+    /// Source samples are taken pre-mute (muted sources still don't send).
+    pub fn apply_sends(&self, scratch: &mut [f32], sends: &[Vec<(usize, f32)>]) {
+        if sends.is_empty() {
+            return;
+        }
+        let mut buses = vec![0.0f32; scratch.len()];
+        for (src, routes) in sends.iter().enumerate() {
+            if src >= scratch.len() {
+                break;
+            }
+            if self.channel_muted.get(src).copied().unwrap_or(false) {
+                continue;
+            }
+            let dry = scratch[src] * self.channel_gains.get(src).copied().unwrap_or(0.8);
+            for &(ret, amt) in routes {
+                if ret < buses.len() && amt > 0.0001 {
+                    buses[ret] += dry * amt.clamp(0.0, 1.0);
+                }
+            }
+        }
+        for (i, b) in buses.into_iter().enumerate() {
+            if b.abs() > 1e-8 {
+                scratch[i] += b;
+            }
+        }
+    }
+
     /// Copy current peaks for the UI, then apply release ballistics.
     pub fn snapshot_meters(&mut self, release: f32) -> MeterLevels {
         let tracks = self.channel_peaks.clone();

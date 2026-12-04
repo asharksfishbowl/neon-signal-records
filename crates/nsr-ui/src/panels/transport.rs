@@ -55,8 +55,10 @@ pub fn draw_transport(ui: &mut Ui, project: &mut Project) -> TransportAction {
 
             ui.separator();
 
-            ui.checkbox(&mut project.record_to_arrangement, "Arr")
+            ui.checkbox(&mut project.record_to_arrangement, "Rec→Arr")
                 .on_hover_text("Record Session launches onto the Arrangement timeline");
+            ui.checkbox(&mut project.arrangement_play, "Arr Play")
+                .on_hover_text("Follow Arrangement timeline regions while playing");
 
             ui.separator();
 

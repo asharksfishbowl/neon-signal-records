@@ -87,6 +87,33 @@ pub fn draw_levels(
                         }
                     }
                 }
+
+                // Send knobs toward each Return track.
+                let returns = project.return_track_indices();
+                if !returns.is_empty()
+                    && project.tracks[i].kind != nsr_core::TrackKind::Return
+                    && project.tracks[i].kind != nsr_core::TrackKind::Group
+                {
+                    project.sync_send_slots();
+                    let ret_names: Vec<String> = returns
+                        .iter()
+                        .filter_map(|&ri| project.tracks.get(ri).map(|t| t.name.clone()))
+                        .collect();
+                    let track = &mut project.tracks[i];
+                    for (si, name) in ret_names.iter().enumerate() {
+                        if let Some(send) = track.sends.get_mut(si) {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(format!("→{name}")).small().weak());
+                                ui.add(
+                                    egui::DragValue::new(send)
+                                        .speed(0.01)
+                                        .range(0.0..=1.0)
+                                        .fixed_decimals(2),
+                                );
+                            });
+                        }
+                    }
+                }
             });
             ui.separator();
         }

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{Clip, InstrumentId, PluginSlot};
+use crate::{Clip, InstrumentId, PluginSlot, TrackAutomation};
 
 /// Unique track identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -25,6 +25,8 @@ pub enum TrackKind {
     Audio,
     Return,
     Master,
+    /// Folder / group — mute & solo cascade to `child_indices`.
+    Group,
 }
 
 /// Ableton-style instrument / mixer macros on a track.
@@ -98,6 +100,18 @@ pub struct Track {
     /// Mixer + instrument dials (pan, attack, hardness, …).
     #[serde(default)]
     pub controls: TrackControls,
+    /// Send amounts toward each Return track (indexed by return-slot order).
+    #[serde(default)]
+    pub sends: Vec<f32>,
+    /// Volume / pan automation.
+    #[serde(default)]
+    pub automation: TrackAutomation,
+    /// For Group tracks: indices of member tracks in the project.
+    #[serde(default)]
+    pub child_indices: Vec<usize>,
+    /// Optional parent group track index.
+    #[serde(default)]
+    pub group_parent: Option<usize>,
 }
 
 impl Track {
@@ -117,14 +131,31 @@ impl Track {
             solo: false,
             armed: false,
             controls: TrackControls::default(),
+            sends: Vec::new(),
+            automation: TrackAutomation::default(),
+            child_indices: Vec::new(),
+            group_parent: None,
         }
     }
 
-    /// Return / send stub — same clip grid, no default instrument.
+    /// Return / send bus — receives sends from other tracks.
     pub fn return_track(name: impl Into<String>, scenes: usize) -> Self {
         let mut t = Self::midi(name, scenes);
         t.kind = TrackKind::Return;
         t.volume = 0.7;
+        t
+    }
+
+    pub fn group(name: impl Into<String>, scenes: usize) -> Self {
+        let mut t = Self::midi(name, scenes);
+        t.kind = TrackKind::Group;
+        t.volume = 1.0;
+        t
+    }
+
+    pub fn audio_track(name: impl Into<String>, scenes: usize) -> Self {
+        let mut t = Self::midi(name, scenes);
+        t.kind = TrackKind::Audio;
         t
     }
 
@@ -134,5 +165,13 @@ impl Track {
 
     pub fn clip(&self, scene_index: usize) -> Option<&Clip> {
         self.clips.get(scene_index)
+    }
+
+    pub fn is_return(&self) -> bool {
+        self.kind == TrackKind::Return
+    }
+
+    pub fn is_group(&self) -> bool {
+        self.kind == TrackKind::Group
     }
 }

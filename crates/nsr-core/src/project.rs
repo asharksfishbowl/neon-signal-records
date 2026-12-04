@@ -84,6 +84,9 @@ pub struct Project {
     /// Bars of count-in before Session MIDI record accepts notes (0 = immediate).
     #[serde(default = "default_count_in")]
     pub count_in_bars: u8,
+    /// When true, Play follows Arrangement timeline regions instead of Session grid.
+    #[serde(default)]
+    pub arrangement_play: bool,
 }
 
 fn default_count_in() -> u8 {
@@ -308,7 +311,7 @@ impl Project {
             [0xd0, 0x88, 0x40],
         );
 
-        Self {
+        let mut out = Self {
             name: "Neon Signal Demo".into(),
             tempo_bpm: DEFAULT_TEMPO_BPM,
             transport: TransportState::Stopped,
@@ -326,7 +329,10 @@ impl Project {
             launch_quantize: LaunchQuantize::Beat,
             record_to_arrangement: false,
             count_in_bars: 1,
-        }
+            arrangement_play: false,
+        };
+        out.sync_send_slots();
+        out
     }
 
     pub fn play(&mut self) {
@@ -434,10 +440,11 @@ impl Project {
             track.clips.push(Clip::empty(format!("Slot {}", i + 1)));
         }
         self.tracks.push(track);
+        self.sync_send_slots();
         self.tracks.len() - 1
     }
 
-    /// Add a Return track stub (send-style routing placeholder).
+    /// Add a Return track for send-style routing.
     pub fn add_return_track(&mut self, name: impl Into<String>) -> usize {
         let scenes = self.scenes.len().max(1);
         let mut track = Track::return_track(name, scenes);
@@ -446,7 +453,89 @@ impl Project {
             track.clips.push(Clip::empty(format!("Slot {}", i + 1)));
         }
         self.tracks.push(track);
+        self.sync_send_slots();
         self.tracks.len() - 1
+    }
+
+    pub fn add_group_track(&mut self, name: impl Into<String>, children: &[usize]) -> usize {
+        let scenes = self.scenes.len().max(1);
+        let mut track = Track::group(name, scenes);
+        track.child_indices = children.to_vec();
+        self.tracks.push(track);
+        let g = self.tracks.len() - 1;
+        for &c in children {
+            if let Some(t) = self.tracks.get_mut(c) {
+                t.group_parent = Some(g);
+            }
+        }
+        g
+    }
+
+    pub fn add_audio_track(&mut self, name: impl Into<String>) -> usize {
+        let scenes = self.scenes.len().max(1);
+        let mut track = Track::audio_track(name, scenes);
+        while track.clips.len() < self.scenes.len() {
+            let i = track.clips.len();
+            track.clips.push(Clip::empty(format!("Slot {}", i + 1)));
+        }
+        self.tracks.push(track);
+        self.sync_send_slots();
+        self.tracks.len() - 1
+    }
+
+    /// Keep every non-return track's `sends` length = number of return tracks.
+    pub fn sync_send_slots(&mut self) {
+        let n_returns = self
+            .tracks
+            .iter()
+            .filter(|t| t.kind == crate::TrackKind::Return)
+            .count();
+        for t in &mut self.tracks {
+            if t.kind == crate::TrackKind::Return || t.kind == crate::TrackKind::Group {
+                t.sends.clear();
+                continue;
+            }
+            while t.sends.len() < n_returns {
+                t.sends.push(0.0);
+            }
+            t.sends.truncate(n_returns);
+        }
+    }
+
+    /// Indices of Return tracks in order (send slot 0 → first return, …).
+    pub fn return_track_indices(&self) -> Vec<usize> {
+        self.tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.kind == crate::TrackKind::Return)
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Effective mute including group parent mute + solo logic.
+    pub fn effective_mute(&self, track: usize) -> bool {
+        let Some(t) = self.tracks.get(track) else {
+            return true;
+        };
+        if t.muted {
+            return true;
+        }
+        if let Some(g) = t.group_parent {
+            if self.tracks.get(g).map(|p| p.muted).unwrap_or(false) {
+                return true;
+            }
+        }
+        let any_solo = self.tracks.iter().any(|x| x.solo);
+        if any_solo && !t.solo {
+            // Solo on a group solos its children.
+            if let Some(g) = t.group_parent {
+                if self.tracks.get(g).map(|p| p.solo).unwrap_or(false) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        false
     }
 
     pub fn remove_track(&mut self, index: usize) -> Result<(), ProjectError> {

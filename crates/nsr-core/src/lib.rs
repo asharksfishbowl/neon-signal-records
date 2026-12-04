@@ -4,6 +4,7 @@
 //! Session View DAW starter.
 
 mod arrangement;
+mod automation;
 mod clip;
 mod instrument;
 mod plugin;
@@ -12,6 +13,7 @@ mod scene;
 mod track;
 
 pub use arrangement::{Arrangement, ArrangementRegion};
+pub use automation::{AutomationLane, AutomationPoint, AutomationTarget, TrackAutomation};
 pub use clip::{Clip, ClipId, ClipKind, FollowAction};
 pub use instrument::{InstrumentId, InstrumentKind, InstrumentPreset};
 pub use plugin::{PluginDescriptor, PluginId, PluginSlot};

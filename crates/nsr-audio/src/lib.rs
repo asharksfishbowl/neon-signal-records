@@ -3,6 +3,7 @@
 //! Clock, mixer, record buffer, and preset instrument stubs (sine / saw).
 //! Uses `cpal` for output when a device is available; otherwise runs in silent stub mode.
 
+mod audio_clip;
 mod clock;
 mod engine;
 mod instruments;
@@ -15,6 +16,8 @@ mod section;
 mod sequencer;
 mod sf_piano;
 mod track_fx;
+
+pub use audio_clip::{load_wav_mono, AudioClipPlayer};
 
 pub use clock::TransportClock;
 pub use engine::{

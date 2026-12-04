@@ -122,4 +122,13 @@ impl TrackFxBank {
             }
         }
     }
+
+    pub fn process_indices(&mut self, samples: &mut [f32], indices: &[usize]) {
+        self.ensure_tracks(samples.len());
+        for &i in indices {
+            if let (Some(s), Some(rack)) = (samples.get_mut(i), self.racks.get_mut(i)) {
+                *s = rack.process_sample(*s);
+            }
+        }
+    }
 }

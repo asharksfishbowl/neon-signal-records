@@ -71,4 +71,35 @@ impl Arrangement {
             color,
         });
     }
+
+    /// Active region on a track at `beat`, if any (loops within `length_beats`).
+    pub fn region_at(&self, track: usize, beat: f64) -> Option<&ArrangementRegion> {
+        let len = self.length_beats.max(1.0) as f64;
+        let b = beat.rem_euclid(len) as f32;
+        self.regions.iter().find(|r| {
+            r.track == track && b >= r.start_beats && b < r.end_beats()
+        })
+    }
+
+    pub fn remove_region(&mut self, index: usize) -> Option<ArrangementRegion> {
+        if index < self.regions.len() {
+            Some(self.regions.remove(index))
+        } else {
+            None
+        }
+    }
+
+    pub fn nudge_region(&mut self, index: usize, delta_beats: f32) {
+        if let Some(r) = self.regions.get_mut(index) {
+            r.start_beats = (r.start_beats + delta_beats).max(0.0);
+            self.length_beats = self.length_beats.max(r.end_beats() + 8.0);
+        }
+    }
+
+    pub fn set_region_length(&mut self, index: usize, length_beats: f32) {
+        if let Some(r) = self.regions.get_mut(index) {
+            r.length_beats = length_beats.max(0.25);
+            self.length_beats = self.length_beats.max(r.end_beats() + 8.0);
+        }
+    }
 }
