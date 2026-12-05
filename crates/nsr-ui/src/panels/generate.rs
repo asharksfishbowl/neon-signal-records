@@ -3,6 +3,7 @@
 use egui::{RichText, Ui};
 use nsr_core::{InstrumentId, Project};
 
+use super::generate_styles::{GenerateStyle, GrooveFamily};
 use super::icons::{icon_button, icon_only_button, IconKind};
 use crate::theme::{BRAND_PURPLE_EGUI, NEON_CYAN, NEON_MAGENTA};
 
@@ -39,45 +40,6 @@ impl TrackRole {
 
     fn all() -> [Self; 4] {
         [Self::Melody, Self::Harmony, Self::Bass, Self::Drums]
-    }
-}
-
-/// Arrangement / groove flavor — steers drums + density.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum GenerateStyle {
-    #[default]
-    Synthwave,
-    House,
-    HipHop,
-    Rock,
-    Ambient,
-    Jazz,
-    Chaos,
-}
-
-impl GenerateStyle {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Synthwave => "Synthwave",
-            Self::House => "House",
-            Self::HipHop => "Hip-Hop",
-            Self::Rock => "Rock",
-            Self::Ambient => "Ambient",
-            Self::Jazz => "Jazz",
-            Self::Chaos => "Breaks",
-        }
-    }
-
-    fn all() -> [Self; 7] {
-        [
-            Self::Synthwave,
-            Self::House,
-            Self::HipHop,
-            Self::Rock,
-            Self::Ambient,
-            Self::Jazz,
-            Self::Chaos,
-        ]
     }
 }
 
@@ -372,8 +334,10 @@ pub struct GenerateState {
     pub seed: u32,
     /// Role for the focused track (melody / harmony / bass / drums).
     pub role: TrackRole,
-    /// Groove / arrangement style.
+    /// Groove / arrangement style (world + era catalog).
     pub style: GenerateStyle,
+    /// Filter text for the style dropdown.
+    pub style_filter: String,
 }
 
 impl Default for GenerateState {
@@ -384,8 +348,8 @@ impl Default for GenerateState {
             root: 9, // A
             scale: ScaleKind::Minor,
             chord_count: 4,
-            steps_per_chord: 8,
-            length_beats: 8.0,
+            steps_per_chord: GenerateStyle::default().default_steps(),
+            length_beats: GenerateStyle::default().default_length_beats(),
             pattern: ArpPattern::Mix,
             rhythm: RhythmFeel::Syncopated,
             octave: 3,
@@ -394,7 +358,8 @@ impl Default for GenerateState {
             wildness: 0.28,
             seed: fresh_seed(),
             role: TrackRole::Melody,
-            style: GenerateStyle::HipHop,
+            style: GenerateStyle::default(),
+            style_filter: String::new(),
         }
     }
 }
@@ -625,12 +590,112 @@ fn draw_role_style_row(ui: &mut Ui, state: &mut GenerateState) {
             ui.selectable_value(&mut state.role, r, r.label());
         }
     });
-    ui.horizontal_wrapped(|ui| {
+    draw_style_dropdown(ui, state);
+}
+
+fn apply_style_timing_defaults(state: &mut GenerateState) {
+    state.steps_per_chord = state.style.default_steps();
+    state.length_beats = state.style.default_length_beats();
+    state.rhythm = match state.style.family().default_rhythm_label() {
+        "Swing" => RhythmFeel::Syncopated,
+        "Straight" => RhythmFeel::Straight,
+        "Sparse" => RhythmFeel::Sparse,
+        "Dense" => RhythmFeel::Dense,
+        _ => RhythmFeel::Syncopated,
+    };
+    // Two-bar clave / afrobeat need at least two scenes so bar 1 ≠ bar 2.
+    if matches!(
+        state.style.family(),
+        GrooveFamily::Clave32 | GrooveFamily::Clave23 | GrooveFamily::Afrobeat | GrooveFamily::Powwow
+    ) {
+        state.chord_count = state.chord_count.max(2);
+    }
+}
+
+fn draw_style_dropdown(ui: &mut Ui, state: &mut GenerateState) {
+    ui.horizontal(|ui| {
         ui.label(RichText::new("Style").strong().color(NEON_CYAN));
-        for s in GenerateStyle::all() {
-            ui.selectable_value(&mut state.style, s, s.label());
-        }
+        let selected = format!(
+            "{} · {} · {:.0} BPM · {}st / {:.0}b",
+            state.style.region(),
+            state.style.label(),
+            state.style.bpm(),
+            state.steps_per_chord,
+            state.length_beats
+        );
+        egui::ComboBox::from_id_salt("gen_world_style")
+            .selected_text(selected)
+            .width(320.0)
+            .show_ui(ui, |ui| {
+                ui.set_min_width(320.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Filter").small());
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.style_filter)
+                            .desired_width(180.0)
+                            .hint_text("samba, maqsum, trap…"),
+                    );
+                });
+                ui.separator();
+                let filter = state.style_filter.to_lowercase();
+                let regions = GenerateStyle::regions();
+                let mut picked = None;
+                for region in regions {
+                    let styles: Vec<GenerateStyle> = GenerateStyle::all()
+                        .filter(|s| s.region() == region)
+                        .filter(|s| {
+                            filter.is_empty()
+                                || s.label().to_lowercase().contains(&filter)
+                                || s.region().to_lowercase().contains(&filter)
+                        })
+                        .collect();
+                    if styles.is_empty() {
+                        continue;
+                    }
+                    ui.label(
+                        RichText::new(region)
+                            .small()
+                            .strong()
+                            .color(BRAND_PURPLE_EGUI),
+                    );
+                    for s in styles {
+                        let row = format!(
+                            "{}  ({:.0} BPM · {}st / {:.0}b)",
+                            s.label(),
+                            s.bpm(),
+                            s.default_steps(),
+                            s.default_length_beats()
+                        );
+                        if ui
+                            .selectable_label(state.style == s, row)
+                            .on_hover_text(format!(
+                                "{} · {} · steps {} · {:.0} beats",
+                                s.region(),
+                                s.kit(),
+                                s.default_steps(),
+                                s.default_length_beats()
+                            ))
+                            .clicked()
+                        {
+                            picked = Some(s);
+                        }
+                    }
+                    ui.add_space(4.0);
+                }
+                if let Some(s) = picked {
+                    state.style = s;
+                    apply_style_timing_defaults(state);
+                }
+            });
     });
+    ui.label(
+        RichText::new(format!(
+            "{} styles — selecting one sets BPM defaults for steps & clip length (editable below)",
+            GenerateStyle::all().count()
+        ))
+        .small()
+        .weak(),
+    );
 }
 
 /// Floating collapsible Generate window (available from Session / Arrangement).
@@ -675,16 +740,24 @@ pub fn draw_generate_window(
                     ui.selectable_value(&mut state.root, i as u8, *name);
                 }
             });
-            ui.horizontal_wrapped(|ui| {
+            ui.horizontal(|ui| {
                 ui.label("Scale");
-                for s in [
-                    ScaleKind::Minor,
-                    ScaleKind::Major,
-                    ScaleKind::Dorian,
-                    ScaleKind::Mixolydian,
-                ] {
-                    ui.selectable_value(&mut state.scale, s, s.label());
-                }
+                egui::ComboBox::from_id_salt("gen_scale")
+                    .selected_text(state.scale.label())
+                    .width(140.0)
+                    .show_ui(ui, |ui| {
+                        for s in [
+                            ScaleKind::Minor,
+                            ScaleKind::Major,
+                            ScaleKind::Dorian,
+                            ScaleKind::Mixolydian,
+                            ScaleKind::Phrygian,
+                            ScaleKind::Lydian,
+                            ScaleKind::HarmonicMinor,
+                        ] {
+                            ui.selectable_value(&mut state.scale, s, s.label());
+                        }
+                    });
             });
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut state.mode, GenerateMode::Random, "Random");
@@ -699,14 +772,24 @@ pub fn draw_generate_window(
 
             if state.mode == GenerateMode::Preset {
                 ui.add_space(4.0);
-                for p in [
-                    GeneratePreset::AmFCG,
-                    GeneratePreset::NeonDrive,
-                    GeneratePreset::PopIVviIV,
-                    GeneratePreset::JazzTurnaround,
-                ] {
-                    ui.radio_value(&mut state.preset, p, p.label());
-                }
+                ui.horizontal(|ui| {
+                    ui.label("Chord preset");
+                    egui::ComboBox::from_id_salt("gen_chord_preset")
+                        .selected_text(state.preset.label())
+                        .width(220.0)
+                        .show_ui(ui, |ui| {
+                            for p in [
+                                GeneratePreset::AmFCG,
+                                GeneratePreset::DmBbFC,
+                                GeneratePreset::EmCGD,
+                                GeneratePreset::NeonDrive,
+                                GeneratePreset::PopIVviIV,
+                                GeneratePreset::JazzTurnaround,
+                            ] {
+                                ui.selectable_value(&mut state.preset, p, p.label());
+                            }
+                        });
+                });
             }
 
             let track_name = project
@@ -1097,8 +1180,10 @@ fn role_octave(role: TrackRole, base: u8) -> u8 {
 fn role_pattern(role: TrackRole, state: &GenerateState) -> ArpPattern {
     match role {
         TrackRole::Melody => state.pattern,
-        TrackRole::Harmony => match state.style {
-            GenerateStyle::Ambient | GenerateStyle::Jazz => ArpPattern::Broken,
+        TrackRole::Harmony => match state.style.family() {
+            GrooveFamily::Ambient | GrooveFamily::JazzSwing | GrooveFamily::Bossa => {
+                ArpPattern::Broken
+            }
             _ => ArpPattern::Alberti,
         },
         TrackRole::Bass => ArpPattern::Broken,
@@ -1153,200 +1238,8 @@ pub fn auto_role_for_track(project: &Project, track: usize) -> TrackRole {
     }
 }
 
-/// GM drum map (FluidR3 / General MIDI percussion).
-const KICK: u8 = 36;
-const SIDE_STICK: u8 = 37;
-const SNARE: u8 = 38;
-const CLAP: u8 = 39;
-const TOM_L: u8 = 45;
-const TOM_M: u8 = 47;
-const TOM_H: u8 = 50;
-const HAT_C: u8 = 42;
-const HAT_P: u8 = 44; // pedal
-const HAT_O: u8 = 46;
-const CRASH: u8 = 49;
-const RIDE: u8 = 51;
-const RIDE_BELL: u8 = 53;
-
-fn push_hit(step: &mut Vec<u8>, note: u8) {
-    if note != 0 && !step.contains(&note) {
-        step.push(note);
-    }
-}
-
-/// Build a musical 16-step (2-bar / 8th-note) groove, then resample to `steps`.
-/// Keeps kick/snare pocket intact — wildness only adds light hats / pickups, never shreds the beat.
-fn render_drums(steps: usize, style: GenerateStyle, seed: &mut u32, wild: f32) -> Vec<Vec<u8>> {
-    if steps == 0 {
-        return Vec::new();
-    }
-    let groove = groove_16(style, seed, wild.clamp(0.0, 1.0));
-    resample_groove(&groove, steps)
-}
-
-/// Classic pocket templates on a 16-slot 8th-note grid (2 bars of 4/4).
-fn groove_16(style: GenerateStyle, seed: &mut u32, wild: f32) -> [Vec<u8>; 16] {
-    let mut g: [Vec<u8>; 16] = std::array::from_fn(|_| Vec::new());
-
-    // Pick a kick skeleton per style (boom-bap / four-on-floor / rock).
-    let kicks: &[usize] = match style {
-        // Boom-bap / boats-n-cats: boom on 1, cats (snare) on 2 & 4.
-        GenerateStyle::HipHop => match rng_usize(seed, 4) {
-            0 => &[0, 8, 10],           // boom … boom-cat lead-in
-            1 => &[0, 6, 8],            // boom, syncopated & boom
-            2 => &[0, 3, 8],            // boom, late 16th, boom
-            _ => &[0, 8],               // straight boom / boom
-        },
-        GenerateStyle::House | GenerateStyle::Synthwave => {
-            // Four-on-floor (every quarter).
-            &[0, 2, 4, 6, 8, 10, 12, 14]
-        }
-        GenerateStyle::Rock => match rng_usize(seed, 3) {
-            0 => &[0, 4, 8, 12],        // kick on quarters of bar 1/2 beat 1&3
-            1 => &[0, 4, 8, 11, 12],    // + pickup into bar 2
-            _ => &[0, 4, 7, 8, 12],
-        },
-        GenerateStyle::Ambient => &[0, 8],
-        GenerateStyle::Jazz => &[0, 10],
-        GenerateStyle::Chaos => match rng_usize(seed, 3) {
-            // Amen-ish / breakbeat — still patterned, not random soup.
-            0 => &[0, 2, 7, 8, 10],
-            1 => &[0, 3, 6, 8, 11],
-            _ => &[0, 2, 5, 8, 10, 13],
-        },
-    };
-
-    for &i in kicks {
-        push_hit(&mut g[i], KICK);
-    }
-
-    // Snare / clap backbeat — “cats” on 2 and 4 of each bar (slots 4, 12).
-    let snares: &[usize] = match style {
-        GenerateStyle::Ambient => &[8],
-        GenerateStyle::Jazz => &[4, 12],
-        GenerateStyle::Chaos => match rng_usize(seed, 2) {
-            0 => &[4, 7, 12],
-            _ => &[4, 12, 14],
-        },
-        _ => &[4, 12],
-    };
-    for &i in snares {
-        let hit = match style {
-            GenerateStyle::House if rng_f32(seed) < 0.55 => CLAP,
-            GenerateStyle::HipHop if rng_f32(seed) < 0.2 => CLAP,
-            GenerateStyle::Jazz if rng_f32(seed) < 0.45 => SIDE_STICK,
-            _ => SNARE,
-        };
-        push_hit(&mut g[i], hit);
-    }
-
-    // Hats / ride — steady grid, not random spray.
-    match style {
-        GenerateStyle::House | GenerateStyle::Synthwave => {
-            for i in 0..16 {
-                if i % 2 == 0 {
-                    push_hit(&mut g[i], HAT_C);
-                } else if style == GenerateStyle::Synthwave && (i == 7 || i == 15) {
-                    push_hit(&mut g[i], HAT_O);
-                } else if wild > 0.4 {
-                    push_hit(&mut g[i], HAT_C);
-                }
-            }
-        }
-        GenerateStyle::HipHop => {
-            // Straight 8ths — the pocket under boom-bap.
-            for i in 0..16 {
-                push_hit(&mut g[i], HAT_C);
-            }
-            if wild > 0.35 && rng_f32(seed) < 0.5 {
-                push_hit(&mut g[15], HAT_O);
-            }
-        }
-        GenerateStyle::Rock => {
-            for i in 0..16 {
-                push_hit(&mut g[i], HAT_C);
-            }
-            if rng_f32(seed) < 0.4 {
-                push_hit(&mut g[0], CRASH);
-            }
-        }
-        GenerateStyle::Ambient => {
-            for i in [0, 4, 8, 12] {
-                push_hit(&mut g[i], HAT_O);
-            }
-            if rng_f32(seed) < 0.4 {
-                push_hit(&mut g[6], RIDE);
-            }
-        }
-        GenerateStyle::Jazz => {
-            for i in [0, 3, 6, 8, 11, 14] {
-                push_hit(&mut g[i], RIDE);
-            }
-            if rng_f32(seed) < 0.5 {
-                push_hit(&mut g[4], RIDE_BELL);
-            }
-            if rng_f32(seed) < 0.35 {
-                push_hit(&mut g[12], HAT_P);
-            }
-        }
-        GenerateStyle::Chaos => {
-            for i in 0..16 {
-                if i % 2 == 0 {
-                    push_hit(&mut g[i], HAT_C);
-                }
-            }
-            // Controlled fill at end of phrase — not mid-pocket chaos.
-            if rng_f32(seed) < 0.55 + wild * 0.3 {
-                push_hit(&mut g[13], TOM_L);
-                push_hit(&mut g[14], TOM_M);
-                push_hit(&mut g[15], TOM_H);
-            }
-        }
-    }
-
-    // Mild wildness: ghost hats / kick pickups only — never delete snare backbeats.
-    if wild > 0.2 {
-        for i in 0..16 {
-            let is_backbeat = i == 4 || i == 12;
-            if is_backbeat {
-                continue;
-            }
-            if rng_f32(seed) < wild * 0.12 {
-                push_hit(&mut g[i], HAT_C);
-            }
-            // Occasional kick pickup before a downbeat.
-            if matches!(i, 7 | 15) && rng_f32(seed) < wild * 0.25 {
-                push_hit(&mut g[i], KICK);
-            }
-        }
-    }
-
-    g
-}
-
-fn resample_groove(groove: &[Vec<u8>; 16], steps: usize) -> Vec<Vec<u8>> {
-    (0..steps)
-        .map(|i| {
-            let src = if steps == 16 {
-                i
-            } else {
-                // Map evenly across the 16-slot pocket.
-                ((i as f32 + 0.5) * 16.0 / steps as f32).floor() as usize % 16
-            };
-            groove[src].clone()
-        })
-        .collect()
-}
-
 fn prefer_drum_kit(project: &Project, style: GenerateStyle) -> Option<InstrumentId> {
-    let want = match style {
-        GenerateStyle::House | GenerateStyle::Synthwave => "Electronic Kit",
-        GenerateStyle::HipHop => "Analog 808 Kit",
-        GenerateStyle::Rock => "Power Kit",
-        GenerateStyle::Ambient => "Room Kit",
-        GenerateStyle::Jazz => "Jazz Kit",
-        GenerateStyle::Chaos => "Standard Kit",
-    };
+    let want = style.kit();
     project
         .instruments
         .iter()
@@ -1370,16 +1263,16 @@ fn render_harmony(
     if tones.is_empty() {
         return vec![0; steps];
     }
-    let hold = match style {
-        GenerateStyle::Ambient => 4,
-        GenerateStyle::Jazz => 2,
-        GenerateStyle::Chaos => 1,
-        _ => 2,
+    // Hold in 16th-note units (longer pads for ambient / jazz).
+    let hold = match style.family() {
+        GrooveFamily::Ambient | GrooveFamily::Waltz => 8,
+        GrooveFamily::JazzSwing | GrooveFamily::Bossa | GrooveFamily::Blues => 4,
+        GrooveFamily::Breakbeat | GrooveFamily::DnB | GrooveFamily::Trap => 2,
+        _ => 4,
     };
     (0..steps)
         .map(|i| {
             if i % hold != 0 && rng_f32(seed) > wild * 0.35 {
-                // sustain previous by repeating (step sequencer = re-trigger; still ok)
                 tones[(i / hold) % tones.len()]
             } else {
                 let mut n = tones[rng_usize(seed, tones.len().min(3).max(1))];
@@ -1404,58 +1297,131 @@ fn render_bass(
     }
     let root = tones[0];
     let fifth = tones.get(2).copied().unwrap_or(root.saturating_add(7));
+    let family = style.family();
+    // Map any step count onto a 16th-note bar: quarters = 0,4,8,12.
     (0..steps)
         .map(|i| {
-            let beat = i % 4;
-            let mut note = match style {
-                GenerateStyle::House | GenerateStyle::Synthwave => {
-                    if beat == 0 {
+            let s = if steps == 16 {
+                i
+            } else {
+                ((i as f32 + 0.5) * 16.0 / steps as f32).floor() as usize % 16
+            };
+            let on_1 = s == 0;
+            let on_2 = s == 4;
+            let on_3 = s == 8;
+            let on_4 = s == 12;
+            let mut note = match family {
+                GrooveFamily::FourOnFloor
+                | GrooveFamily::Disco
+                | GrooveFamily::Trance
+                | GrooveFamily::Techno => {
+                    if on_1 || on_3 {
                         root
-                    } else if beat == 2 {
+                    } else if on_2 || on_4 {
+                        if rng_f32(seed) < 0.4 {
+                            fifth
+                        } else {
+                            root
+                        }
+                    } else {
+                        0
+                    }
+                }
+                GrooveFamily::BoomBap | GrooveFamily::Funk => {
+                    if on_1 || on_3 {
                         root
-                    } else if rng_f32(seed) < 0.35 {
+                    } else if s == 10 || s == 14 {
                         fifth
                     } else {
                         0
                     }
                 }
-                GenerateStyle::HipHop => {
-                    if beat == 0 || beat == 2 {
+                GrooveFamily::Trap => {
+                    if on_1 || s == 7 || on_4 {
                         root
-                    } else if beat == 3 && rng_f32(seed) < 0.5 {
+                    } else if on_3 {
                         fifth
                     } else {
                         0
                     }
                 }
-                GenerateStyle::Rock => {
-                    if beat == 0 || beat == 2 {
-                        root
-                    } else {
-                        root
-                    }
-                }
-                GenerateStyle::Ambient => {
-                    if i % 4 == 0 {
+                GrooveFamily::Rock | GrooveFamily::Metal | GrooveFamily::Country => {
+                    if on_1 || on_2 || on_3 || on_4 {
                         root
                     } else {
                         0
                     }
                 }
-                GenerateStyle::Jazz => {
-                    if beat == 0 {
+                GrooveFamily::Ambient => {
+                    if on_1 {
                         root
-                    } else if beat == 2 {
+                    } else {
+                        0
+                    }
+                }
+                GrooveFamily::JazzSwing | GrooveFamily::Bossa | GrooveFamily::Blues => {
+                    if on_1 {
+                        root
+                    } else if on_3 {
                         fifth
-                    } else if rng_f32(seed) < 0.4 {
-                        tones[rng_usize(seed, tones.len())]
+                    } else if on_2 || on_4 {
+                        if rng_f32(seed) < 0.45 {
+                            tones[rng_usize(seed, tones.len())]
+                        } else {
+                            0
+                        }
                     } else {
                         0
                     }
                 }
-                GenerateStyle::Chaos => {
-                    if rng_f32(seed) < 0.55 {
-                        tones[rng_usize(seed, tones.len())]
+                GrooveFamily::OneDrop => {
+                    // Emphasize beat 3 with the drums.
+                    if on_3 {
+                        root
+                    } else if on_1 {
+                        0
+                    } else if on_4 && rng_f32(seed) < 0.35 {
+                        fifth
+                    } else {
+                        0
+                    }
+                }
+                GrooveFamily::Ska => {
+                    if on_1 || on_3 {
+                        root
+                    } else {
+                        0
+                    }
+                }
+                GrooveFamily::Clave32 | GrooveFamily::Clave23 | GrooveFamily::Afrobeat => {
+                    if on_1 || s == 6 || on_3 {
+                        root
+                    } else if on_4 {
+                        fifth
+                    } else {
+                        0
+                    }
+                }
+                GrooveFamily::Breakbeat | GrooveFamily::DnB | GrooveFamily::Aksak7 => {
+                    if matches!(s, 0 | 6 | 8 | 10 | 14) {
+                        if rng_f32(seed) < 0.7 {
+                            tones[rng_usize(seed, tones.len())]
+                        } else {
+                            0
+                        }
+                    } else {
+                        0
+                    }
+                }
+                _ => {
+                    if on_1 || on_3 {
+                        root
+                    } else if on_2 || on_4 {
+                        if rng_f32(seed) < 0.35 {
+                            fifth
+                        } else {
+                            0
+                        }
                     } else {
                         0
                     }
@@ -1491,6 +1457,12 @@ fn apply_generate_with_role(
     let progression = build_progression(state);
     let chord_count = progression.len().max(1);
     ensure_scenes(project, chord_count);
+
+    // Nudge project tempo toward the style's home BPM.
+    let target_bpm = state.style.bpm();
+    if (project.tempo_bpm - target_bpm).abs() > 0.5 {
+        project.set_tempo(target_bpm);
+    }
 
     // For drum roles, prefer a real FluidR3 kit matched to the style.
     if role == TrackRole::Drums {
@@ -1534,8 +1506,13 @@ fn apply_generate_with_role(
 
         if let Some(clip) = project.tracks[track].clips.get_mut(i) {
             if role == TrackRole::Drums {
-                let steps =
-                    render_drums(state.steps_per_chord, state.style, &mut seed, wild);
+                let steps = super::generate_grooves::render_drums(
+                    state.steps_per_chord,
+                    state.style,
+                    i,
+                    &mut seed,
+                    wild,
+                );
                 *clip = nsr_core::Clip::midi_poly(label, instrument, steps, color);
             } else {
                 let root = spec.resolve_root(state.root, state.scale, octave_base);

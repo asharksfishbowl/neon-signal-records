@@ -1634,12 +1634,18 @@ impl NeonSignalApp {
     fn run_generate_action(&mut self, action: GenerateAction) {
         if action.apply_all {
             match apply_generate_band(&mut self.project, &self.generate) {
-                Ok(msg) => self.status_message = msg,
+                Ok(msg) => {
+                    self.audio.set_tempo(self.project.tempo_bpm);
+                    self.status_message = msg;
+                }
                 Err(e) => self.status_message = format!("Generate band failed: {e}"),
             }
         } else if action.apply {
             match apply_generate(&mut self.project, self.selected_track, &self.generate) {
-                Ok(msg) => self.status_message = msg,
+                Ok(msg) => {
+                    self.audio.set_tempo(self.project.tempo_bpm);
+                    self.status_message = msg;
+                }
                 Err(e) => self.status_message = format!("Generate failed: {e}"),
             }
         }

@@ -3,6 +3,8 @@ mod browser;
 mod device_rack;
 mod dial;
 mod generate;
+mod generate_grooves;
+mod generate_styles;
 mod icons;
 mod levels;
 mod midi_editor;
