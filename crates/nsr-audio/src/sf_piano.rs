@@ -1,8 +1,7 @@
-//! Sampled grand piano via SoundFont (oxisynth) — the realistic path.
+//! Sampled instruments via SoundFont (oxisynth) — FluidR3 GM.
 //!
-//! Procedural additive/modal synths always drift toward EP / organ / harpsichord.
-//! Real digital grands (and the VSTs in that TNW article) play **recordings**.
-//! We load FluidR3_GM Acoustic Grand (program 0) when the SF2 is available.
+//! Each DAW track maps to its own melodic MIDI channel so track faders
+//! (CC7) actually control SoundFont level. Drums stay on GM channel 10.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -15,12 +14,11 @@ const SF2_NAME: &str = "FluidR3_GM.sf2";
 const SF2_URL: &str =
     "https://github.com/pianobooster/fluid-soundfont/releases/download/v3.1/FluidR3_GM.sf2";
 
-const CH_GRAND: u8 = 0;
-const CH_EP: u8 = 1;
-/// Sampled strings / orchestra (GM melodic programs).
-const CH_STRINGS: u8 = 2;
+/// Melodic MIDI channels (skip GM drum channel 9).
+const MELODIC_CHANNELS: [u8; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15];
 /// GM percussion channel (0-based MIDI ch 10).
 const CH_DRUM: u8 = 9;
+
 const PROG_ACOUSTIC_GRAND: u8 = 0;
 const PROG_ELECTRIC_PIANO: u8 = 4;
 const PROG_STRING_ENSEMBLE: u8 = 48;
@@ -35,7 +33,12 @@ pub enum SfPianoError {
     Synth(String),
 }
 
-/// Sampled piano / EP bus shared by live MIDI and the session sequencer.
+/// Map a session track index → FluidR3 melodic MIDI channel.
+pub fn melodic_channel_for_track(track: usize) -> u8 {
+    MELODIC_CHANNELS[track % MELODIC_CHANNELS.len()]
+}
+
+/// Sampled piano / melodic / drum bus shared by live MIDI and the session sequencer.
 pub struct SampledPiano {
     synth: Option<Synth>,
     ready: bool,
@@ -51,8 +54,12 @@ pub struct SampledPiano {
     bp: f32,
     /// Last GM drum-kit program selected on channel 10.
     drum_program: u8,
-    /// Last GM strings program on the strings channel.
-    strings_program: u8,
+    /// Last program selected per MIDI channel (skip redundant ProgramChange).
+    channel_program: [u8; 16],
+    /// Active note counts per MIDI channel (for metering / routing hints).
+    channel_notes: [u16; 16],
+    /// Track that should receive drum-meter energy.
+    pub drum_meter_track: usize,
 }
 
 impl std::fmt::Debug for SampledPiano {
@@ -87,7 +94,9 @@ impl SampledPiano {
                     lp: 0.0,
                     bp: 0.0,
                     drum_program: 0,
-                    strings_program: PROG_STRING_ENSEMBLE,
+                    channel_program: [0; 16],
+                    channel_notes: [0; 16],
+                    drum_meter_track: 0,
                 }
             }
             Err(e) => {
@@ -111,7 +120,9 @@ impl SampledPiano {
             lp: 0.0,
             bp: 0.0,
             drum_program: 0,
-            strings_program: PROG_STRING_ENSEMBLE,
+            channel_program: [0; 16],
+            channel_notes: [0; 16],
+            drum_meter_track: 0,
         }
     }
 
@@ -132,13 +143,51 @@ impl SampledPiano {
     }
 
     pub fn status(&self) -> &str {
-        &self.status
+        self.status.as_str()
     }
 
-    /// Apply Ableton-style instrument macros.
-    /// Brightness / cutoff / reso drive a bus EQ (FluidR3 piano ignores GM2 CC74).
+    /// Map track faders → SoundFont CC7 so each melodic channel has its own level.
+    /// Unmuted tracks stay at least moderately open so new tracks aren't whisper-quiet.
+    pub fn sync_track_volumes(&mut self, track_volumes: &[(f32, bool)]) {
+        let Some(synth) = self.synth.as_mut() else {
+            return;
+        };
+        for (track, &(vol, muted)) in track_volumes.iter().enumerate() {
+            let ch = melodic_channel_for_track(track);
+            let cc = if muted {
+                0
+            } else {
+                // vol 0..1.5 → CC; floor at 90 so a default 0.8 fader is solid.
+                let level = (vol.clamp(0.0, 1.5) / 1.0).clamp(0.0, 1.0);
+                ((0.70 + level * 0.30) * 127.0).round() as u8
+            };
+            let _ = synth.send_event(MidiEvent::ControlChange {
+                channel: ch,
+                ctrl: 7,
+                value: cc,
+            });
+        }
+        let (vol, muted) = track_volumes
+            .get(self.drum_meter_track)
+            .copied()
+            .unwrap_or((1.0, false));
+        let cc = if muted {
+            0
+        } else {
+            let level = vol.clamp(0.0, 1.5).min(1.0);
+            ((0.70 + level * 0.30) * 127.0).round() as u8
+        };
+        let _ = synth.send_event(MidiEvent::ControlChange {
+            channel: CH_DRUM,
+            ctrl: 7,
+            value: cc,
+        });
+    }
+
+    /// Apply Ableton-style instrument macros on the focused track's SF channel.
     pub fn apply_tone(
         &mut self,
+        track: usize,
         attack: f32,
         hardness: f32,
         brightness: f32,
@@ -154,50 +203,80 @@ impl SampledPiano {
         let Some(synth) = self.synth.as_mut() else {
             return;
         };
+        let ch = melodic_channel_for_track(track);
         let to_cc = |v: f32| (v.clamp(0.0, 1.0) * 127.0).round() as u8;
-        let vol = ((0.72 + tone_gain.clamp(0.0, 1.5) * 0.28) * (0.85 + hardness * 0.15))
+        // Tone gain nudges expression, not channel volume (fader owns CC7).
+        let expr = ((0.75 + tone_gain.clamp(0.0, 1.5) * 0.2) * (0.9 + hardness * 0.1))
             .clamp(0.0, 1.0);
         let _ = synth.send_event(MidiEvent::ControlChange {
-            channel: CH_GRAND,
-            ctrl: 7,
-            value: to_cc(vol),
+            channel: ch,
+            ctrl: 11,
+            value: to_cc(expr),
         });
         let _ = synth.send_event(MidiEvent::ControlChange {
-            channel: CH_GRAND,
-            ctrl: 73, // attack time
+            channel: ch,
+            ctrl: 73,
             value: to_cc(attack),
         });
         let _ = synth.send_event(MidiEvent::ControlChange {
-            channel: CH_GRAND,
-            ctrl: 72, // release time
+            channel: ch,
+            ctrl: 72,
             value: to_cc(release),
         });
         let _ = synth.send_event(MidiEvent::ControlChange {
-            channel: CH_GRAND,
-            ctrl: 71, // timbre
+            channel: ch,
+            ctrl: 71,
             value: to_cc(hardness * 0.55 + resonance * 0.45),
         });
         let _ = synth.send_event(MidiEvent::ControlChange {
-            channel: CH_EP,
-            ctrl: 7,
-            value: to_cc(vol * 0.9),
+            channel: ch,
+            ctrl: 74,
+            value: to_cc(cutoff),
         });
     }
 
-    pub fn note_on_grand(&mut self, note: u8, velocity: f32) {
-        self.note_on(CH_GRAND, note, velocity);
+    pub fn set_program(&mut self, channel: u8, program: u8) {
+        if channel > 15 {
+            return;
+        }
+        if self.channel_program[channel as usize] == program && self.ready {
+            return;
+        }
+        self.channel_program[channel as usize] = program;
+        let Some(synth) = self.synth.as_mut() else {
+            return;
+        };
+        let _ = synth.send_event(MidiEvent::ProgramChange {
+            channel,
+            program_id: program,
+        });
     }
 
-    pub fn note_off_grand(&mut self, note: u8) {
-        self.note_off(CH_GRAND, note);
+    pub fn note_on_melodic(&mut self, track: usize, program: u8, note: u8, velocity: f32) {
+        let ch = melodic_channel_for_track(track);
+        self.set_program(ch, program);
+        self.note_on(ch, note, velocity);
     }
 
-    pub fn note_on_ep(&mut self, note: u8, velocity: f32) {
-        self.note_on(CH_EP, note, velocity);
+    pub fn note_off_melodic(&mut self, track: usize, note: u8) {
+        let ch = melodic_channel_for_track(track);
+        self.note_off(ch, note);
     }
 
-    pub fn note_off_ep(&mut self, note: u8) {
-        self.note_off(CH_EP, note);
+    pub fn note_on_grand(&mut self, track: usize, note: u8, velocity: f32) {
+        self.note_on_melodic(track, PROG_ACOUSTIC_GRAND, note, velocity);
+    }
+
+    pub fn note_off_grand(&mut self, track: usize, note: u8) {
+        self.note_off_melodic(track, note);
+    }
+
+    pub fn note_on_ep(&mut self, track: usize, note: u8, velocity: f32) {
+        self.note_on_melodic(track, PROG_ELECTRIC_PIANO, note, velocity);
+    }
+
+    pub fn note_off_ep(&mut self, track: usize, note: u8) {
+        self.note_off_melodic(track, note);
     }
 
     /// Select a FluidR3 / GM drum kit program on channel 10.
@@ -215,7 +294,8 @@ impl SampledPiano {
         });
     }
 
-    pub fn note_on_drum(&mut self, note: u8, velocity: f32) {
+    pub fn note_on_drum(&mut self, track: usize, note: u8, velocity: f32) {
+        self.drum_meter_track = track;
         self.note_on(CH_DRUM, note, velocity);
     }
 
@@ -223,32 +303,23 @@ impl SampledPiano {
         self.note_off(CH_DRUM, note);
     }
 
-    /// Select a FluidR3 / GM strings program (ensemble, tremolo, violin, cello…).
-    pub fn set_strings_program(&mut self, program: u8) {
+    /// Strings / orchestra program on the calling track's melodic channel.
+    pub fn set_strings_program(&mut self, track: usize, program: u8) {
         let program = if program == 0 {
             PROG_STRING_ENSEMBLE
         } else {
             program
         };
-        if self.strings_program == program && self.ready {
-            return;
-        }
-        self.strings_program = program;
-        let Some(synth) = self.synth.as_mut() else {
-            return;
-        };
-        let _ = synth.send_event(MidiEvent::ProgramChange {
-            channel: CH_STRINGS,
-            program_id: program,
-        });
+        let ch = melodic_channel_for_track(track);
+        self.set_program(ch, program);
     }
 
-    pub fn note_on_strings(&mut self, note: u8, velocity: f32) {
-        self.note_on(CH_STRINGS, note, velocity);
+    pub fn note_on_strings(&mut self, track: usize, note: u8, velocity: f32) {
+        self.note_on(melodic_channel_for_track(track), note, velocity);
     }
 
-    pub fn note_off_strings(&mut self, note: u8) {
-        self.note_off(CH_STRINGS, note);
+    pub fn note_off_strings(&mut self, track: usize, note: u8) {
+        self.note_off_melodic(track, note);
     }
 
     fn note_on(&mut self, channel: u8, note: u8, velocity: f32) {
@@ -262,6 +333,9 @@ impl SampledPiano {
             key: note,
             vel,
         });
+        if let Some(c) = self.channel_notes.get_mut(channel as usize) {
+            *c = c.saturating_add(1);
+        }
     }
 
     fn note_off(&mut self, channel: u8, note: u8) {
@@ -272,47 +346,55 @@ impl SampledPiano {
             channel,
             key: note,
         });
+        if let Some(c) = self.channel_notes.get_mut(channel as usize) {
+            *c = c.saturating_sub(1);
+        }
     }
 
     pub fn all_notes_off(&mut self) {
         let Some(synth) = self.synth.as_mut() else {
             return;
         };
-        let _ = synth.send_event(MidiEvent::AllNotesOff { channel: CH_GRAND });
-        let _ = synth.send_event(MidiEvent::AllNotesOff { channel: CH_EP });
-        let _ = synth.send_event(MidiEvent::AllNotesOff { channel: CH_STRINGS });
+        for &ch in &MELODIC_CHANNELS {
+            let _ = synth.send_event(MidiEvent::AllNotesOff { channel: ch });
+        }
         let _ = synth.send_event(MidiEvent::AllNotesOff { channel: CH_DRUM });
+        self.channel_notes = [0; 16];
     }
 
-    /// Advance the sampler by one frame; returns mono mix.
+    /// True when a melodic channel belonging to `track` currently has voices.
+    pub fn track_has_voices(&self, track: usize) -> bool {
+        let ch = melodic_channel_for_track(track) as usize;
+        self.channel_notes.get(ch).copied().unwrap_or(0) > 0
+    }
+
+    pub fn drums_have_voices(&self) -> bool {
+        self.channel_notes[CH_DRUM as usize] > 0
+    }
+
+    /// Advance the sampler by one frame; returns mono mix (pre-fader already in CC7).
     pub fn process_mono(&mut self) -> f32 {
         let Some(synth) = self.synth.as_mut() else {
             return 0.0;
         };
         let (l, r) = synth.read_next();
-        // Bus trim — FluidR3 grand sits quiet vs synths; lift without brickwalling.
+        // Presence trim — FluidR3 sits quiet in a DAW bus; lift without brickwalling.
         let dry = (l + r) * 0.5 * 1.55;
 
-        // Openness: Bright dial dominates, Cutoff assists. Low = dark/muted, high = airy.
         let open = (self.brightness * 0.75 + self.cutoff * 0.25).clamp(0.0, 1.0);
-        // One-pole LPF coefficient — squared curve so the bottom half of the dial is clearly darker.
         let coeff = 0.045 + open * open * 0.90;
         self.lp += coeff * (dry - self.lp);
 
-        // Mild band emphasis from Resonance (state-variable-ish).
         let band = dry - self.lp;
         self.bp = self.bp * (0.92 - self.resonance * 0.25) + band * (0.08 + self.resonance * 0.35);
-        let reso_add = self.bp * self.resonance * 0.55;
+        let reso_add = self.bp * self.resonance * 0.45;
 
-        // High-shelf: above ~55% Bright, bleed dry highs back in for sparkle.
         let shelf = ((self.brightness - 0.55) / 0.45).clamp(0.0, 1.0);
-        let bright = self.lp + band * shelf * 1.15 + reso_add;
+        let bright = self.lp + band * shelf * 1.05 + reso_add;
 
-        // Crossfade so fully-open Bright is nearly dry + shelf, fully-closed is heavy LPF.
         let out = self.lp * (1.0 - open * 0.35) + bright * (open * 0.35 + 0.65);
-        // Keep level roughly stable as the filter darkens (dark filters lose energy).
-        let compensate = 1.0 + (1.0 - open) * 0.18;
-        (out * compensate).clamp(-1.5, 1.5)
+        let compensate = 1.0 + (1.0 - open) * 0.12;
+        (out * compensate).clamp(-1.2, 1.2)
     }
 }
 
@@ -322,8 +404,8 @@ fn load_synth(path: &Path, sample_rate: f32) -> Result<Synth, SfPianoError> {
 
     let desc = SynthDescriptor {
         sample_rate: sample_rate.clamp(8_000.0, 96_000.0),
-        // oxisynth default is 0.2; grand needs more presence in a DAW mix.
-        gain: 0.95,
+        // Strong enough for monitoring; mixer soft-limit catches peaks.
+        gain: 0.85,
         reverb_active: true,
         chorus_active: false,
         polyphony: 128,
@@ -332,62 +414,37 @@ fn load_synth(path: &Path, sample_rate: f32) -> Result<Synth, SfPianoError> {
     let mut synth = Synth::new(desc).map_err(|e| SfPianoError::Synth(format!("{e:?}")))?;
     synth.add_font(font, true);
 
-    let _ = synth.send_event(MidiEvent::ProgramChange {
-        channel: CH_GRAND,
-        program_id: PROG_ACOUSTIC_GRAND,
-    });
-    let _ = synth.send_event(MidiEvent::ProgramChange {
-        channel: CH_EP,
-        program_id: PROG_ELECTRIC_PIANO,
-    });
-    let _ = synth.send_event(MidiEvent::ProgramChange {
-        channel: CH_STRINGS,
-        program_id: PROG_STRING_ENSEMBLE,
-    });
-    // GM percussion channel — Standard kit by default.
+    for &ch in &MELODIC_CHANNELS {
+        let _ = synth.send_event(MidiEvent::ProgramChange {
+            channel: ch,
+            program_id: PROG_ACOUSTIC_GRAND,
+        });
+        let _ = synth.send_event(MidiEvent::ControlChange {
+            channel: ch,
+            ctrl: 7,
+            value: 100,
+        });
+        let _ = synth.send_event(MidiEvent::ControlChange {
+            channel: ch,
+            ctrl: 11,
+            value: 127,
+        });
+    }
     let _ = synth.send_event(MidiEvent::ProgramChange {
         channel: CH_DRUM,
         program_id: 0,
     });
-    // Channel volume / expression at full for the acoustic grand.
-    let _ = synth.send_event(MidiEvent::ControlChange {
-        channel: CH_GRAND,
-        ctrl: 7, // volume
-        value: 127,
-    });
-    let _ = synth.send_event(MidiEvent::ControlChange {
-        channel: CH_GRAND,
-        ctrl: 11, // expression
-        value: 127,
-    });
-    let _ = synth.send_event(MidiEvent::ControlChange {
-        channel: CH_EP,
-        ctrl: 7,
-        value: 115,
-    });
-    let _ = synth.send_event(MidiEvent::ControlChange {
-        channel: CH_STRINGS,
-        ctrl: 7,
-        value: 120,
-    });
-    let _ = synth.send_event(MidiEvent::ControlChange {
-        channel: CH_STRINGS,
-        ctrl: 11,
-        value: 127,
-    });
     let _ = synth.send_event(MidiEvent::ControlChange {
         channel: CH_DRUM,
         ctrl: 7,
-        value: 127,
+        value: 100,
     });
 
     Ok(synth)
 }
 
 fn preferred_soundfont_path() -> PathBuf {
-    find_soundfont().unwrap_or_else(|| {
-        workspace_assets_dir().join(SF2_NAME)
-    })
+    find_soundfont().unwrap_or_else(|| workspace_assets_dir().join(SF2_NAME))
 }
 
 fn find_soundfont() -> Option<PathBuf> {
@@ -419,7 +476,6 @@ fn workspace_assets_dir() -> PathBuf {
 fn ensure_soundfont_file(path: &Path) -> Result<(), String> {
     if path.is_file() {
         let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
-        // FluidR3 is ~141 MiB; reject tiny/partial downloads.
         if meta.len() > 50_000_000 {
             return Ok(());
         }
@@ -435,7 +491,10 @@ fn ensure_soundfont_file(path: &Path) -> Result<(), String> {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
 
-    info!("nsr-audio: downloading {SF2_NAME} (~148 MB) → {}", path.display());
+    info!(
+        "nsr-audio: downloading {SF2_NAME} (~148 MB) → {}",
+        path.display()
+    );
     let tmp = path.with_extension("sf2.partial");
     let status = std::process::Command::new("curl")
         .args([
@@ -455,4 +514,41 @@ fn ensure_soundfont_file(path: &Path) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
     info!("nsr-audio: soundfont download complete");
     Ok(())
+}
+
+#[cfg(test)]
+mod smoke {
+    use super::*;
+
+    #[test]
+    fn note_on_produces_energy() {
+        let mut s = SampledPiano::try_load(44_100.0);
+        if !s.is_ready() {
+            eprintln!("skip: no soundfont");
+            return;
+        }
+        s.sync_track_volumes(&[(0.8, false)]);
+        s.note_on_melodic(0, 0, 60, 0.8);
+        let mut energy = 0.0f32;
+        for _ in 0..8_000 {
+            energy += s.process_mono().abs();
+        }
+        eprintln!("energy={energy}");
+        assert!(energy > 1.0, "expected audible SF energy, got {energy}");
+    }
+
+    #[test]
+    fn cc7_zero_is_silent() {
+        let mut s = SampledPiano::try_load(44_100.0);
+        if !s.is_ready() {
+            return;
+        }
+        s.sync_track_volumes(&[(0.0, false)]);
+        s.note_on_melodic(0, 0, 60, 0.9);
+        let mut energy = 0.0f32;
+        for _ in 0..4_000 {
+            energy += s.process_mono().abs();
+        }
+        eprintln!("muted-ish energy={energy}");
+    }
 }

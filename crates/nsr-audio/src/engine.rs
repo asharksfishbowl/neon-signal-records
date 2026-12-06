@@ -498,31 +498,21 @@ impl AudioEngine {
         if s.track_scratch.len() <= track {
             s.track_scratch.resize(track + 1, 0.0);
         }
-        // Sampled FluidR3 grand / EP / drums when available.
+        // Sampled FluidR3 melodic / drums — faders control level via CC7.
         if s.sampled_piano.is_ready() {
-            match kind {
-                InstrumentKind::GrandPiano => {
-                    // Lift MIDI→SF velocity so medium playing isn't shy.
-                    let vel = (velocity * gain.max(0.55) * 1.35).clamp(0.18, 1.0);
-                    s.sampled_piano.note_on_grand(note, vel);
-                    return;
-                }
-                InstrumentKind::ElectricPiano => {
-                    let vel = (velocity * gain.max(0.4)).clamp(0.08, 1.0);
-                    s.sampled_piano.note_on_ep(note, vel);
-                    return;
-                }
-                InstrumentKind::DrumKit => {
-                    let vel = (velocity * gain.max(0.55) * 1.2).clamp(0.2, 1.0);
-                    s.sampled_piano.note_on_drum(note, vel);
-                    return;
-                }
-                InstrumentKind::Strings => {
-                    let vel = (velocity * gain.max(0.45) * 1.15).clamp(0.15, 1.0);
-                    s.sampled_piano.note_on_strings(note, vel);
-                    return;
-                }
-                _ => {}
+            let vel = (velocity * gain.max(0.35) * 1.2).clamp(0.18, 1.0);
+            if matches!(kind, InstrumentKind::DrumKit) {
+                s.sampled_piano.note_on_drum(track, note, vel);
+                return;
+            }
+            if kind.uses_sf_melodic() {
+                let prog = if matches!(kind, InstrumentKind::GrandPiano) {
+                    0
+                } else {
+                    kind.default_sf_program()
+                };
+                s.sampled_piano.note_on_melodic(track, prog, note, vel);
+                return;
             }
         }
         s.live.note_on(track, note, velocity, kind, gain);
@@ -538,15 +528,15 @@ impl AudioEngine {
         }
         if s.sampled_piano.is_ready() {
             s.sampled_piano.set_drum_program(program);
-            let vel = (velocity * gain.max(0.55) * 1.2).clamp(0.2, 1.0);
-            s.sampled_piano.note_on_drum(note, vel);
+            let vel = (velocity * gain.max(0.35) * 1.2).clamp(0.2, 1.0);
+            s.sampled_piano.note_on_drum(track, note, vel);
             return;
         }
         s.live
             .note_on(track, note, velocity, InstrumentKind::SamplerStub, gain);
     }
 
-    /// Live sampled strings with an explicit GM program (ensemble / solo / pizz…).
+    /// Live sampled melodic SF with an explicit GM program (strings / leads / pads…).
     pub fn live_strings_on(
         &self,
         track: usize,
@@ -562,21 +552,43 @@ impl AudioEngine {
             s.track_scratch.resize(track + 1, 0.0);
         }
         if s.sampled_piano.is_ready() {
-            s.sampled_piano.set_strings_program(program);
-            let vel = (velocity * gain.max(0.45) * 1.15).clamp(0.15, 1.0);
-            s.sampled_piano.note_on_strings(note, vel);
+            let prog = if program == 0 { 48 } else { program };
+            let vel = (velocity * gain.max(0.35) * 1.2).clamp(0.18, 1.0);
+            s.sampled_piano.note_on_melodic(track, prog, note, vel);
             return;
         }
         s.live
             .note_on(track, note, velocity, InstrumentKind::Strings, gain);
     }
 
+    /// Live GM melodic note (leads / pads / bass / brass / wind…) with explicit program.
+    pub fn live_melodic_on(
+        &self,
+        track: usize,
+        note: u8,
+        velocity: f32,
+        gain: f32,
+        program: u8,
+    ) {
+        let mut s = self.shared.lock();
+        s.live.ensure_tracks(track + 1);
+        s.mixer.ensure_channels(track + 1);
+        if s.track_scratch.len() <= track {
+            s.track_scratch.resize(track + 1, 0.0);
+        }
+        if s.sampled_piano.is_ready() {
+            let vel = (velocity * gain.max(0.35) * 1.25).clamp(0.18, 1.0);
+            s.sampled_piano.note_on_melodic(track, program, note, vel);
+            return;
+        }
+        s.live
+            .note_on(track, note, velocity, InstrumentKind::SineSynth, gain);
+    }
+
     pub fn live_note_off(&self, track: usize, note: u8) {
         let mut s = self.shared.lock();
         if s.sampled_piano.is_ready() {
-            s.sampled_piano.note_off_grand(note);
-            s.sampled_piano.note_off_ep(note);
-            s.sampled_piano.note_off_strings(note);
+            s.sampled_piano.note_off_melodic(track, note);
             s.sampled_piano.note_off_drum(note);
         }
         s.live.note_off(track, note);
@@ -607,6 +619,12 @@ impl AudioEngine {
             s.mixer.set_channel_pan(i, pan);
         }
         s.mixer.set_master(master);
+        // SoundFont voices use CC7 for per-track level so faders actually work.
+        let vols: Vec<(f32, bool)> = track_volumes
+            .iter()
+            .map(|&(vol, muted, _)| (vol, muted))
+            .collect();
+        s.sampled_piano.sync_track_volumes(&vols);
     }
 
     /// Rebuild per-track FX racks from Device Rack slots (UI → audio thread).
@@ -658,7 +676,7 @@ impl AudioEngine {
         s.sf_pan = pan.clamp(-1.0, 1.0);
         s.sf_meter_track = track;
         s.sampled_piano.apply_tone(
-            attack, hardness, brightness, release, cutoff, resonance, tone_gain,
+            track, attack, hardness, brightness, release, cutoff, resonance, tone_gain,
         );
     }
 
@@ -667,7 +685,18 @@ impl AudioEngine {
     }
 
     pub fn set_track_level(&self, track: usize, gain: f32, muted: bool) {
-        self.shared.lock().mixer.set_channel_level(track, gain, muted);
+        let mut s = self.shared.lock();
+        s.mixer.set_channel_level(track, gain, muted);
+        let n = s.mixer.channel_gains.len();
+        let vols: Vec<(f32, bool)> = (0..n)
+            .map(|i| {
+                (
+                    s.mixer.channel_gains.get(i).copied().unwrap_or(0.8),
+                    s.mixer.channel_muted.get(i).copied().unwrap_or(false),
+                )
+            })
+            .collect();
+        s.sampled_piano.sync_track_volumes(&vols);
     }
 
     /// Peak meters for the Levels UI (green→red gauges). Applies release ballistics.
@@ -819,6 +848,7 @@ where
                         record,
                         track_scratch,
                         sf_meter_track,
+                        sf_pan,
                         track_fx,
                         audio_clips,
                         send_matrix,
@@ -834,14 +864,23 @@ where
                     live.mix_into(&mut scratch);
                     audio_clips.mix_into(&mut scratch, tempo, sr);
 
-                    // Route SF piano into the owning track so volume / mute / pan / master apply.
+                    // SoundFont is one stereo bus (all melodic MIDI channels mixed).
+                    // Per-track level for SF voices is CC7 (synced from faders). Do NOT
+                    // split this bus across owners — that made new/extra tracks tiny.
                     let sf = sampled_piano.process_mono();
-                    let ti = *sf_meter_track;
-                    mixer.ensure_channels(ti + 1);
-                    if scratch.len() <= ti {
-                        scratch.resize(ti + 1, 0.0);
+                    let sf_pan = *sf_pan;
+                    mixer.ensure_channels(scratch.len().max(*sf_meter_track + 1));
+                    for ti in 0..scratch.len() {
+                        if sampled_piano.track_has_voices(ti) {
+                            let g = mixer.channel_gains.get(ti).copied().unwrap_or(0.8);
+                            mixer.bump_channel_peak(ti, sf.abs() * g * 1.8);
+                        }
                     }
-                    scratch[ti] += sf;
+                    if sampled_piano.drums_have_voices() {
+                        let dt = sampled_piano.drum_meter_track;
+                        let g = mixer.channel_gains.get(dt).copied().unwrap_or(0.8);
+                        mixer.bump_channel_peak(dt, sf.abs() * g * 1.8);
+                    }
 
                     // FX on sources, then sends into returns, then FX on returns.
                     let returns = return_indices.clone();
@@ -856,7 +895,8 @@ where
                         track_fx.process_indices(&mut scratch, &returns);
                     }
 
-                    let (out_l, out_r) = mixer.mix_mono(&mut scratch);
+                    let (bus_l, bus_r) = mixer.mix_mono(&mut scratch);
+                    let (out_l, out_r) = mixer.sum_aux(bus_l, bus_r, sf, sf_pan);
                     *track_scratch = scratch;
                     let mono = (out_l + out_r) * 0.5;
 

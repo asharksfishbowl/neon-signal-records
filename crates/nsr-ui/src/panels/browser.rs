@@ -27,7 +27,11 @@ pub fn draw_browser(
     let mut action = BrowserAction::default();
 
     ui.label(RichText::new("Browser").strong().color(BRAND_PURPLE_EGUI));
-    ui.label(RichText::new("Keys · Brass · Strings · Wind · Percussion").small().weak());
+    ui.label(
+        RichText::new("Keys · Leads · Pads · Bass · Guitars · Brass · Wind · Strings · Choir")
+            .small()
+            .weak(),
+    );
     ui.add_space(4.0);
 
     egui::ScrollArea::vertical()
@@ -69,6 +73,7 @@ pub fn draw_browser(
                     InstrumentKind::ElectricPiano,
                     InstrumentKind::Organ,
                     InstrumentKind::Clav,
+                    InstrumentKind::MelodicSf,
                     InstrumentKind::Brass,
                     InstrumentKind::Strings,
                     InstrumentKind::WindFlute,

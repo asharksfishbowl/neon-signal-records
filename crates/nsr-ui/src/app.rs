@@ -15,12 +15,13 @@ use nsr_plugins::PluginHost;
 
 use crate::panels::{
     apply_generate, apply_generate_band, auto_role_for_track, clamp_piano_low, clip_step_at,
-    collapsible_panel_header, draw_arrangement_view, draw_browser, draw_device_rack,
-    draw_generate_window, draw_levels, draw_midi_editor, draw_note_guide, draw_piano_overlay,
-    draw_session_view, draw_settings, draw_transport, draw_view_switcher, draw_virtual_push,
-    ensure_note_visible, glow_from_clip_notes, icon_button, note_glow_off, note_glow_on,
-    tick_note_glow, AppView, GenerateAction, GenerateState, IconKind, MidiPortAction,
-    SessionAction, SessionLaunch, SettingsState, SettingsView, TransportAction, PIANO_DEFAULT_LOW,
+    collapsible_panel_header, draw_arrangement_view, draw_device_rack, draw_generate_window,
+    draw_levels, draw_midi_editor, draw_note_guide, draw_piano_overlay, draw_session_view,
+    draw_settings, draw_transport, draw_view_switcher, draw_virtual_push, ensure_note_visible,
+    glow_from_clip_notes, icon_button, note_glow_off, note_glow_on, pad_glow_on, tick_note_glow,
+    tick_pad_glow, AppView, ArrangementAction, GenerateAction, GenerateState, IconKind,
+    MidiPortAction, SessionAction, SessionLaunch, SettingsState, SettingsView, TransportAction,
+    PIANO_DEFAULT_LOW,
 };
 use crate::theme::{neon_visuals, BRAND_PURPLE_EGUI, NEON_CYAN};
 
@@ -109,11 +110,12 @@ pub struct NeonSignalApp {
     show_virtual_push: bool,
     show_midi_editor: bool,
     show_levels: bool,
-    show_browser: bool,
     show_devices: bool,
     view: AppView,
     /// Synthwave piano key glow intensities (MIDI note → 0..1).
     note_glow: [f32; 128],
+    /// Virtual Push pad glow (row-major 8×8) — mirrors key lighting.
+    pad_glow: [f32; 64],
     /// Notes currently held (controller / computer / click) — stay fully lit.
     notes_held: [bool; 128],
     /// Lowest C of the two-octave neon keyboard window.
@@ -138,8 +140,6 @@ pub struct NeonSignalApp {
     generate_open: bool,
     settings: SettingsState,
     new_track_name: String,
-    new_instrument_name: String,
-    new_instrument_kind: InstrumentKind,
     status_message: String,
 }
 
@@ -147,7 +147,7 @@ impl NeonSignalApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         cc.egui_ctx.set_visuals(neon_visuals());
 
-        let project = Project::demo();
+        let project = Project::blank();
         let tracks = project.tracks.len();
         let audio = AudioEngine::start_or_stub(tracks);
         let sample_rate = audio.sample_rate();
@@ -219,10 +219,10 @@ impl NeonSignalApp {
             show_virtual_push: true,
             show_midi_editor: true,
             show_levels: true,
-            show_browser: true,
             show_devices: true,
             view: AppView::Session,
             note_glow: [0.0; 128],
+            pad_glow: [0.0; 64],
             notes_held: [false; 128],
             piano_low: PIANO_DEFAULT_LOW,
             piano_pointer_note: None,
@@ -237,8 +237,6 @@ impl NeonSignalApp {
             generate_open: false,
             settings: SettingsState::default(),
             new_track_name: String::new(),
-            new_instrument_name: String::new(),
-            new_instrument_kind: InstrumentKind::GrandPiano,
             status_message,
         }
     }
@@ -296,8 +294,8 @@ impl NeonSignalApp {
 
         let next = (self.piano_low as i16 + delta as i16 * 12).clamp(12, 96) as u8;
         self.piano_low = clamp_piano_low(next);
-        let oct = (self.piano_low as i16 / 12) - 1;
-        self.status_message = format!("Keyboard → C{oct}–C{}", oct + 2);
+        let focus = self.piano_low.saturating_add(12) as i16 / 12 - 1;
+        self.status_message = format!("Computer octave → C{focus}");
     }
 
     /// Computer keyboard → MIDI notes (same live path as the hardware controller).
@@ -1193,9 +1191,29 @@ impl NeonSignalApp {
                 self.audio
                     .live_drum_on(track, note, vel, gain, drum_program);
             }
-            InstrumentKind::Strings => {
+            InstrumentKind::Strings
+            | InstrumentKind::MelodicSf
+            | InstrumentKind::Brass
+            | InstrumentKind::WindFlute
+            | InstrumentKind::WindReed
+            | InstrumentKind::Organ
+            | InstrumentKind::Clav => {
+                let prog = if sf_program != 0 {
+                    sf_program
+                } else {
+                    kind.default_sf_program()
+                };
                 self.audio
-                    .live_strings_on(track, note, vel, gain, sf_program);
+                    .live_melodic_on(track, note, vel, gain, prog);
+            }
+            InstrumentKind::GrandPiano | InstrumentKind::ElectricPiano => {
+                let prog = if sf_program != 0 {
+                    sf_program
+                } else {
+                    kind.default_sf_program()
+                };
+                self.audio
+                    .live_melodic_on(track, note, vel, gain, prog);
             }
             _ => {
                 self.audio.live_note_on(track, note, vel, kind, gain);
@@ -1745,6 +1763,8 @@ impl eframe::App for NeonSignalApp {
         let dt = ctx.input(|i| i.stable_dt).clamp(1.0 / 120.0, 0.05);
         tick_note_glow(&mut self.note_glow, &self.notes_held, dt);
         self.sync_clip_note_glow();
+        let playing = self.playing_cells();
+        tick_pad_glow(&mut self.pad_glow, &playing, dt);
 
         if self.project.transport == TransportState::Playing
             || self.project.transport == TransportState::Recording
@@ -1754,8 +1774,9 @@ impl eframe::App for NeonSignalApp {
             || self.view == AppView::Arrangement
             || self.show_piano_guide
             || self.note_glow.iter().any(|g| *g > 0.01)
+            || self.pad_glow.iter().any(|g| *g > 0.01)
         {
-            // Keep meters / piano glow / live MIDI animating smoothly.
+            // Keep meters / piano + push glow / live MIDI animating smoothly.
             ctx.request_repaint();
         }
 
@@ -1814,10 +1835,10 @@ impl eframe::App for NeonSignalApp {
 
                     ui.separator();
                     ui.label(egui::RichText::new("Panels").small().weak());
-                    ui.checkbox(&mut self.show_browser, "Browser");
                     ui.checkbox(&mut self.show_devices, "Devices");
                     ui.checkbox(&mut self.show_levels, "Levels");
                     ui.checkbox(&mut self.show_piano_guide, "Keys");
+                    ui.checkbox(&mut self.show_virtual_push, "Push");
                     ui.checkbox(&mut self.show_midi_editor, "MIDI");
                     if ui.button("Export JSON").clicked() {
                         let path = std::env::temp_dir().join("neon-signal-demo.nsrshare.json");
@@ -1867,7 +1888,6 @@ impl eframe::App for NeonSignalApp {
                 show_midi_editor: &mut self.show_midi_editor,
                 show_virtual_push: &mut self.show_virtual_push,
                 show_piano_guide: &mut self.show_piano_guide,
-                show_browser: &mut self.show_browser,
                 show_devices: &mut self.show_devices,
                 show_levels: &mut self.show_levels,
             },
@@ -1905,159 +1925,6 @@ impl eframe::App for NeonSignalApp {
 
         let mut pad_press = None;
         let mut stub_simulate = None;
-        let mut assign_instrument = None;
-        let mut add_track = false;
-        let mut add_return = false;
-        let mut remove_track = false;
-
-        if self.show_browser {
-        egui::SidePanel::left("browser")
-            .default_width(220.0)
-            .resizable(true)
-            .show(ctx, |ui| {
-                if !collapsible_panel_header(ui, "Browser", &mut self.show_browser) {
-                    return;
-                }
-                let browser_action = draw_browser(
-                    ui,
-                    &mut self.project,
-                    &mut self.selected_instrument,
-                    self.selected_track,
-                    &mut self.new_instrument_name,
-                    &mut self.new_instrument_kind,
-                );
-                if browser_action.assign_to_track.is_some() {
-                    assign_instrument = browser_action.assign_to_track;
-                }
-
-                ui.add_space(12.0);
-                ui.separator();
-                ui.label(
-                    egui::RichText::new("Tracks")
-                        .strong()
-                        .color(BRAND_PURPLE_EGUI),
-                );
-                let mut focus = None;
-                for (i, track) in self.project.tracks.iter().enumerate() {
-                    let inst = track
-                        .instrument
-                        .and_then(|id| {
-                            self.project
-                                .instruments
-                                .iter()
-                                .find(|p| p.id == id)
-                                .map(|p| p.name.as_str())
-                        })
-                        .unwrap_or("—");
-                    if ui
-                        .selectable_label(
-                            self.selected_track == i,
-                            format!("{}  ({inst})", track.name),
-                        )
-                        .clicked()
-                    {
-                        focus = Some(i);
-                    }
-                }
-                if let Some(i) = focus {
-                    self.focus_track(i);
-                }
-
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.new_track_name)
-                            .desired_width(100.0)
-                            .hint_text("Track name"),
-                    );
-                    if ui.button("+ Track").clicked() {
-                        add_track = true;
-                    }
-                    if ui
-                        .small_button("+ Return")
-                        .on_hover_text("Add a Return track for send FX")
-                        .clicked()
-                    {
-                        add_return = true;
-                    }
-                    if ui
-                        .small_button("+ Group")
-                        .on_hover_text("Group the selected track (folder mute/solo)")
-                        .clicked()
-                    {
-                        let child = self.selected_track;
-                        let name = format!("Group {}", self.project.tracks.len() + 1);
-                        let g = self.project.add_group_track(&name, &[child]);
-                        self.selected_track = g;
-                        self.clip_started_beat.resize(self.project.tracks.len(), 0.0);
-                        self.status_message = format!("Grouped track {} under “{name}”", child + 1);
-                    }
-                    if ui
-                        .small_button("+ Audio")
-                        .on_hover_text("Add an Audio track for WAV clips")
-                        .clicked()
-                    {
-                        let name = format!("Audio {}", self.project.tracks.len() + 1);
-                        let idx = self.project.add_audio_track(&name);
-                        self.selected_track = idx;
-                        self.clip_started_beat.resize(self.project.tracks.len(), 0.0);
-                        self.status_message = format!("Added audio track “{name}”");
-                    }
-                });
-                if ui.small_button("Remove track").clicked() {
-                    remove_track = true;
-                }
-
-                if self.show_virtual_push {
-                    ui.add_space(12.0);
-                    ui.separator();
-                    let playing = self.playing_cells();
-                    if let Some(coord) = draw_virtual_push(ui, &playing) {
-                        let stub_connected =
-                            matches!(&self.push, PushBackend::Stub(s) if s.is_connected());
-                        if stub_connected {
-                            stub_simulate = Some(coord);
-                        } else {
-                            pad_press = Some(coord);
-                        }
-                    }
-                }
-            });
-        }
-
-        if add_track {
-            self.add_track();
-        }
-        if add_return {
-            self.add_return_track();
-        }
-        if remove_track {
-            self.remove_selected_track();
-        }
-        if let Some(i) = assign_instrument {
-            if let Some(inst) = self.project.instruments.get(i) {
-                let id = inst.id;
-                let name = inst.name.clone();
-                let track = self.selected_track;
-                match self.project.assign_instrument(track, id) {
-                    Ok(()) => {
-                        self.on_instrument_changed(id);
-                        self.status_message =
-                            format!("Assigned “{name}” to track {}", track + 1);
-                    }
-                    Err(e) => self.status_message = format!("Assign failed: {e}"),
-                }
-            }
-        }
-
-        if let Some(coord) = stub_simulate {
-            if let PushBackend::Stub(stub) = &mut self.push {
-                stub.simulate_pad(coord, 100);
-            }
-        }
-        if let Some(coord) = pad_press {
-            self.handle_pad_coord(coord);
-        }
 
         if self.show_devices {
         egui::SidePanel::right("devices")
@@ -2137,8 +2004,9 @@ impl eframe::App for NeonSignalApp {
         let show_guide = self.show_piano_guide
             && matches!(self.view, AppView::Session | AppView::Arrangement);
         if show_guide {
+            let panel_h = if self.show_virtual_push { 380.0 } else { 200.0 };
             egui::TopBottomPanel::bottom("piano_overlay")
-                .default_height(180.0)
+                .default_height(panel_h)
                 .resizable(true)
                 .show(ctx, |ui| {
                     if !collapsible_panel_header(ui, "Play guide", &mut self.show_piano_guide) {
@@ -2157,9 +2025,10 @@ impl eframe::App for NeonSignalApp {
                         .tracks
                         .get(self.live_target_track())
                         .map(|t| t.name.as_str())
-                        .unwrap_or("Track");
+                        .unwrap_or("Track")
+                        .to_string();
                     let piano =
-                        draw_piano_overlay(ui, &self.note_glow, self.piano_low, track_name);
+                        draw_piano_overlay(ui, &self.note_glow, self.piano_low, &track_name);
                     if piano.octave_delta != 0 {
                         self.shift_piano_octave(piano.octave_delta);
                     }
@@ -2179,9 +2048,36 @@ impl eframe::App for NeonSignalApp {
                         }
                         _ => {}
                     }
+
+                    if self.show_virtual_push {
+                        ui.add_space(8.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+                        if let Some(coord) = draw_virtual_push(ui, &self.pad_glow) {
+                            pad_glow_on(&mut self.pad_glow, coord);
+                            let stub_connected = matches!(
+                                &self.push,
+                                PushBackend::Stub(s) if s.is_connected()
+                            );
+                            if stub_connected {
+                                stub_simulate = Some(coord);
+                            } else {
+                                pad_press = Some(coord);
+                            }
+                        }
+                    }
                 });
         } else if let Some(prev) = self.piano_pointer_note.take() {
             self.handle_live_note_off(prev);
+        }
+
+        if let Some(coord) = stub_simulate {
+            if let PushBackend::Stub(stub) = &mut self.push {
+                stub.simulate_pad(coord, 100);
+            }
+        }
+        if let Some(coord) = pad_press {
+            self.handle_pad_coord(coord);
         }
 
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -2235,13 +2131,16 @@ impl eframe::App for NeonSignalApp {
                                     }
                                 }
                             }
+                            SessionAction::AddTrack => self.add_track(),
+                            SessionAction::AddReturn => self.add_return_track(),
+                            SessionAction::RemoveTrack => self.remove_selected_track(),
                         }
                     }
                 }
                 AppView::Arrangement => {
                     let prev_track = self.selected_track;
                     let playhead = self.playhead_step_for_selected_clip();
-                    let dirty = draw_arrangement_view(
+                    let arr = draw_arrangement_view(
                         ui,
                         &mut self.project,
                         &mut self.selected_track,
@@ -2249,33 +2148,39 @@ impl eframe::App for NeonSignalApp {
                         playhead,
                         &mut self.selected_region,
                     );
+                    match arr {
+                        ArrangementAction::AddTrack => self.add_track(),
+                        ArrangementAction::AddReturn => self.add_return_track(),
+                        ArrangementAction::RemoveTrack => self.remove_selected_track(),
+                        ArrangementAction::Dirty => {
+                            if let Some((t, s)) = self.selected_clip {
+                                if self
+                                    .project
+                                    .tracks
+                                    .get(t)
+                                    .and_then(|tr| tr.clips.get(s))
+                                    .map(|c| c.is_playing)
+                                    .unwrap_or(false)
+                                {
+                                    if let Some(launch) = self.clip_launch_for(t, s) {
+                                        self.audio.launch_clip(launch);
+                                    }
+                                }
+                                self.status_message = format!(
+                                    "Arrangement MIDI updated — track {}, scene {}",
+                                    t + 1,
+                                    s + 1
+                                );
+                            }
+                        }
+                        ArrangementAction::None => {}
+                    }
                     if self.selected_track != prev_track {
                         let t = self.selected_track;
                         let clip = self.selected_clip;
                         self.focus_track(t);
                         if let Some(c) = clip {
                             self.selected_clip = Some(c);
-                        }
-                    }
-                    if dirty {
-                        if let Some((t, s)) = self.selected_clip {
-                            if self
-                                .project
-                                .tracks
-                                .get(t)
-                                .and_then(|tr| tr.clips.get(s))
-                                .map(|c| c.is_playing)
-                                .unwrap_or(false)
-                            {
-                                if let Some(launch) = self.clip_launch_for(t, s) {
-                                    self.audio.launch_clip(launch);
-                                }
-                            }
-                            self.status_message = format!(
-                                "Arrangement MIDI updated — track {}, scene {}",
-                                t + 1,
-                                s + 1
-                            );
                         }
                     }
                 }

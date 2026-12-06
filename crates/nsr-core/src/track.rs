@@ -126,7 +126,7 @@ impl Track {
             clips,
             instrument: None,
             device_rack: Vec::new(),
-            volume: 0.8,
+            volume: 1.0,
             muted: false,
             solo: false,
             armed: false,
@@ -142,7 +142,7 @@ impl Track {
     pub fn return_track(name: impl Into<String>, scenes: usize) -> Self {
         let mut t = Self::midi(name, scenes);
         t.kind = TrackKind::Return;
-        t.volume = 0.7;
+        t.volume = 0.85;
         t
     }
 

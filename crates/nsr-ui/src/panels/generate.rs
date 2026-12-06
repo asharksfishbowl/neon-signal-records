@@ -1218,6 +1218,19 @@ pub fn auto_role_for_track(project: &Project, track: usize) -> TrackRole {
         | Some(nsr_core::InstrumentKind::DrumKit)
         | Some(nsr_core::InstrumentKind::PercussionTuned) => TrackRole::Drums,
         Some(nsr_core::InstrumentKind::SawSynth) if track == 0 => TrackRole::Bass,
+        Some(nsr_core::InstrumentKind::MelodicSf) => {
+            // Rough role from GM program family.
+            let prog = t
+                .instrument
+                .and_then(|id| project.instrument(id))
+                .map(|i| i.sf_program)
+                .unwrap_or(80);
+            match prog {
+                32..=39 => TrackRole::Bass,
+                88..=95 | 48..=55 | 16..=20 => TrackRole::Harmony,
+                _ => TrackRole::Melody,
+            }
+        }
         Some(nsr_core::InstrumentKind::Strings)
         | Some(nsr_core::InstrumentKind::Brass)
         | Some(nsr_core::InstrumentKind::Organ) => TrackRole::Harmony,

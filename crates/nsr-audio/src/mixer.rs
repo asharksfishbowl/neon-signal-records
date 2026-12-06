@@ -21,8 +21,8 @@ pub struct MeterLevels {
 impl Mixer {
     pub fn new(channels: usize) -> Self {
         Self {
-            master_gain: 0.75,
-            channel_gains: vec![0.8; channels],
+            master_gain: 0.85,
+            channel_gains: vec![1.0; channels],
             channel_pans: vec![0.0; channels],
             channel_muted: vec![false; channels],
             channel_peaks: vec![0.0; channels],
@@ -32,7 +32,7 @@ impl Mixer {
 
     pub fn ensure_channels(&mut self, n: usize) {
         while self.channel_gains.len() < n {
-            self.channel_gains.push(0.8);
+            self.channel_gains.push(1.0);
             self.channel_pans.push(0.0);
             self.channel_muted.push(false);
             self.channel_peaks.push(0.0);
@@ -95,19 +95,36 @@ impl Mixer {
             let g = self.channel_gains.get(i).copied().unwrap_or(0.8);
             let pan = self.channel_pans.get(i).copied().unwrap_or(0.0);
             let (gl, gr) = Self::pan_gains(pan);
-            let wet = s * g;
+            // Light per-track ceiling only when a channel is slamming — keeps quiet
+            // parts loud instead of tanh-squashing everything early.
+            let raw = s * g;
+            let wet = if raw.abs() > 0.85 {
+                raw.tanh()
+            } else {
+                raw
+            };
             left += wet * gl;
             right += wet * gr;
             if let Some(p) = self.channel_peaks.get_mut(i) {
-                // ×2.4 so soft piano / pads still light the gauge.
-                let level = wet.abs() * 2.4;
+                let level = wet.abs() * 2.2;
                 *p = (*p * 0.9995).max(level);
             }
         }
-        let driven_l = left * self.master_gain * 1.15;
-        let driven_r = right * self.master_gain * 1.15;
-        let out_l = (driven_l.tanh() * 0.92).clamp(-1.0, 1.0);
-        let out_r = (driven_r.tanh() * 0.92).clamp(-1.0, 1.0);
+        let driven_l = left * self.master_gain * 1.12;
+        let driven_r = right * self.master_gain * 1.12;
+        let out_l = (driven_l.tanh() * 0.97).clamp(-1.0, 1.0);
+        let out_r = (driven_r.tanh() * 0.97).clamp(-1.0, 1.0);
+        self.master_peak = (self.master_peak * 0.9995).max(out_l.abs().max(out_r.abs()));
+        (out_l, out_r)
+    }
+
+    /// Sum a CC7-levelled mono aux (SoundFont) into an already-limited stereo bus.
+    pub fn sum_aux(&mut self, left: f32, right: f32, mono: f32, pan: f32) -> (f32, f32) {
+        let (gl, gr) = Self::pan_gains(pan);
+        // SF aux sits alongside the stem mix — slight extra presence.
+        let wet = (mono * self.master_gain * 1.2).tanh() * 0.97;
+        let out_l = (left + wet * gl).clamp(-1.0, 1.0);
+        let out_r = (right + wet * gr).clamp(-1.0, 1.0);
         self.master_peak = (self.master_peak * 0.9995).max(out_l.abs().max(out_r.abs()));
         (out_l, out_r)
     }

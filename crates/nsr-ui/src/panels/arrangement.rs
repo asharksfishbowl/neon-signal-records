@@ -24,8 +24,19 @@ fn is_black(note: u8) -> bool {
     matches!(note % 12, 1 | 3 | 6 | 8 | 10)
 }
 
+/// Result of drawing Arrangement for one frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ArrangementAction {
+    #[default]
+    None,
+    /// Notes / structure changed — caller may hot-reload audio.
+    Dirty,
+    AddTrack,
+    RemoveTrack,
+    AddReturn,
+}
+
 /// Draw arrangement: scene strip + piano-roll editor for the selected clip.
-/// Returns true when notes/structure changed (caller may hot-reload audio).
 pub fn draw_arrangement_view(
     ui: &mut Ui,
     project: &mut Project,
@@ -33,20 +44,46 @@ pub fn draw_arrangement_view(
     selected_clip: &mut Option<(usize, usize)>,
     playhead_step: Option<usize>,
     selected_region: &mut Option<usize>,
-) -> bool {
+) -> ArrangementAction {
     let mut dirty = false;
+    let mut action = ArrangementAction::None;
 
-    ui.label(
-        RichText::new("Arrangement")
-            .heading()
-            .color(BRAND_PURPLE_EGUI),
-    );
-    ui.label(
-        RichText::new(
-            "Enable Arr Play on transport to follow the timeline. Drag-edit regions below.",
-        )
-        .weak(),
-    );
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("Arrangement")
+                .heading()
+                .color(BRAND_PURPLE_EGUI),
+        );
+        ui.label(
+            RichText::new(
+                "Enable Arr Play on transport to follow the timeline. Drag-edit regions below.",
+            )
+            .weak(),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .small_button(RichText::new("− Track").color(NEON_MAGENTA))
+                .on_hover_text("Remove selected track")
+                .clicked()
+            {
+                action = ArrangementAction::RemoveTrack;
+            }
+            if ui
+                .small_button("+ Return")
+                .on_hover_text("Add a Return track for sends")
+                .clicked()
+            {
+                action = ArrangementAction::AddReturn;
+            }
+            if ui
+                .button(RichText::new("+ Track").strong().color(NEON_CYAN))
+                .on_hover_text("Add a MIDI track")
+                .clicked()
+            {
+                action = ArrangementAction::AddTrack;
+            }
+        });
+    });
     ui.add_space(6.0);
 
     dirty |= draw_timeline(ui, project, selected_region);
@@ -91,7 +128,7 @@ pub fn draw_arrangement_view(
                 (*selected_track, 0)
             } else {
                 ui.label(RichText::new("No tracks/scenes yet.").weak());
-                return false;
+                return action;
             }
         }
     };
@@ -124,7 +161,13 @@ pub fn draw_arrangement_view(
             }
         });
         ui.label(RichText::new("Empty slot — create a MIDI or Audio clip.").weak());
-        return dirty;
+        return if action != ArrangementAction::None {
+            action
+        } else if dirty {
+            ArrangementAction::Dirty
+        } else {
+            ArrangementAction::None
+        };
     }
 
     if project.tracks[track].clips[scene].kind == ClipKind::Audio {
@@ -167,7 +210,13 @@ pub fn draw_arrangement_view(
                 .small()
                 .weak(),
         );
-        return dirty;
+        return if action != ArrangementAction::None {
+            action
+        } else if dirty {
+            ArrangementAction::Dirty
+        } else {
+            ArrangementAction::None
+        };
     }
 
     // Name / length / follow action
@@ -267,7 +316,13 @@ pub fn draw_arrangement_view(
         }
     }
 
-    dirty
+    if action != ArrangementAction::None {
+        action
+    } else if dirty {
+        ArrangementAction::Dirty
+    } else {
+        ArrangementAction::None
+    }
 }
 
 fn draw_timeline(

@@ -18,8 +18,8 @@ mod settings;
 mod transport;
 mod views;
 
-pub use arrangement::draw_arrangement_view;
-pub use browser::draw_browser;
+pub use arrangement::{draw_arrangement_view, ArrangementAction};
+// Browser panel removed — instruments assign from Device Rack; tracks from Session/Arrangement.
 pub use device_rack::draw_device_rack;
 pub use generate::{
     apply_generate, apply_generate_band, auto_role_for_track, draw_generate_view,
@@ -35,7 +35,7 @@ pub use piano_overlay::{
     clamp_piano_low, clip_step_at, draw_piano_overlay, ensure_note_visible,
     glow_from_clip_notes, note_glow_off, note_glow_on, tick_note_glow, PIANO_DEFAULT_LOW,
 };
-pub use push_pads::draw_virtual_push;
+pub use push_pads::{draw_virtual_push, pad_glow_on, tick_pad_glow};
 pub use session::{draw_session_view, SessionAction, SessionLaunch};
 pub use settings::{draw_settings, SettingsState, SettingsView};
 pub use transport::{draw_transport, TransportAction};

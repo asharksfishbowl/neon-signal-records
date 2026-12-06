@@ -83,7 +83,6 @@ pub struct SettingsView<'a> {
     pub show_midi_editor: &'a mut bool,
     pub show_virtual_push: &'a mut bool,
     pub show_piano_guide: &'a mut bool,
-    pub show_browser: &'a mut bool,
     pub show_devices: &'a mut bool,
     pub show_levels: &'a mut bool,
 }
@@ -115,7 +114,6 @@ pub fn draw_settings(
         show_midi_editor,
         show_virtual_push,
         show_piano_guide,
-        show_browser,
         show_devices,
         show_levels,
     } = view;
@@ -193,7 +191,6 @@ pub fn draw_settings(
                                 show_midi_editor,
                                 show_virtual_push,
                                 show_piano_guide,
-                                show_browser,
                                 show_devices,
                                 show_levels,
                             );
@@ -406,7 +403,6 @@ fn draw_interface_tab(
     show_midi_editor: &mut bool,
     show_virtual_push: &mut bool,
     show_piano_guide: &mut bool,
-    show_browser: &mut bool,
     show_devices: &mut bool,
     show_levels: &mut bool,
 ) {
@@ -422,16 +418,17 @@ fn draw_interface_tab(
     );
     ui.add_space(8.0);
 
-    ui.checkbox(show_browser, "Browser (left)");
     ui.checkbox(show_devices, "Device Rack (right)");
     ui.checkbox(show_levels, "Levels");
-    ui.checkbox(show_piano_guide, "Play guide (notes + neon keys)");
+    ui.checkbox(show_piano_guide, "Play guide (88-key board + notes)");
+    ui.checkbox(show_virtual_push, "Virtual Push (beside keys)");
     ui.checkbox(show_midi_editor, "MIDI clip editor");
-    ui.checkbox(show_virtual_push, "Virtual Push pads");
     ui.label(
-        RichText::new("Each panel also has a ▾ collapse control in its header.")
-            .small()
-            .weak(),
+        RichText::new(
+            "Assign instruments from Device Rack. Add/remove tracks in Session or Arrangement.",
+        )
+        .small()
+        .weak(),
     );
 }
 

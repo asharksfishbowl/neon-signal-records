@@ -83,9 +83,9 @@ impl LiveTrackVoice {
     }
 
     pub fn note_on(&mut self, note: u8, velocity: f32) {
-        let vel = (velocity * self.gain.max(0.35) * 1.35).clamp(0.15, 1.0);
+        let vel = (velocity * self.gain.clamp(0.2, 1.0)).clamp(0.12, 0.95);
         // Piano: don't over-boost — keeps the tone warm instead of brittle.
-        let piano_vel = (velocity * self.gain.max(0.4)).clamp(0.12, 0.95);
+        let piano_vel = (velocity * self.gain.max(0.35)).clamp(0.12, 0.9);
         self.held_note = Some(note);
         match self.kind {
             InstrumentKind::SineSynth => {

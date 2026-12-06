@@ -21,6 +21,14 @@ fn is_section(kind: InstrumentKind) -> bool {
     )
 }
 
+fn resolve_sf_program(kind: InstrumentKind, sf_program: u8) -> u8 {
+    if sf_program != 0 || matches!(kind, InstrumentKind::GrandPiano) {
+        sf_program
+    } else {
+        kind.default_sf_program()
+    }
+}
+
 /// A launched clip pattern playing on one track.
 #[derive(Debug)]
 pub struct TrackClipPlayer {
@@ -32,7 +40,7 @@ pub struct TrackClipPlayer {
     pub gain: f32,
     /// GM drum kit program when `kind` is DrumKit.
     pub drum_program: u8,
-    /// GM melodic program for SoundFont strings (and similar).
+    /// GM melodic program for SoundFont instruments.
     pub sf_program: u8,
     pub active: bool,
     step: usize,
@@ -45,12 +53,10 @@ pub struct TrackClipPlayer {
     drum_amp: f32,
     drum_phase: f32,
     sample_rate: f32,
-    /// Last MIDI note sent to the shared SoundFont piano (for clip playback).
-    sf_note: Option<u8>,
+    /// Active SoundFont melodic notes this step.
+    sf_melodic_notes: Vec<u8>,
     /// Active SoundFont drum notes this step (for note-offs).
     sf_drum_notes: Vec<u8>,
-    /// Active SoundFont string notes this step (chords / ensembles).
-    sf_string_notes: Vec<u8>,
 }
 
 impl TrackClipPlayer {
@@ -73,9 +79,8 @@ impl TrackClipPlayer {
             drum_amp: 0.0,
             drum_phase: 0.0,
             sample_rate,
-            sf_note: None,
+            sf_melodic_notes: Vec::new(),
             sf_drum_notes: Vec::new(),
-            sf_string_notes: Vec::new(),
         }
     }
 
@@ -98,9 +103,8 @@ impl TrackClipPlayer {
         self.sf_program = sf_program;
         self.active = !self.notes.is_empty();
         self.step = usize::MAX;
-        self.sf_note = None;
+        self.sf_melodic_notes.clear();
         self.sf_drum_notes.clear();
-        self.sf_string_notes.clear();
         self.voice_sine.note_off();
         self.voice_saw.note_off();
         self.voice_piano.force_off();
@@ -108,9 +112,9 @@ impl TrackClipPlayer {
         self.drum_samples_left = 0;
     }
 
-    pub fn stop(&mut self, sampled: &mut SampledPiano) {
+    pub fn stop(&mut self, track: usize, sampled: &mut SampledPiano) {
         self.active = false;
-        self.release_sf(sampled);
+        self.release_sf(track, sampled);
         self.voice_sine.note_off();
         self.voice_saw.note_off();
         self.voice_piano.force_off();
@@ -136,54 +140,35 @@ impl TrackClipPlayer {
         out
     }
 
-    fn release_sf(&mut self, sampled: &mut SampledPiano) {
-        if let Some(n) = self.sf_note.take() {
-            match self.kind {
-                InstrumentKind::GrandPiano => sampled.note_off_grand(n),
-                InstrumentKind::ElectricPiano => sampled.note_off_ep(n),
-                _ => {}
-            }
+    fn release_sf(&mut self, track: usize, sampled: &mut SampledPiano) {
+        for n in self.sf_melodic_notes.drain(..) {
+            sampled.note_off_melodic(track, n);
         }
         for n in self.sf_drum_notes.drain(..) {
             sampled.note_off_drum(n);
         }
-        for n in self.sf_string_notes.drain(..) {
-            sampled.note_off_strings(n);
-        }
     }
 
-    fn trigger_sf_hits(&mut self, hits: &[u8], sampled: &mut SampledPiano) {
-        self.release_sf(sampled);
+    fn trigger_sf_hits(&mut self, track: usize, hits: &[u8], sampled: &mut SampledPiano) {
+        self.release_sf(track, sampled);
         if hits.is_empty() || !sampled.is_ready() {
             return;
         }
+        // Shared velocity curve — preset gain nudges, fader (CC7) owns loudness.
+        let vel = (self.gain.max(0.35) * 1.15).clamp(0.22, 1.0);
         match self.kind {
-            InstrumentKind::GrandPiano => {
-                let note = hits[0];
-                let vel = (self.gain.max(0.55) * 1.25).clamp(0.25, 1.0);
-                sampled.note_on_grand(note, vel);
-                self.sf_note = Some(note);
-            }
-            InstrumentKind::ElectricPiano => {
-                let note = hits[0];
-                let vel = self.gain.clamp(0.2, 1.0);
-                sampled.note_on_ep(note, vel);
-                self.sf_note = Some(note);
-            }
-            InstrumentKind::Strings => {
-                sampled.set_strings_program(self.sf_program);
-                let vel = (self.gain.max(0.45) * 1.1).clamp(0.22, 1.0);
-                for &note in hits {
-                    sampled.note_on_strings(note, vel);
-                    self.sf_string_notes.push(note);
-                }
-            }
             InstrumentKind::DrumKit => {
                 sampled.set_drum_program(self.drum_program);
-                let vel = (self.gain.max(0.55) * 1.15).clamp(0.3, 1.0);
                 for &note in hits {
-                    sampled.note_on_drum(note, vel);
+                    sampled.note_on_drum(track, note, vel);
                     self.sf_drum_notes.push(note);
+                }
+            }
+            k if k.uses_sf_melodic() => {
+                let prog = resolve_sf_program(k, self.sf_program);
+                for &note in hits {
+                    sampled.note_on_melodic(track, prog, note, vel);
+                    self.sf_melodic_notes.push(note);
                 }
             }
             _ => {}
@@ -192,7 +177,7 @@ impl TrackClipPlayer {
 
     fn trigger_step(&mut self, note: u8) {
         match self.kind {
-            InstrumentKind::SineSynth => {
+            InstrumentKind::SineSynth | InstrumentKind::MelodicSf => {
                 self.voice_saw.note_off();
                 self.voice_piano.force_off();
                 self.voice_section.force_off();
@@ -253,7 +238,12 @@ impl TrackClipPlayer {
     }
 
     /// Advance pattern to the step for `beat_position` and render one sample.
-    pub fn process(&mut self, beat_position: f64, sampled: &mut SampledPiano) -> f32 {
+    pub fn process(
+        &mut self,
+        track: usize,
+        beat_position: f64,
+        sampled: &mut SampledPiano,
+    ) -> f32 {
         if !self.active || self.notes.is_empty() {
             return 0.0;
         }
@@ -267,17 +257,10 @@ impl TrackClipPlayer {
             self.step = step;
             let hits = self.hits_at(step);
             let use_sf = sampled.is_ready()
-                && matches!(
-                    self.kind,
-                    InstrumentKind::GrandPiano
-                        | InstrumentKind::ElectricPiano
-                        | InstrumentKind::Strings
-                        | InstrumentKind::DrumKit
-                );
+                && (self.kind.uses_sf_melodic() || matches!(self.kind, InstrumentKind::DrumKit));
             if use_sf {
-                self.trigger_sf_hits(&hits, sampled);
+                self.trigger_sf_hits(track, &hits, sampled);
             } else {
-                // Stub path is monophonic — fire the first hit.
                 self.trigger_step(hits.first().copied().unwrap_or(0));
             }
         }
@@ -285,16 +268,19 @@ impl TrackClipPlayer {
         match self.kind {
             InstrumentKind::SineSynth => self.voice_sine.process(),
             InstrumentKind::SawSynth => self.voice_saw.process(),
-            InstrumentKind::GrandPiano
-            | InstrumentKind::ElectricPiano
-            | InstrumentKind::Strings
-            | InstrumentKind::DrumKit => {
+            InstrumentKind::MelodicSf => {
                 if sampled.is_ready() {
-                    // Audio comes from the shared SoundFont bus.
                     0.0
-                } else if matches!(self.kind, InstrumentKind::DrumKit) {
+                } else {
+                    self.voice_sine.process()
+                }
+            }
+            k if k.uses_sf_melodic() || matches!(k, InstrumentKind::DrumKit) => {
+                if sampled.is_ready() {
+                    0.0
+                } else if matches!(k, InstrumentKind::DrumKit) {
                     self.process_stub_drum()
-                } else if matches!(self.kind, InstrumentKind::Strings) {
+                } else if is_section(k) {
                     self.voice_section.process()
                 } else {
                     self.voice_piano.process()
@@ -369,13 +355,13 @@ impl SessionSequencer {
 
     pub fn stop_track(&mut self, track: usize, sampled: &mut SampledPiano) {
         if let Some(t) = self.tracks.get_mut(track) {
-            t.stop(sampled);
+            t.stop(track, sampled);
         }
     }
 
     pub fn stop_all(&mut self, sampled: &mut SampledPiano) {
-        for t in &mut self.tracks {
-            t.stop(sampled);
+        for (i, t) in self.tracks.iter_mut().enumerate() {
+            t.stop(i, sampled);
         }
     }
 
@@ -388,7 +374,7 @@ impl SessionSequencer {
     ) {
         for (i, track) in self.tracks.iter_mut().enumerate() {
             if let Some(slot) = out.get_mut(i) {
-                *slot = track.process(beat_position, sampled);
+                *slot = track.process(i, beat_position, sampled);
             }
         }
     }
@@ -415,10 +401,9 @@ mod tests {
         assert!(seq.tracks[0].active);
         let mut buf = [0.0f32; 1];
         seq.process_tracks(0.0, &mut buf, &mut sf);
-        // First step is note 60 — should produce some energy eventually
         let mut energy = 0.0f32;
         for i in 0..2000 {
-            let beat = i as f64 * (120.0 / 60.0) / 48_000.0; // at 120bpm
+            let beat = i as f64 * (120.0 / 60.0) / 48_000.0;
             seq.process_tracks(beat, &mut buf, &mut sf);
             energy += buf[0].abs();
         }
@@ -429,7 +414,16 @@ mod tests {
     fn stop_silences_track() {
         let mut seq = SessionSequencer::new(1, 48_000.0);
         let mut sf = SampledPiano::try_load(48_000.0);
-        seq.launch_track(0, vec![60], Vec::new(), 4.0, InstrumentKind::SawSynth, 0.5, 0, 0);
+        seq.launch_track(
+            0,
+            vec![60],
+            Vec::new(),
+            4.0,
+            InstrumentKind::SawSynth,
+            0.5,
+            0,
+            0,
+        );
         seq.stop_track(0, &mut sf);
         let mut buf = [0.0f32; 1];
         seq.process_tracks(0.1, &mut buf, &mut sf);

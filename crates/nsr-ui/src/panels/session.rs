@@ -20,6 +20,12 @@ pub enum SessionAction {
     SelectTrack { track: usize },
     /// Create MIDI clip in empty slot and select it.
     CreateAndSelect { track: usize, scene: usize },
+    /// Append a MIDI track.
+    AddTrack,
+    /// Remove the focused track.
+    RemoveTrack,
+    /// Append a Return track.
+    AddReturn,
 }
 
 /// Session grid: scenes (rows) × tracks (columns) with launchable clips.
@@ -30,6 +36,7 @@ pub fn draw_session_view(
     selected_track: usize,
 ) -> Option<SessionAction> {
     let mut action: Option<SessionAction> = None;
+    let mut track_action: Option<SessionAction> = None;
 
     ui.horizontal(|ui| {
         ui.label(
@@ -39,11 +46,34 @@ pub fn draw_session_view(
         );
         ui.label(
             RichText::new(
-                "Click launch · Right-click select · Empty: double-click create · Play starts selected row",
+                "Click launch · Right-click select · Empty: double-click create",
             )
             .small()
             .weak(),
         );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .small_button(RichText::new("− Track").color(NEON_MAGENTA))
+                .on_hover_text("Remove selected track")
+                .clicked()
+            {
+                track_action = Some(SessionAction::RemoveTrack);
+            }
+            if ui
+                .small_button("+ Return")
+                .on_hover_text("Add a Return track for sends")
+                .clicked()
+            {
+                track_action = Some(SessionAction::AddReturn);
+            }
+            if ui
+                .button(RichText::new("+ Track").strong().color(NEON_CYAN))
+                .on_hover_text("Add a MIDI track")
+                .clicked()
+            {
+                track_action = Some(SessionAction::AddTrack);
+            }
+        });
     });
     ui.add_space(4.0);
 
@@ -261,5 +291,5 @@ pub fn draw_session_view(
         }
     });
 
-    action
+    track_action.or(action)
 }

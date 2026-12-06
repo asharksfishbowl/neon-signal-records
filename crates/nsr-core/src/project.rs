@@ -99,12 +99,61 @@ fn default_master_volume() -> f32 {
 
 impl Default for Project {
     fn default() -> Self {
-        Self::demo()
+        Self::blank()
     }
 }
 
 impl Project {
-    /// Starter session with synthwave-flavored demo clips.
+    /// Empty session — factory instruments loaded, no demo clips.
+    pub fn blank() -> Self {
+        let instruments = InstrumentPreset::factory_bank();
+        let piano = instruments
+            .iter()
+            .find(|i| i.name == "Grand Piano")
+            .map(|i| i.id);
+        let kit = instruments
+            .iter()
+            .find(|i| i.name == "Standard Kit")
+            .map(|i| i.id);
+
+        let scenes = vec![
+            Scene::new("Scene 1", 0),
+            Scene::new("Scene 2", 1),
+            Scene::new("Scene 3", 2),
+            Scene::new("Scene 4", 3),
+        ];
+        let n = scenes.len();
+
+        let mut tracks = vec![
+            Track::midi("Track 1", n),
+            Track::midi("Track 2", n),
+            Track::midi("Track 3", n),
+            Track::midi("Drums", n),
+        ];
+        tracks[0].instrument = piano;
+        tracks[0].armed = true;
+        tracks[3].instrument = kit;
+
+        let mut out = Self {
+            name: "Untitled".into(),
+            tempo_bpm: DEFAULT_TEMPO_BPM,
+            transport: TransportState::Stopped,
+            scenes,
+            tracks,
+            instruments,
+            master_volume: 0.85,
+            arrangement_markers: Vec::new(),
+            arrangement: Arrangement::default(),
+            launch_quantize: LaunchQuantize::Beat,
+            record_to_arrangement: false,
+            count_in_bars: 1,
+            arrangement_play: false,
+        };
+        out.sync_send_slots();
+        out
+    }
+
+    /// Starter session with synthwave-flavored demo clips (tests / offline render).
     pub fn demo() -> Self {
         let instruments = InstrumentPreset::factory_bank();
         let by_name = |name: &str| {
@@ -570,6 +619,9 @@ impl Project {
             InstrumentKind::WindFlute => InstrumentPreset::flute(name),
             InstrumentKind::WindReed => InstrumentPreset::reed(name),
             InstrumentKind::PercussionTuned => InstrumentPreset::perc_tuned(name),
+            InstrumentKind::MelodicSf => {
+                InstrumentPreset::melodic_sf(name, "Leads", 80, 0.36)
+            }
         };
         self.instruments.push(preset);
         self.instruments.len() - 1
