@@ -1215,6 +1215,15 @@ impl NeonSignalApp {
                 self.audio
                     .live_melodic_on(track, note, vel, gain, prog);
             }
+            InstrumentKind::ElectricBass => {
+                // Real Yamaha RBX samples (finger/pick); modeled pluck if bank missing.
+                let prog = if sf_program != 0 {
+                    sf_program
+                } else {
+                    kind.default_sf_program()
+                };
+                self.audio.live_bass_on(track, note, vel, gain, prog);
+            }
             _ => {
                 self.audio.live_note_on(track, note, vel, kind, gain);
             }

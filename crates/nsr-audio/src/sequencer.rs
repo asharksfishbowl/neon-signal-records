@@ -3,8 +3,10 @@
 use nsr_core::InstrumentKind;
 use std::f32::consts::TAU;
 
+use crate::bass::BassPoly;
 use crate::instruments::{SawVoice, SineVoice, Voice};
 use crate::piano::PianoVoice;
+use crate::sampled_bass::{BassArticulation, SampledBass};
 use crate::section::SectionVoice;
 use crate::sf_piano::SampledPiano;
 
@@ -48,6 +50,7 @@ pub struct TrackClipPlayer {
     voice_saw: SawVoice,
     voice_piano: PianoVoice,
     voice_section: SectionVoice,
+    voice_bass: BassPoly,
     /// Transient envelope for drum stubs (samples remaining).
     drum_samples_left: u32,
     drum_amp: f32,
@@ -57,6 +60,8 @@ pub struct TrackClipPlayer {
     sf_melodic_notes: Vec<u8>,
     /// Active SoundFont drum notes this step (for note-offs).
     sf_drum_notes: Vec<u8>,
+    /// Active sampled-bass notes this step.
+    bass_notes: Vec<u8>,
 }
 
 impl TrackClipPlayer {
@@ -75,12 +80,14 @@ impl TrackClipPlayer {
             voice_saw: SawVoice::new(sample_rate),
             voice_piano: PianoVoice::new(sample_rate),
             voice_section: SectionVoice::new(sample_rate),
+            voice_bass: BassPoly::new(sample_rate),
             drum_samples_left: 0,
             drum_amp: 0.0,
             drum_phase: 0.0,
             sample_rate,
             sf_melodic_notes: Vec::new(),
             sf_drum_notes: Vec::new(),
+            bass_notes: Vec::new(),
         }
     }
 
@@ -105,20 +112,24 @@ impl TrackClipPlayer {
         self.step = usize::MAX;
         self.sf_melodic_notes.clear();
         self.sf_drum_notes.clear();
+        self.bass_notes.clear();
         self.voice_sine.note_off();
         self.voice_saw.note_off();
         self.voice_piano.force_off();
         self.voice_section.force_off();
+        self.voice_bass.all_notes_off();
         self.drum_samples_left = 0;
     }
 
-    pub fn stop(&mut self, track: usize, sampled: &mut SampledPiano) {
+    pub fn stop(&mut self, track: usize, sampled: &mut SampledPiano, bass: &mut SampledBass) {
         self.active = false;
         self.release_sf(track, sampled);
+        self.release_bass(track, bass);
         self.voice_sine.note_off();
         self.voice_saw.note_off();
         self.voice_piano.force_off();
         self.voice_section.force_off();
+        self.voice_bass.all_notes_off();
         self.drum_samples_left = 0;
         self.step = usize::MAX;
     }
@@ -149,13 +160,32 @@ impl TrackClipPlayer {
         }
     }
 
+    fn release_bass(&mut self, track: usize, bass: &mut SampledBass) {
+        for n in self.bass_notes.drain(..) {
+            bass.note_off(track, n);
+        }
+    }
+
+    fn trigger_bass_hits(&mut self, track: usize, hits: &[u8], bass: &mut SampledBass) {
+        self.release_bass(track, bass);
+        if hits.is_empty() || !bass.is_ready() {
+            return;
+        }
+        let vel = (self.gain.max(0.4) * 1.05).clamp(0.25, 1.0);
+        let art = BassArticulation::from_sf_program(self.sf_program);
+        for &note in hits {
+            bass.note_on(track, note, vel, art);
+            self.bass_notes.push(note);
+        }
+    }
+
     fn trigger_sf_hits(&mut self, track: usize, hits: &[u8], sampled: &mut SampledPiano) {
         self.release_sf(track, sampled);
         if hits.is_empty() || !sampled.is_ready() {
             return;
         }
         // Shared velocity curve — preset gain nudges, fader (CC7) owns loudness.
-        let vel = (self.gain.max(0.35) * 1.15).clamp(0.22, 1.0);
+        let mut vel = (self.gain.max(0.35) * 1.15).clamp(0.22, 1.0);
         match self.kind {
             InstrumentKind::DrumKit => {
                 sampled.set_drum_program(self.drum_program);
@@ -166,6 +196,13 @@ impl TrackClipPlayer {
             }
             k if k.uses_sf_melodic() => {
                 let prog = resolve_sf_program(k, self.sf_program);
+                // Real bass samples handle 32–35 elsewhere.
+                if (32..=35).contains(&prog) {
+                    return;
+                }
+                if (36..=39).contains(&prog) {
+                    vel = (vel * 1.12).clamp(0.28, 1.0);
+                }
                 for &note in hits {
                     sampled.note_on_melodic(track, prog, note, vel);
                     self.sf_melodic_notes.push(note);
@@ -201,16 +238,29 @@ impl TrackClipPlayer {
                 self.voice_sine.note_off();
                 self.voice_saw.note_off();
                 self.voice_section.force_off();
+                self.voice_bass.all_notes_off();
                 if note == 0 {
                     self.voice_piano.note_off();
                 } else {
                     self.voice_piano.note_on(note, self.gain);
                 }
             }
+            InstrumentKind::ElectricBass => {
+                self.voice_sine.note_off();
+                self.voice_saw.note_off();
+                self.voice_piano.force_off();
+                self.voice_section.force_off();
+                if note == 0 {
+                    self.voice_bass.all_notes_off();
+                } else {
+                    self.voice_bass.note_on(note, self.gain.max(0.4));
+                }
+            }
             k if is_section(k) => {
                 self.voice_sine.note_off();
                 self.voice_saw.note_off();
                 self.voice_piano.force_off();
+                self.voice_bass.all_notes_off();
                 if note == 0 {
                     self.voice_section.note_off();
                 } else {
@@ -222,6 +272,7 @@ impl TrackClipPlayer {
                 self.voice_saw.note_off();
                 self.voice_piano.force_off();
                 self.voice_section.force_off();
+                self.voice_bass.all_notes_off();
                 if note == 0 {
                     self.drum_samples_left = 0;
                 } else {
@@ -243,6 +294,7 @@ impl TrackClipPlayer {
         track: usize,
         beat_position: f64,
         sampled: &mut SampledPiano,
+        bass: &mut SampledBass,
     ) -> f32 {
         if !self.active || self.notes.is_empty() {
             return 0.0;
@@ -256,9 +308,19 @@ impl TrackClipPlayer {
         if step != self.step {
             self.step = step;
             let hits = self.hits_at(step);
+            let prog = resolve_sf_program(self.kind, self.sf_program);
+            let use_real_bass = bass.is_ready()
+                && (matches!(self.kind, InstrumentKind::ElectricBass)
+                    || (matches!(self.kind, InstrumentKind::MelodicSf)
+                        && (32..=35).contains(&prog)));
             let use_sf = sampled.is_ready()
+                && !use_real_bass
                 && (self.kind.uses_sf_melodic() || matches!(self.kind, InstrumentKind::DrumKit));
-            if use_sf {
+            if use_real_bass {
+                self.release_sf(track, sampled);
+                self.trigger_bass_hits(track, &hits, bass);
+            } else if use_sf {
+                self.release_bass(track, bass);
                 self.trigger_sf_hits(track, &hits, sampled);
             } else {
                 self.trigger_step(hits.first().copied().unwrap_or(0));
@@ -268,8 +330,18 @@ impl TrackClipPlayer {
         match self.kind {
             InstrumentKind::SineSynth => self.voice_sine.process(),
             InstrumentKind::SawSynth => self.voice_saw.process(),
+            InstrumentKind::ElectricBass => {
+                if bass.is_ready() {
+                    0.0
+                } else {
+                    self.voice_bass.process()
+                }
+            }
             InstrumentKind::MelodicSf => {
-                if sampled.is_ready() {
+                let prog = resolve_sf_program(self.kind, self.sf_program);
+                if bass.is_ready() && (32..=35).contains(&prog) {
+                    0.0
+                } else if sampled.is_ready() {
                     0.0
                 } else {
                     self.voice_sine.process()
@@ -353,15 +425,20 @@ impl SessionSequencer {
         }
     }
 
-    pub fn stop_track(&mut self, track: usize, sampled: &mut SampledPiano) {
+    pub fn stop_track(
+        &mut self,
+        track: usize,
+        sampled: &mut SampledPiano,
+        bass: &mut SampledBass,
+    ) {
         if let Some(t) = self.tracks.get_mut(track) {
-            t.stop(track, sampled);
+            t.stop(track, sampled, bass);
         }
     }
 
-    pub fn stop_all(&mut self, sampled: &mut SampledPiano) {
+    pub fn stop_all(&mut self, sampled: &mut SampledPiano, bass: &mut SampledBass) {
         for (i, t) in self.tracks.iter_mut().enumerate() {
-            t.stop(i, sampled);
+            t.stop(i, sampled, bass);
         }
     }
 
@@ -371,10 +448,11 @@ impl SessionSequencer {
         beat_position: f64,
         out: &mut [f32],
         sampled: &mut SampledPiano,
+        bass: &mut SampledBass,
     ) {
         for (i, track) in self.tracks.iter_mut().enumerate() {
             if let Some(slot) = out.get_mut(i) {
-                *slot = track.process(i, beat_position, sampled);
+                *slot = track.process(i, beat_position, sampled, bass);
             }
         }
     }
@@ -388,6 +466,7 @@ mod tests {
     fn launches_and_steps_notes() {
         let mut seq = SessionSequencer::new(1, 48_000.0);
         let mut sf = SampledPiano::try_load(48_000.0);
+        let mut bass = SampledBass::try_load(48_000.0);
         seq.launch_track(
             0,
             vec![60, 0, 64, 0],
@@ -400,11 +479,11 @@ mod tests {
         );
         assert!(seq.tracks[0].active);
         let mut buf = [0.0f32; 1];
-        seq.process_tracks(0.0, &mut buf, &mut sf);
+        seq.process_tracks(0.0, &mut buf, &mut sf, &mut bass);
         let mut energy = 0.0f32;
         for i in 0..2000 {
             let beat = i as f64 * (120.0 / 60.0) / 48_000.0;
-            seq.process_tracks(beat, &mut buf, &mut sf);
+            seq.process_tracks(beat, &mut buf, &mut sf, &mut bass);
             energy += buf[0].abs();
         }
         assert!(energy > 0.0, "expected audible energy from sine clip");
@@ -414,6 +493,7 @@ mod tests {
     fn stop_silences_track() {
         let mut seq = SessionSequencer::new(1, 48_000.0);
         let mut sf = SampledPiano::try_load(48_000.0);
+        let mut bass = SampledBass::try_load(48_000.0);
         seq.launch_track(
             0,
             vec![60],
@@ -424,9 +504,9 @@ mod tests {
             0,
             0,
         );
-        seq.stop_track(0, &mut sf);
+        seq.stop_track(0, &mut sf, &mut bass);
         let mut buf = [0.0f32; 1];
-        seq.process_tracks(0.1, &mut buf, &mut sf);
+        seq.process_tracks(0.1, &mut buf, &mut sf, &mut bass);
         assert_eq!(buf[0], 0.0);
     }
 }

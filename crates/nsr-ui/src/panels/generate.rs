@@ -1217,7 +1217,8 @@ pub fn auto_role_for_track(project: &Project, track: usize) -> TrackRole {
         Some(nsr_core::InstrumentKind::SamplerStub)
         | Some(nsr_core::InstrumentKind::DrumKit)
         | Some(nsr_core::InstrumentKind::PercussionTuned) => TrackRole::Drums,
-        Some(nsr_core::InstrumentKind::SawSynth) if track == 0 => TrackRole::Bass,
+        Some(nsr_core::InstrumentKind::ElectricBass)
+        | Some(nsr_core::InstrumentKind::SawSynth) => TrackRole::Bass,
         Some(nsr_core::InstrumentKind::MelodicSf) => {
             // Rough role from GM program family.
             let prog = t

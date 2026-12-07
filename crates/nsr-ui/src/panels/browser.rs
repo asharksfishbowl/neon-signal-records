@@ -73,6 +73,7 @@ pub fn draw_browser(
                     InstrumentKind::ElectricPiano,
                     InstrumentKind::Organ,
                     InstrumentKind::Clav,
+                    InstrumentKind::ElectricBass,
                     InstrumentKind::MelodicSf,
                     InstrumentKind::Brass,
                     InstrumentKind::Strings,

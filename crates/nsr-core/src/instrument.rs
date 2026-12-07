@@ -46,6 +46,8 @@ pub enum InstrumentKind {
     PercussionTuned,
     /// General MIDI melodic SoundFont (leads, pads, bass, guitars, choir…).
     MelodicSf,
+    /// Sampled electric bass (FreePats Yamaha RBX) with modeled fallback.
+    ElectricBass,
 }
 
 impl InstrumentKind {
@@ -65,6 +67,7 @@ impl InstrumentKind {
             Self::WindReed => "Reed",
             Self::PercussionTuned => "Tuned Perc",
             Self::MelodicSf => "GM Melodic",
+            Self::ElectricBass => "Electric Bass",
         }
     }
 
@@ -84,6 +87,7 @@ impl InstrumentKind {
             Self::WindReed => "reed",
             Self::PercussionTuned => "timp",
             Self::MelodicSf => "gm",
+            Self::ElectricBass => "bass",
         }
     }
 
@@ -119,6 +123,7 @@ impl InstrumentKind {
             Self::WindFlute => 73,
             Self::WindReed => 71,
             Self::MelodicSf => 80,
+            Self::ElectricBass => 33, // Fingered Bass (SF fallback program)
             _ => 0,
         }
     }
@@ -232,6 +237,18 @@ impl InstrumentPreset {
         p
     }
 
+    /// Sampled electric / finger bass (FreePats Yamaha RBX WAVs).
+    pub fn electric_bass(name: impl Into<String>) -> Self {
+        Self::electric_bass_prog(name, 33)
+    }
+
+    /// Electric bass; `program` picks finger (32/33/35) vs pick (34) articulation.
+    pub fn electric_bass_prog(name: impl Into<String>, program: u8) -> Self {
+        let mut p = Self::make(name, InstrumentKind::ElectricBass, "Bass", 0.68);
+        p.sf_program = program;
+        p
+    }
+
     /// Resolved GM program for SoundFont playback.
     pub fn resolved_sf_program(&self) -> u8 {
         if self.sf_program != 0 || matches!(self.kind, InstrumentKind::GrandPiano) {
@@ -288,16 +305,19 @@ impl InstrumentPreset {
             Self::melodic_sf("Sweep Pad", "Pads", 95, 0.58),
             Self::melodic_sf("Glass Pad", "Pads", 88, 0.58),
             Self::sine("Neon Pad"),
-            // ── Bass ──────────────────────────────────────────────
-            Self::melodic_sf("Acoustic Bass", "Bass", 32, 0.58),
-            Self::melodic_sf("Finger Bass", "Bass", 33, 0.58),
-            Self::melodic_sf("Pick Bass", "Bass", 34, 0.58),
-            Self::melodic_sf("Fretless Bass", "Bass", 35, 0.58),
-            Self::melodic_sf("Slap Bass 1", "Bass", 36, 0.58),
-            Self::melodic_sf("Slap Bass 2", "Bass", 37, 0.58),
-            Self::melodic_sf("Synth Bass 1", "Bass", 38, 0.58),
-            Self::melodic_sf("Synth Bass 2", "Bass", 39, 0.58),
-            Self::saw("Sunset Bass"),
+            // ── Bass (SF samples preferred; modeled finger bass as fallback) ──
+            Self::electric_bass_prog("Neon Finger Bass", 33),
+            Self::electric_bass_prog("Round Jazz Bass", 32),
+            Self::electric_bass_prog("Sunset Bass", 34),
+            Self::electric_bass_prog("Fretless Glow", 35),
+            Self::melodic_sf("Acoustic Bass", "Bass", 32, 0.64),
+            Self::melodic_sf("Finger Bass", "Bass", 33, 0.64),
+            Self::melodic_sf("Pick Bass", "Bass", 34, 0.64),
+            Self::melodic_sf("Fretless Bass", "Bass", 35, 0.62),
+            Self::melodic_sf("Slap Bass 1", "Bass", 36, 0.62),
+            Self::melodic_sf("Slap Bass 2", "Bass", 37, 0.62),
+            Self::melodic_sf("Synth Bass 1", "Bass", 38, 0.55),
+            Self::melodic_sf("Synth Bass 2", "Bass", 39, 0.55),
             // ── Guitars ───────────────────────────────────────────
             Self::melodic_sf("Nylon Guitar", "Guitars", 24, 0.58),
             Self::melodic_sf("Steel Guitar", "Guitars", 25, 0.58),

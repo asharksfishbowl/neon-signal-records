@@ -4,6 +4,7 @@
 //! Uses `cpal` for output when a device is available; otherwise runs in silent stub mode.
 
 mod audio_clip;
+mod bass;
 mod clock;
 mod engine;
 mod instruments;
@@ -12,6 +13,7 @@ mod mixer;
 mod piano;
 mod record;
 mod render;
+mod sampled_bass;
 mod section;
 mod sequencer;
 mod sf_piano;
@@ -23,6 +25,7 @@ pub use clock::TransportClock;
 pub use engine::{
     list_output_devices, AudioDeviceInfo, AudioEngine, AudioError, ClipLaunch, EngineStatus,
 };
+pub use bass::{BassPoly, BassVoice};
 pub use instruments::{SawVoice, SineVoice, Voice};
 pub use live::{LivePlay, LiveTrackVoice};
 pub use mixer::{MeterLevels, Mixer};
@@ -31,6 +34,7 @@ pub use record::RecordBuffer;
 pub use render::{
     bounce_project_wav, launches_for_scene, render_progression, write_wav, RenderLaunch,
 };
+pub use sampled_bass::{BassArticulation, SampledBass};
 pub use section::{SectionPoly, SectionVoice};
 pub use sequencer::{SessionSequencer, TrackClipPlayer};
 pub use sf_piano::SampledPiano;

@@ -86,6 +86,7 @@ pub fn render_progression(
     mixer.set_master(project.master_volume);
 
     let mut sampled = crate::SampledPiano::try_load(sample_rate);
+    let mut bass = crate::SampledBass::try_load(sample_rate);
     let mut scratch = vec![0.0f32; tracks];
     let mut pcm = Vec::new();
 
@@ -104,7 +105,7 @@ pub fn render_progression(
                 .fold(4.0f32, f32::max)
         });
 
-        sequencer.stop_all(&mut sampled);
+        sequencer.stop_all(&mut sampled, &mut bass);
         for launch in &launches {
             sequencer.ensure_tracks(launch.track + 1, sample_rate);
             sequencer.launch_track(
@@ -126,7 +127,8 @@ pub fn render_progression(
         while clock.beat_position < scene_end {
             clock.advance(1);
             scratch.fill(0.0);
-            sequencer.process_tracks(clock.beat_position, &mut scratch, &mut sampled);
+            sequencer.process_tracks(clock.beat_position, &mut scratch, &mut sampled, &mut bass);
+            bass.mix_into(&mut scratch);
             // Device Rack FX per track (before mixer), matching the realtime callback.
             track_fx.process_tracks(&mut scratch);
             let (l, _r) = mixer.mix_mono(&mut scratch);

@@ -111,6 +111,10 @@ impl Project {
             .iter()
             .find(|i| i.name == "Grand Piano")
             .map(|i| i.id);
+        let bass = instruments
+            .iter()
+            .find(|i| i.name == "Neon Finger Bass")
+            .map(|i| i.id);
         let kit = instruments
             .iter()
             .find(|i| i.name == "Standard Kit")
@@ -126,12 +130,13 @@ impl Project {
 
         let mut tracks = vec![
             Track::midi("Track 1", n),
-            Track::midi("Track 2", n),
+            Track::midi("Bass", n),
             Track::midi("Track 3", n),
             Track::midi("Drums", n),
         ];
         tracks[0].instrument = piano;
         tracks[0].armed = true;
+        tracks[1].instrument = bass;
         tracks[3].instrument = kit;
 
         let mut out = Self {
@@ -622,6 +627,7 @@ impl Project {
             InstrumentKind::MelodicSf => {
                 InstrumentPreset::melodic_sf(name, "Leads", 80, 0.36)
             }
+            InstrumentKind::ElectricBass => InstrumentPreset::electric_bass(name),
         };
         self.instruments.push(preset);
         self.instruments.len() - 1

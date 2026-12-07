@@ -5,8 +5,8 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use crate::{
-    AudioClipPlayer, FxSlotSync, LivePlay, MeterLevels, Mixer, RecordBuffer, SampledPiano,
-    SessionSequencer, TrackFxBank, TransportClock,
+    AudioClipPlayer, BassArticulation, FxSlotSync, LivePlay, MeterLevels, Mixer, RecordBuffer,
+    SampledBass, SampledPiano, SessionSequencer, TrackFxBank, TransportClock,
 };
 
 #[derive(Debug, Error)]
@@ -38,6 +38,8 @@ pub struct EngineShared {
     pub live: LivePlay,
     /// FluidR3 sampled acoustic grand / EP (when SF2 is present).
     pub sampled_piano: SampledPiano,
+    /// Real electric-bass WAV bank (FreePats Yamaha RBX).
+    pub sampled_bass: SampledBass,
     /// Pan for the shared sampled-piano bus (−1…1).
     pub sf_pan: f32,
     /// Track index that owns the SF bus for metering / dials.
@@ -58,6 +60,7 @@ impl EngineShared {
     pub fn new(sample_rate: f32, tracks: usize) -> Self {
         // Load SF2 if already on disk (no network in constructors / tests).
         let sampled_piano = SampledPiano::try_load(sample_rate);
+        let sampled_bass = SampledBass::try_load(sample_rate);
         Self {
             clock: TransportClock::new(120.0, sample_rate),
             mixer: Mixer::new(tracks),
@@ -65,6 +68,7 @@ impl EngineShared {
             sequencer: SessionSequencer::new(tracks, sample_rate),
             live: LivePlay::new(tracks, sample_rate),
             sampled_piano,
+            sampled_bass,
             sf_pan: 0.0,
             sf_meter_track: 0,
             track_scratch: vec![0.0; tracks],
@@ -408,12 +412,14 @@ impl AudioEngine {
             let EngineShared {
                 sequencer,
                 sampled_piano,
+                sampled_bass,
                 record,
                 clock,
                 ..
             } = &mut *s;
-            sequencer.stop_all(sampled_piano);
+            sequencer.stop_all(sampled_piano, sampled_bass);
             sampled_piano.all_notes_off();
+            sampled_bass.all_notes_off();
             record.stop();
             clock.reset();
             clock.playing = false;
@@ -458,10 +464,11 @@ impl AudioEngine {
         let EngineShared {
             sequencer,
             sampled_piano,
+            sampled_bass,
             audio_clips,
             ..
         } = &mut *s;
-        sequencer.stop_track(track, sampled_piano);
+        sequencer.stop_track(track, sampled_piano, sampled_bass);
         audio_clips.stop_track(track);
     }
 
@@ -470,14 +477,16 @@ impl AudioEngine {
         let EngineShared {
             sequencer,
             sampled_piano,
+            sampled_bass,
             live,
             clock,
             audio_clips,
             ..
         } = &mut *s;
-        sequencer.stop_all(sampled_piano);
+        sequencer.stop_all(sampled_piano, sampled_bass);
         live.all_notes_off();
         sampled_piano.all_notes_off();
+        sampled_bass.all_notes_off();
         audio_clips.stop_all();
         clock.playing = false;
         clock.reset();
@@ -498,6 +507,17 @@ impl AudioEngine {
         if s.track_scratch.len() <= track {
             s.track_scratch.resize(track + 1, 0.0);
         }
+        // Real electric-bass samples (not FluidR3 GM).
+        if matches!(kind, InstrumentKind::ElectricBass) && s.sampled_bass.is_ready() {
+            let vel = (velocity * gain.max(0.4)).clamp(0.2, 1.0);
+            s.sampled_bass.note_on(
+                track,
+                note,
+                vel,
+                BassArticulation::from_sf_program(kind.default_sf_program()),
+            );
+            return;
+        }
         // Sampled FluidR3 melodic / drums — faders control level via CC7.
         if s.sampled_piano.is_ready() {
             let vel = (velocity * gain.max(0.35) * 1.2).clamp(0.18, 1.0);
@@ -516,6 +536,40 @@ impl AudioEngine {
             }
         }
         s.live.note_on(track, note, velocity, kind, gain);
+    }
+
+    /// Live electric bass with explicit GM program → finger/pick articulation.
+    pub fn live_bass_on(
+        &self,
+        track: usize,
+        note: u8,
+        velocity: f32,
+        gain: f32,
+        program: u8,
+    ) {
+        let mut s = self.shared.lock();
+        s.live.ensure_tracks(track + 1);
+        s.mixer.ensure_channels(track + 1);
+        if s.track_scratch.len() <= track {
+            s.track_scratch.resize(track + 1, 0.0);
+        }
+        let vel = (velocity * gain.max(0.4)).clamp(0.2, 1.0);
+        if s.sampled_bass.is_ready() {
+            s.sampled_bass.note_on(
+                track,
+                note,
+                vel,
+                BassArticulation::from_sf_program(program),
+            );
+            return;
+        }
+        s.live.note_on(
+            track,
+            note,
+            velocity,
+            InstrumentKind::ElectricBass,
+            gain,
+        );
     }
 
     /// Live drum-kit note with an explicit GM kit program.
@@ -576,9 +630,34 @@ impl AudioEngine {
         if s.track_scratch.len() <= track {
             s.track_scratch.resize(track + 1, 0.0);
         }
+        // Prefer real bass samples over FluidR3 GM bass (32–35).
+        if (32..=35).contains(&program) && s.sampled_bass.is_ready() {
+            let vel = (velocity * gain.max(0.4)).clamp(0.22, 1.0);
+            s.sampled_bass.note_on(
+                track,
+                note,
+                vel,
+                BassArticulation::from_sf_program(program),
+            );
+            return;
+        }
         if s.sampled_piano.is_ready() {
-            let vel = (velocity * gain.max(0.35) * 1.25).clamp(0.18, 1.0);
+            let mut vel = (velocity * gain.max(0.35) * 1.25).clamp(0.18, 1.0);
+            if (32..=39).contains(&program) {
+                vel = (vel * 1.12).clamp(0.25, 1.0);
+            }
             s.sampled_piano.note_on_melodic(track, program, note, vel);
+            return;
+        }
+        // SF missing — modeled bass is a better fallback than a sine for GM bass programs.
+        if (32..=39).contains(&program) {
+            s.live.note_on(
+                track,
+                note,
+                velocity,
+                InstrumentKind::ElectricBass,
+                gain,
+            );
             return;
         }
         s.live
@@ -591,12 +670,14 @@ impl AudioEngine {
             s.sampled_piano.note_off_melodic(track, note);
             s.sampled_piano.note_off_drum(note);
         }
+        s.sampled_bass.note_off(track, note);
         s.live.note_off(track, note);
     }
 
     pub fn live_all_notes_off(&self) {
         let mut s = self.shared.lock();
         s.sampled_piano.all_notes_off();
+        s.sampled_bass.all_notes_off();
         s.live.all_notes_off();
     }
 
@@ -625,6 +706,7 @@ impl AudioEngine {
             .map(|&(vol, muted, _)| (vol, muted))
             .collect();
         s.sampled_piano.sync_track_volumes(&vols);
+        s.sampled_bass.sync_track_volumes(&vols);
     }
 
     /// Rebuild per-track FX racks from Device Rack slots (UI → audio thread).
@@ -697,6 +779,7 @@ impl AudioEngine {
             })
             .collect();
         s.sampled_piano.sync_track_volumes(&vols);
+        s.sampled_bass.sync_track_volumes(&vols);
     }
 
     /// Peak meters for the Levels UI (green→red gauges). Applies release ballistics.
@@ -807,11 +890,17 @@ fn hydrate_sampled_piano(shared: &Arc<Mutex<EngineShared>>, sample_rate: f32) {
         let piano = SampledPiano::try_load(sample_rate);
         if piano.is_ready() {
             shared.lock().sampled_piano = piano;
-            return;
+        } else {
+            let piano = SampledPiano::ensure_and_load(sample_rate);
+            shared.lock().sampled_piano = piano;
         }
+    } else {
+        let piano = SampledPiano::ensure_and_load(sample_rate);
+        shared.lock().sampled_piano = piano;
     }
-    let piano = SampledPiano::ensure_and_load(sample_rate);
-    shared.lock().sampled_piano = piano;
+    let mut bass = SampledBass::try_load(sample_rate);
+    bass.set_sample_rate(sample_rate);
+    shared.lock().sampled_bass = bass;
 }
 
 fn build_stream<T>(
@@ -843,6 +932,7 @@ where
                     let EngineShared {
                         sequencer,
                         sampled_piano,
+                        sampled_bass,
                         live,
                         mixer,
                         record,
@@ -860,9 +950,10 @@ where
                     let tempo = clock.tempo_bpm;
                     let sr = clock.sample_rate;
 
-                    sequencer.process_tracks(beat, &mut scratch, sampled_piano);
+                    sequencer.process_tracks(beat, &mut scratch, sampled_piano, sampled_bass);
                     live.mix_into(&mut scratch);
                     audio_clips.mix_into(&mut scratch, tempo, sr);
+                    sampled_bass.mix_into(&mut scratch);
 
                     // SoundFont is one stereo bus (all melodic MIDI channels mixed).
                     // Per-track level for SF voices is CC7 (synced from faders). Do NOT
@@ -874,6 +965,9 @@ where
                         if sampled_piano.track_has_voices(ti) {
                             let g = mixer.channel_gains.get(ti).copied().unwrap_or(0.8);
                             mixer.bump_channel_peak(ti, sf.abs() * g * 1.8);
+                        }
+                        if sampled_bass.track_has_voices(ti) {
+                            mixer.bump_channel_peak(ti, scratch.get(ti).copied().unwrap_or(0.0).abs() * 1.4);
                         }
                     }
                     if sampled_piano.drums_have_voices() {

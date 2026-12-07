@@ -3,6 +3,7 @@
 use nsr_core::InstrumentKind;
 use std::f32::consts::TAU;
 
+use crate::bass::BassPoly;
 use crate::instruments::{SawVoice, SineVoice, Voice};
 use crate::piano::{PianoPoly, PianoVoice};
 use crate::section::SectionPoly;
@@ -36,6 +37,7 @@ pub struct LiveTrackVoice {
     voice_saw: SawVoice,
     piano: PianoPoly,
     section: SectionPoly,
+    bass: BassPoly,
     /// Kept for API compatibility / EP mono fallback path.
     _ep: PianoVoice,
     drum_samples_left: u32,
@@ -55,6 +57,7 @@ impl LiveTrackVoice {
             voice_saw: SawVoice::new(sample_rate),
             piano: PianoPoly::new(sample_rate),
             section: SectionPoly::new(sample_rate),
+            bass: BassPoly::new(sample_rate),
             _ep: PianoVoice::new(sample_rate),
             drum_samples_left: 0,
             drum_amp: 0.0,
@@ -70,7 +73,7 @@ impl LiveTrackVoice {
         self.gain = gain.clamp(0.0, 1.0);
     }
 
-    fn silence_others(&mut self, keep_piano: bool, keep_section: bool) {
+    fn silence_others(&mut self, keep_piano: bool, keep_section: bool, keep_bass: bool) {
         self.voice_sine.note_off();
         self.voice_saw.note_off();
         self.drum_samples_left = 0;
@@ -80,36 +83,44 @@ impl LiveTrackVoice {
         if !keep_section {
             self.section.all_notes_off();
         }
+        if !keep_bass {
+            self.bass.all_notes_off();
+        }
     }
 
     pub fn note_on(&mut self, note: u8, velocity: f32) {
         let vel = (velocity * self.gain.clamp(0.2, 1.0)).clamp(0.12, 0.95);
         // Piano: don't over-boost — keeps the tone warm instead of brittle.
         let piano_vel = (velocity * self.gain.max(0.35)).clamp(0.12, 0.9);
+        let bass_vel = (velocity * self.gain.max(0.4)).clamp(0.2, 0.95);
         self.held_note = Some(note);
         match self.kind {
             InstrumentKind::SineSynth => {
-                self.silence_others(false, false);
+                self.silence_others(false, false, false);
                 self.voice_sine.note_on(note, vel);
             }
             InstrumentKind::SawSynth => {
-                self.silence_others(false, false);
+                self.silence_others(false, false, false);
                 self.voice_saw.note_on(note, vel);
             }
             InstrumentKind::GrandPiano => {
-                self.silence_others(true, false);
+                self.silence_others(true, false, false);
                 self.piano.note_on(note, piano_vel);
             }
             InstrumentKind::ElectricPiano => {
-                self.silence_others(true, false);
+                self.silence_others(true, false, false);
                 self.piano.note_on(note, piano_vel * 0.9);
             }
+            InstrumentKind::ElectricBass => {
+                self.silence_others(false, false, true);
+                self.bass.note_on(note, bass_vel);
+            }
             k if is_section(k) => {
-                self.silence_others(false, true);
+                self.silence_others(false, true, false);
                 self.section.note_on(k, note, vel);
             }
             InstrumentKind::SamplerStub | InstrumentKind::DrumKit => {
-                self.silence_others(false, false);
+                self.silence_others(false, false, false);
                 self.drum_hz = 440.0 * 2f32.powf((note as f32 - 69.0) / 12.0);
                 self.drum_phase = 0.0;
                 self.drum_amp = vel;
@@ -123,6 +134,7 @@ impl LiveTrackVoice {
     pub fn note_off(&mut self, note: u8) {
         match self.kind {
             k if is_piano(k) => self.piano.note_off(note),
+            InstrumentKind::ElectricBass => self.bass.note_off(note),
             k if is_section(k) => self.section.note_off(note),
             InstrumentKind::SineSynth => {
                 if self.held_note == Some(note) {
@@ -147,6 +159,7 @@ impl LiveTrackVoice {
         self.voice_saw.note_off();
         self.piano.all_notes_off();
         self.section.all_notes_off();
+        self.bass.all_notes_off();
         self.drum_samples_left = 0;
     }
 
@@ -156,6 +169,7 @@ impl LiveTrackVoice {
             InstrumentKind::SawSynth => self.voice_saw.process(),
             InstrumentKind::GrandPiano => self.piano.process(),
             InstrumentKind::ElectricPiano => self.piano.process() * 0.9,
+            InstrumentKind::ElectricBass => self.bass.process(),
             k if is_section(k) => self.section.process(),
             InstrumentKind::SamplerStub | InstrumentKind::DrumKit => {
                 if self.drum_samples_left == 0 {
