@@ -2,14 +2,26 @@
 
 export type ClipKind = "midi" | "empty";
 
+/** Desktop InstrumentKind parity + demo aliases (bell/pad/lead). */
 export type InstrumentKind =
   | "bell"
   | "pad"
   | "lead"
   | "bass"
   | "kit"
+  | "hit"
   | "sine"
-  | "saw";
+  | "saw"
+  | "piano"
+  | "epiano"
+  | "organ"
+  | "clav"
+  | "brass"
+  | "strings"
+  | "flute"
+  | "reed"
+  | "perc"
+  | "gm";
 
 export type FollowAction = "none" | "next" | "prev" | "stop";
 
@@ -125,18 +137,18 @@ export function createDemoProject(): Project {
     { id: id("scene"), name: "G — Breakdown", color: "#2de2e6" },
   ];
 
-  const piano = mkTrack("Piano", "bell", true, 0.85, [
-    midiClip("Am Arp", "bell", [45, 48, 52, 57, 52, 48, 45, 52], "#b967ff", 8),
-    midiClip("F Arp", "bell", [41, 45, 48, 53, 48, 45, 41, 48], "#d47aff", 8),
-    midiClip("C Arp", "bell", [48, 52, 55, 60, 55, 52, 48, 55], "#ff8ad8", 8),
-    midiClip("G Arp", "bell", [43, 47, 50, 55, 50, 47, 43, 50], "#9a4de8", 8),
+  const piano = mkTrack("Piano", "piano", true, 0.85, [
+    midiClip("Am Arp", "piano", [45, 48, 52, 57, 52, 48, 45, 52], "#b967ff", 8),
+    midiClip("F Arp", "piano", [41, 45, 48, 53, 48, 45, 41, 48], "#d47aff", 8),
+    midiClip("C Arp", "piano", [48, 52, 55, 60, 55, 52, 48, 55], "#ff8ad8", 8),
+    midiClip("G Arp", "piano", [43, 47, 50, 55, 50, 47, 43, 50], "#9a4de8", 8),
   ]);
 
-  const pads = mkTrack("Pads", "pad", false, 0.55, [
-    midiClip("Pad Am", "pad", [45], "#b967ff", 8, [[45, 52, 57], [45, 52, 57], [45, 52, 57], [45, 52, 57]]),
-    midiClip("Pad F", "pad", [41], "#9a4de8", 8, [[41, 48, 53], [41, 48, 53], [41, 48, 53], [41, 48, 53]]),
-    midiClip("Pad C", "pad", [48], "#c97aff", 8, [[48, 55, 60], [48, 55, 60], [48, 55, 60], [48, 55, 60]]),
-    midiClip("Pad G", "pad", [43], "#8855d0", 8, [[43, 50, 55], [43, 50, 55], [43, 50, 55], [43, 50, 55]]),
+  const pads = mkTrack("Pads", "strings", false, 0.55, [
+    midiClip("Pad Am", "strings", [45], "#b967ff", 8, [[45, 52, 57], [45, 52, 57], [45, 52, 57], [45, 52, 57]]),
+    midiClip("Pad F", "strings", [41], "#9a4de8", 8, [[41, 48, 53], [41, 48, 53], [41, 48, 53], [41, 48, 53]]),
+    midiClip("Pad C", "strings", [48], "#c97aff", 8, [[48, 55, 60], [48, 55, 60], [48, 55, 60], [48, 55, 60]]),
+    midiClip("Pad G", "strings", [43], "#8855d0", 8, [[43, 50, 55], [43, 50, 55], [43, 50, 55], [43, 50, 55]]),
   ]);
 
   const lead = mkTrack("Lead", "lead", false, 0.7, [
@@ -242,12 +254,38 @@ export function importProjectJson(raw: string): Project {
   return data;
 }
 
-export const INSTRUMENTS: { id: InstrumentKind; label: string }[] = [
-  { id: "bell", label: "Glow Bell" },
-  { id: "pad", label: "String Pad" },
-  { id: "lead", label: "Signal Lead" },
-  { id: "bass", label: "Sunset Bass" },
-  { id: "kit", label: "Drum Kit" },
-  { id: "sine", label: "Sine" },
-  { id: "saw", label: "Saw" },
+export const INSTRUMENTS: { id: InstrumentKind; label: string; group: string }[] = [
+  { id: "piano", label: "Grand Piano", group: "Keys" },
+  { id: "epiano", label: "Electric Piano", group: "Keys" },
+  { id: "organ", label: "Organ", group: "Keys" },
+  { id: "clav", label: "Clav", group: "Keys" },
+  { id: "bell", label: "Glow Bell", group: "Keys" },
+  { id: "sine", label: "Sine", group: "Synths" },
+  { id: "saw", label: "Saw", group: "Synths" },
+  { id: "lead", label: "Signal Lead", group: "Synths" },
+  { id: "gm", label: "GM Melodic", group: "Synths" },
+  { id: "bass", label: "Electric Bass", group: "Bass" },
+  { id: "strings", label: "Strings", group: "Ensemble" },
+  { id: "pad", label: "String Pad", group: "Ensemble" },
+  { id: "brass", label: "Brass", group: "Ensemble" },
+  { id: "flute", label: "Flute", group: "Wind" },
+  { id: "reed", label: "Reed", group: "Wind" },
+  { id: "kit", label: "Drum Kit", group: "Percussion" },
+  { id: "hit", label: "Drum Hit", group: "Percussion" },
+  { id: "perc", label: "Tuned Perc", group: "Percussion" },
 ];
+
+export function instrumentOptionsHtml(selected: InstrumentKind): string {
+  const groups = [...new Set(INSTRUMENTS.map((i) => i.group))];
+  return groups
+    .map((g) => {
+      const opts = INSTRUMENTS.filter((i) => i.group === g)
+        .map(
+          (i) =>
+            `<option value="${i.id}" ${selected === i.id ? "selected" : ""}>${i.label}</option>`,
+        )
+        .join("");
+      return `<optgroup label="${g}">${opts}</optgroup>`;
+    })
+    .join("");
+}

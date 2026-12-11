@@ -9,12 +9,12 @@ import {
   type ScaleKind,
 } from "./generate";
 import {
-  INSTRUMENTS,
   addScene,
   addTrack,
   createDemoProject,
   exportProjectJson,
   importProjectJson,
+  instrumentOptionsHtml,
   type Clip,
   type FollowAction,
   type InstrumentKind,
@@ -45,7 +45,12 @@ let menuOpen = false;
 let genPreset = "amfcg";
 let genScale: ScaleKind = "naturalMinor";
 let genKey = 45; // A2
-let pianoOctave = 4;
+let pianoOctave = 4; // C of lowest visible octave (MIDI octave number)
+let pianoSpan: 1 | 2 = 1;
+/** `null` = follow armed / selected track (desktop "Follow playing track"). */
+let pianoGuidePin: number | null = null;
+let pianoRecord = true;
+let pianoHeld: number | null = null;
 let settingsQuantize = project.launchQuantize;
 
 const TAB_LABEL: Record<TabId, string> = {
@@ -108,7 +113,7 @@ function render() {
   root.innerHTML = `
     <header class="topbar">
       <div class="topbar-brand">
-        <p class="kicker">Mobile DAW · v0.3.0 · ${TAB_LABEL[tab]}</p>
+        <p class="kicker">Mobile DAW · v0.3.1 · ${TAB_LABEL[tab]}</p>
         <h1>Neon Signal Records</h1>
       </div>
       <button type="button" class="menu-toggle ${menuOpen ? "is-open" : ""}" data-act="menu-toggle" aria-label="${menuOpen ? "Close menu" : "Open menu"}" aria-expanded="${menuOpen}">
@@ -263,7 +268,7 @@ function renderEditor(clip: Clip | null): string {
     <div class="editor-tools">
       <input type="text" data-act="clip-name" value="${escapeAttr(clip.name)}" aria-label="Clip name" />
       <select data-act="clip-inst" aria-label="Instrument">
-        ${INSTRUMENTS.map((i) => `<option value="${i.id}" ${clip.instrument === i.id ? "selected" : ""}>${i.label}</option>`).join("")}
+        ${instrumentOptionsHtml(clip.instrument)}
       </select>
       <label class="field"><span>Follow</span>
         <select data-act="clip-follow">
@@ -315,26 +320,146 @@ function renderGenerate(): string {
   </section>`;
 }
 
+function guideTrackIndex(): number {
+  if (pianoGuidePin != null && project.tracks[pianoGuidePin]) return pianoGuidePin;
+  const armed = project.tracks.findIndex((t) => t.armed);
+  if (armed >= 0) return armed;
+  return selected?.track ?? 0;
+}
+
+function guideClipForTrack(ti: number): Clip | null {
+  const track = project.tracks[ti];
+  if (!track) return null;
+  const playing = track.clips.find((c) => c.playing && c.kind === "midi");
+  if (playing) return playing;
+  if (selected && selected.track === ti) return track.clips[selected.scene] ?? null;
+  return track.clips.find((c) => c.kind === "midi") ?? null;
+}
+
+function noteLabel(n: number): string {
+  if (!n) return "·";
+  const names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  return `${names[n % 12]}${Math.floor(n / 12) - 1}`;
+}
+
 function renderPiano(): string {
   const start = 12 * pianoOctave;
-  const notes = Array.from({ length: 24 }, (_, i) => start + i);
-  const whites = [0, 2, 4, 5, 7, 9, 11];
-  return `<section class="panel">
+  const noteCount = pianoSpan * 12;
+  const whitePcs = [0, 2, 4, 5, 7, 9, 11];
+  const whiteNames = ["C", "D", "E", "F", "G", "A", "B"];
+  const blackSlots = [1, 3, 6, 8, 10]; // pc → after which white index within octave
+  const blackAfterWhite = [0, 1, 3, 4, 5];
+
+  const whites: number[] = [];
+  for (let o = 0; o < pianoSpan; o++) {
+    for (const pc of whitePcs) whites.push(start + o * 12 + pc);
+  }
+
+  const blacks: { note: number; leftPct: number }[] = [];
+  const whiteCount = whites.length;
+  for (let o = 0; o < pianoSpan; o++) {
+    blackSlots.forEach((pc, bi) => {
+      const whiteIdx = o * 7 + blackAfterWhite[bi]!;
+      const leftPct = ((whiteIdx + 0.68) / whiteCount) * 100;
+      blacks.push({ note: start + o * 12 + pc, leftPct });
+    });
+  }
+
+  const gti = guideTrackIndex();
+  const gClip = guideClipForTrack(gti);
+  const guideNotes = new Set<number>();
+  let nextNote = 0;
+  if (gClip) {
+    const steps = gClip.poly.length
+      ? gClip.poly.map((p) => p[0] ?? 0)
+      : [...gClip.notes];
+    const len = Math.max(1, steps.length);
+    const idx = currentStep % len;
+    nextNote = steps[idx] ?? 0;
+    for (const n of steps) if (n > 0) guideNotes.add(n);
+  }
+
+  const armed = project.tracks.find((t) => t.armed) ?? project.tracks[selected?.track ?? 0];
+  const playOct = pianoOctave; // displayed C octave number for label (MIDI: C4 = octave 4 → note 48)
+
+  return `<section class="panel piano-panel">
     <h2>Piano guide</h2>
-    <div class="editor-tools row">
+    <div class="note-guide" aria-live="polite">
+      <div class="note-guide-head">
+        <strong>Play</strong>
+        <span>${escapeAttr(project.tracks[gti]?.name ?? "—")}${gClip ? ` · ${escapeAttr(gClip.name)}` : ""}</span>
+      </div>
+      <div class="note-guide-steps">
+        ${
+          gClip
+            ? (gClip.poly.length ? gClip.poly.map((p) => p[0] ?? 0) : gClip.notes)
+                .slice(0, 16)
+                .map((n, i) => {
+                  const now =
+                    engine.isPlaying &&
+                    i === currentStep % Math.max(1, gClip.poly.length || gClip.notes.length);
+                  return `<span class="note-chip ${now ? "is-now" : ""} ${n ? "" : "is-empty"}">${noteLabel(n)}</span>`;
+                })
+                .join("")
+            : `<span class="note-chip is-empty">Select or launch a clip</span>`
+        }
+      </div>
+    </div>
+    <div class="editor-tools piano-controls">
+      <label class="field"><span>Show guide</span>
+        <select data-act="piano-guide">
+          <option value="follow" ${pianoGuidePin == null ? "selected" : ""}>Follow playing track</option>
+          ${project.tracks
+            .map(
+              (t, i) =>
+                `<option value="${i}" ${pianoGuidePin === i ? "selected" : ""}>${i + 1}. ${escapeAttr(t.name)}</option>`,
+            )
+            .join("")}
+        </select>
+      </label>
+      <label class="field"><span>Instrument (armed)</span>
+        <select data-act="piano-inst">
+          ${instrumentOptionsHtml(armed?.instrument ?? "piano")}
+        </select>
+      </label>
+      <label class="field"><span>Span</span>
+        <select data-act="piano-span">
+          <option value="1" ${pianoSpan === 1 ? "selected" : ""}>1 octave</option>
+          <option value="2" ${pianoSpan === 2 ? "selected" : ""}>2 octaves</option>
+        </select>
+      </label>
+      <button type="button" class="btn ${pianoRecord ? "btn-primary" : "btn-ghost"}" data-act="piano-record">${pianoRecord ? "Record on" : "Record off"}</button>
+    </div>
+    <div class="editor-tools row piano-oct-row">
       <button type="button" class="btn btn-ghost" data-act="piano-oct-down">Oct −</button>
+      <div class="piano-oct-label">C${playOct - 1}–C${playOct - 1 + pianoSpan}</div>
       <button type="button" class="btn btn-ghost" data-act="piano-oct-up">Oct +</button>
     </div>
-    <div class="piano">
-      ${notes
-        .map((n) => {
-          const pc = n % 12;
-          const black = ![0, 2, 4, 5, 7, 9, 11].includes(pc);
-          return `<button type="button" class="piano-key ${black ? "is-black" : "is-white"}" data-note="${n}">${black ? "" : ["C", "D", "E", "F", "G", "A", "B"][whites.indexOf(pc)] ?? ""}</button>`;
-        })
-        .join("")}
+    <div class="piano-board" style="--whites:${whiteCount}">
+      <div class="piano-whites">
+        ${whites
+          .map((n) => {
+            const pc = n % 12;
+            const name = whiteNames[whitePcs.indexOf(pc)] ?? "";
+            const guide = guideNotes.has(n) ? "is-guide" : "";
+            const next = nextNote === n ? "is-next" : "";
+            const held = pianoHeld === n ? "is-held" : "";
+            return `<button type="button" class="piano-key is-white ${guide} ${next} ${held}" data-note="${n}" aria-label="${noteLabel(n)}"><span>${name}</span></button>`;
+          })
+          .join("")}
+      </div>
+      <div class="piano-blacks" aria-hidden="false">
+        ${blacks
+          .map(({ note: n, leftPct }) => {
+            const guide = guideNotes.has(n) ? "is-guide" : "";
+            const next = nextNote === n ? "is-next" : "";
+            const held = pianoHeld === n ? "is-held" : "";
+            return `<button type="button" class="piano-key is-black ${guide} ${next} ${held}" data-note="${n}" style="left:${leftPct}%" aria-label="${noteLabel(n)}"></button>`;
+          })
+          .join("")}
+      </div>
     </div>
-    <p class="kicker">Tap keys to play armed track instrument · records into selected clip when empty step available</p>
+    <p class="kicker piano-hint">Tap keys to play the armed track · gold = guide notes · green = you hit the guide · ${pianoRecord ? "recording into empty clip steps" : "record off"}</p>
   </section>`;
 }
 
@@ -368,7 +493,7 @@ function renderDevices(): string {
       </label>
       <label class="field"><span>Instrument</span>
         <select data-act="dev-inst">
-          ${INSTRUMENTS.map((i) => `<option value="${i.id}" ${track.instrument === i.id ? "selected" : ""}>${i.label}</option>`).join("")}
+          ${instrumentOptionsHtml(track.instrument)}
         </select>
       </label>
       <label class="field"><span>Gain ${Math.round(track.fxGain * 100)}</span><input type="range" min="0" max="150" value="${Math.round(track.fxGain * 100)}" data-fx="gain" /></label>
@@ -416,7 +541,7 @@ function renderSettings(): string {
       </label>
       <div class="about-box">
         <p class="kicker">About</p>
-        <p>Neon Signal Records mobile v0.3.0 — Session, Arrangement, Generate, Piano, Virtual Push, Device rack, Levels, Settings, JSON export, WAV bounce.</p>
+        <p>Neon Signal Records mobile v0.3.1 — Session, Arrangement, Generate, Piano guide, Virtual Push, Device rack, Levels, Settings, full instrument set, JSON export, WAV bounce.</p>
         <p class="kicker">Desktop-only still: FluidR3 SoundFont engine, hardware MIDI ports, Push midir, Ableton-style clip record from controllers.</p>
       </div>
     </div>
@@ -727,29 +852,66 @@ function bind() {
     pianoOctave = Math.min(6, pianoOctave + 1);
     render();
   });
+  root.querySelector<HTMLSelectElement>('[data-act="piano-span"]')?.addEventListener("change", (ev) => {
+    pianoSpan = Number((ev.target as HTMLSelectElement).value) === 2 ? 2 : 1;
+    render();
+  });
+  root.querySelector<HTMLSelectElement>('[data-act="piano-guide"]')?.addEventListener("change", (ev) => {
+    const v = (ev.target as HTMLSelectElement).value;
+    pianoGuidePin = v === "follow" ? null : Number(v);
+    render();
+  });
+  root.querySelector<HTMLSelectElement>('[data-act="piano-inst"]')?.addEventListener("change", (ev) => {
+    const val = (ev.target as HTMLSelectElement).value as InstrumentKind;
+    const armed = project.tracks.find((t) => t.armed) ?? project.tracks[selected?.track ?? 0];
+    if (armed) {
+      armed.instrument = val;
+      for (const c of armed.clips) c.instrument = val;
+    }
+  });
+  root.querySelector<HTMLElement>('[data-act="piano-record"]')?.addEventListener("click", async () => {
+    await tap();
+    pianoRecord = !pianoRecord;
+    render();
+  });
   root.querySelectorAll<HTMLElement>("[data-note]").forEach((el) => {
-    el.addEventListener("pointerdown", async () => {
+    const play = async () => {
       await tap();
       const note = Number(el.getAttribute("data-note"));
       const armed = project.tracks.find((t) => t.armed) ?? project.tracks[selected?.track ?? 0];
       if (!armed) return;
+      pianoHeld = note;
+      el.classList.add("is-held");
       await engine.ensure();
       engine.playLiveNote(armed.instrument, note, armed.volume * armed.fxGain);
-      const clip = selectedClip();
-      if (clip && selected) {
-        if (clip.poly.length) {
-          clip.notes = clip.poly.map((p) => p[0] ?? 0);
-          clip.poly = [];
-        }
-        while (clip.notes.length < 8) clip.notes.push(0);
-        const empty = clip.notes.findIndex((n) => n === 0);
-        if (empty >= 0) {
-          clip.notes[empty] = note;
-          clip.kind = "midi";
-          if (clip.name === "Empty") clip.name = "Clip";
+      if (pianoRecord) {
+        const clip = selectedClip();
+        if (clip && selected) {
+          if (clip.poly.length) {
+            clip.notes = clip.poly.map((p) => p[0] ?? 0);
+            clip.poly = [];
+          }
+          while (clip.notes.length < 8) clip.notes.push(0);
+          const empty = clip.notes.findIndex((n) => n === 0);
+          if (empty >= 0) {
+            clip.notes[empty] = note;
+            clip.kind = "midi";
+            if (clip.name === "Empty") clip.name = "Clip";
+          }
         }
       }
+    };
+    const release = () => {
+      pianoHeld = null;
+      el.classList.remove("is-held");
+    };
+    el.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      void play();
     });
+    el.addEventListener("pointerup", release);
+    el.addEventListener("pointercancel", release);
+    el.addEventListener("pointerleave", release);
   });
 
   root.querySelectorAll<HTMLElement>("[data-push]").forEach((el) => {
@@ -861,6 +1023,11 @@ engine.setOnStep((step) => {
       const count = root.querySelectorAll("[data-step]").length || 8;
       el.classList.toggle("is-now", step % count === i);
     });
+  }
+  if (tab === "piano") {
+    const chips = root.querySelectorAll<HTMLElement>(".note-chip");
+    const count = chips.length || 1;
+    chips.forEach((el, i) => el.classList.toggle("is-now", step % count === i));
   }
 });
 

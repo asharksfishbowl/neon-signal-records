@@ -160,71 +160,128 @@ export class MobileEngine {
   ) {
     if (!this.ctx || !this.master) return;
     const gain = trackVol * this.project.masterVolume;
-    if (kind === "kit") {
+    if (kind === "kit" || kind === "hit") {
       this.playDrum(note, time, gain, pan);
       return;
     }
-    const freq = midiToHz(note);
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
     const panner = this.ctx.createStereoPanner();
     panner.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), time);
-    osc.type = this.waveFor(kind);
+    panner.connect(this.master);
+    this.attachFx(panner, delayAmt, reverbAmt);
+
+    const profile = this.voiceProfile(kind);
+    const freq = midiToHz(note);
+
+    if (kind === "piano" || kind === "bell") {
+      // Soft additive partials
+      for (const [mult, amp] of [
+        [1, 1],
+        [2, 0.35],
+        [3, 0.12],
+      ] as const) {
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq * mult, time);
+        const peak = Math.max(0.001, gain * profile.peak * amp);
+        g.gain.setValueAtTime(0.0001, time);
+        g.gain.exponentialRampToValueAtTime(peak, time + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001, time + profile.dur / mult);
+        osc.connect(g);
+        g.connect(panner);
+        osc.start(time);
+        osc.stop(time + profile.dur + 0.05);
+      }
+      return;
+    }
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = profile.wave;
     osc.frequency.setValueAtTime(freq, time);
-    const dur = kind === "pad" ? 0.9 : kind === "bass" ? 0.28 : kind === "bell" ? 0.35 : 0.22;
     g.gain.setValueAtTime(0.0001, time);
-    g.gain.exponentialRampToValueAtTime(Math.max(0.001, gain * (kind === "pad" ? 0.18 : 0.28)), time + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.0001, time + dur);
-    if (kind === "lead" || kind === "saw") {
+    g.gain.exponentialRampToValueAtTime(Math.max(0.001, gain * profile.peak), time + profile.attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, time + profile.dur);
+
+    if (profile.filterHz) {
       const filter = this.ctx.createBiquadFilter();
-      filter.type = "lowpass";
-      filter.frequency.setValueAtTime(1800, time);
+      filter.type = profile.filterType ?? "lowpass";
+      filter.frequency.setValueAtTime(profile.filterHz, time);
+      if (profile.filterQ) filter.Q.setValueAtTime(profile.filterQ, time);
       osc.connect(filter);
       filter.connect(g);
     } else {
       osc.connect(g);
     }
     g.connect(panner);
-    panner.connect(this.master);
+    osc.start(time);
+    osc.stop(time + profile.dur + 0.05);
+  }
+
+  private attachFx(node: AudioNode, delayAmt: number, reverbAmt: number) {
+    if (!this.ctx || !this.master) return;
     if (delayAmt > 0.02) {
       const delay = this.ctx.createDelay(0.5);
       const dg = this.ctx.createGain();
       delay.delayTime.value = 0.22;
       dg.gain.value = Math.min(0.55, delayAmt * 0.45);
-      panner.connect(delay);
+      node.connect(delay);
       delay.connect(dg);
       dg.connect(this.master);
     }
     if (reverbAmt > 0.02) {
-      // Lightweight "reverb": short feedback delay chain
       const d1 = this.ctx.createDelay(0.4);
       const d2 = this.ctx.createDelay(0.4);
       const rg = this.ctx.createGain();
       d1.delayTime.value = 0.08;
       d2.delayTime.value = 0.13;
       rg.gain.value = Math.min(0.4, reverbAmt * 0.35);
-      panner.connect(d1);
+      node.connect(d1);
       d1.connect(d2);
       d2.connect(rg);
       rg.connect(this.master);
     }
-    osc.start(time);
-    osc.stop(time + dur + 0.05);
   }
 
-  private waveFor(kind: InstrumentKind): OscillatorType {
+  private voiceProfile(kind: InstrumentKind): {
+    wave: OscillatorType;
+    peak: number;
+    dur: number;
+    attack: number;
+    filterHz?: number;
+    filterType?: BiquadFilterType;
+    filterQ?: number;
+  } {
     switch (kind) {
-      case "saw":
-      case "lead":
-        return "sawtooth";
-      case "bass":
-        return "triangle";
+      case "epiano":
+        return { wave: "triangle", peak: 0.26, dur: 0.55, attack: 0.01, filterHz: 2200 };
+      case "organ":
+        return { wave: "sine", peak: 0.22, dur: 0.7, attack: 0.02, filterHz: 3200 };
+      case "clav":
+        return { wave: "square", peak: 0.18, dur: 0.2, attack: 0.005, filterHz: 2800, filterQ: 1.2 };
+      case "brass":
+        return { wave: "sawtooth", peak: 0.2, dur: 0.45, attack: 0.04, filterHz: 1400 };
+      case "strings":
       case "pad":
-        return "sine";
+        return { wave: "sawtooth", peak: 0.14, dur: 1.1, attack: 0.08, filterHz: 900 };
+      case "flute":
+        return { wave: "sine", peak: 0.22, dur: 0.4, attack: 0.03, filterHz: 4000 };
+      case "reed":
+        return { wave: "square", peak: 0.16, dur: 0.35, attack: 0.02, filterHz: 1600 };
+      case "perc":
+        return { wave: "triangle", peak: 0.3, dur: 0.25, attack: 0.005, filterHz: 800 };
+      case "bass":
+        return { wave: "triangle", peak: 0.32, dur: 0.3, attack: 0.01, filterHz: 600 };
+      case "lead":
+      case "gm":
+      case "saw":
+        return { wave: "sawtooth", peak: 0.26, dur: 0.24, attack: 0.01, filterHz: 1800 };
+      case "sine":
+        return { wave: "sine", peak: 0.28, dur: 0.28, attack: 0.01 };
       case "bell":
-        return "triangle";
+      case "piano":
       default:
-        return "sine";
+        return { wave: "triangle", peak: 0.28, dur: 0.4, attack: 0.01 };
     }
   }
 
@@ -326,7 +383,7 @@ export class MobileEngine {
     // Temporarily use offline context for scheduling by duplicating synth logic
     const playNoteOffline = (kind: InstrumentKind, note: number, time: number, trackVol: number) => {
       const gain = trackVol * this.project.masterVolume;
-      if (kind === "kit") {
+      if (kind === "kit" || kind === "hit") {
         // simplified kick/snare/hat for offline
         if (note === 36) {
           const osc = offline.createOscillator();
@@ -356,18 +413,18 @@ export class MobileEngine {
         }
         return;
       }
+      const profile = this.voiceProfile(kind);
       const osc = offline.createOscillator();
       const g = offline.createGain();
-      osc.type = this.waveFor(kind);
+      osc.type = profile.wave;
       osc.frequency.setValueAtTime(midiToHz(note), time);
-      const dur = kind === "pad" ? 0.9 : 0.28;
       g.gain.setValueAtTime(0.0001, time);
-      g.gain.exponentialRampToValueAtTime(Math.max(0.001, gain * 0.25), time + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.001, gain * profile.peak), time + profile.attack);
+      g.gain.exponentialRampToValueAtTime(0.0001, time + profile.dur);
       osc.connect(g);
       g.connect(master);
       osc.start(time);
-      osc.stop(time + dur + 0.05);
+      osc.stop(time + profile.dur + 0.05);
     };
 
     for (let step = 0; step < steps; step++) {
