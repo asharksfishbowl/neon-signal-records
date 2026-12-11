@@ -5,13 +5,16 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MOBILE="$ROOT/mobile"
-VERSION="${NSR_VERSION:-0.3.10}"
 OUT_DIR="$ROOT/dist"
-OUT_ZIP="$OUT_DIR/NeonSignalRecords-${VERSION}-ios.zip"
 DERIVED="$ROOT/target/ios-derived"
 
 # shellcheck source=package-common.sh
 source "$ROOT/scripts/package-common.sh"
+
+VERSION="$(nsr_version "$ROOT")"
+nsr_sync_versions "$ROOT" "$VERSION"
+echo "==> Product version $VERSION (from macOS Info.plist / NSR_VERSION)"
+OUT_ZIP="$OUT_DIR/NeonSignalRecords-${VERSION}-ios.zip"
 
 mkdir -p "$OUT_DIR"
 
@@ -61,11 +64,7 @@ cd "$MOBILE/ios/App"
 if [[ -f Podfile ]]; then
   pod install
 fi
-VERSION_CODE="$(python3 - <<PY
-v = "${VERSION}".split(".")
-print(int(v[0]) * 10000 + int(v[1]) * 100 + int(v[2]) if len(v) >= 3 else 310)
-PY
-)"
+VERSION_CODE="$(nsr_version_code "$VERSION")"
 xcodebuild \
   -workspace App.xcworkspace \
   -scheme App \

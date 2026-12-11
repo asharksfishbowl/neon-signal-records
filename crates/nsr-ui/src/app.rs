@@ -1690,39 +1690,57 @@ impl NeonSignalApp {
         self.status_message = format!("Instrument → {name} ({kind})");
     }
 
+    /// Stop transport, reset the clock, then audition what Generate just wrote.
+    fn stop_and_play_after_generate(&mut self, song: bool) {
+        self.finish_midi_clip_record();
+        self.pending_launches.clear();
+        self.project.stop();
+        self.audio.stop_all_clips();
+        self.audio.set_playing(false); // also resets the beat clock
+        self.clip_started_beat = vec![0.0; self.project.tracks.len()];
+        self.region_anchor = vec![None; self.project.tracks.len()];
+        self.push.as_device().clear_pads();
+        self.audio.set_tempo(self.project.tempo_bpm);
+
+        if song || self.project.arrangement_play {
+            self.view = AppView::Arrangement;
+            self.project.play();
+            self.audio.set_playing(true);
+            self.tick_arrangement_play();
+            self.resync_playing_clips();
+        } else {
+            let scene = self
+                .selected_clip
+                .map(|(_, s)| s)
+                .unwrap_or(0)
+                .min(self.project.scenes.len().saturating_sub(1));
+            self.fire_scene_launch(scene);
+        }
+    }
+
     fn run_generate_action(&mut self, action: GenerateAction) {
         if action.apply_song {
             let surprise = self.generate.song_surprise;
             match apply_generate_song(&mut self.project, &mut self.generate, surprise) {
                 Ok(msg) => {
-                    self.audio.set_tempo(self.project.tempo_bpm);
-                    self.clip_started_beat.resize(self.project.tracks.len(), 0.0);
-                    self.region_anchor = vec![None; self.project.tracks.len()];
-                    // Hand playback to the new arrangement from the top.
-                    for t in 0..self.project.tracks.len() {
-                        for c in &mut self.project.tracks[t].clips {
-                            c.is_playing = false;
-                        }
-                        self.audio.stop_track(t);
-                    }
-                    self.view = AppView::Arrangement;
-                    self.status_message = format!("{msg} — press Play");
+                    self.stop_and_play_after_generate(true);
+                    self.status_message = format!("{msg} — playing");
                 }
                 Err(e) => self.status_message = format!("Random song failed: {e}"),
             }
         } else if action.apply_all {
             match apply_generate_band(&mut self.project, &self.generate) {
                 Ok(msg) => {
-                    self.audio.set_tempo(self.project.tempo_bpm);
-                    self.status_message = msg;
+                    self.stop_and_play_after_generate(false);
+                    self.status_message = format!("{msg} — playing");
                 }
                 Err(e) => self.status_message = format!("Generate band failed: {e}"),
             }
         } else if action.apply {
             match apply_generate(&mut self.project, self.selected_track, &self.generate) {
                 Ok(msg) => {
-                    self.audio.set_tempo(self.project.tempo_bpm);
-                    self.status_message = msg;
+                    self.stop_and_play_after_generate(false);
+                    self.status_message = format!("{msg} — playing");
                 }
                 Err(e) => self.status_message = format!("Generate failed: {e}"),
             }

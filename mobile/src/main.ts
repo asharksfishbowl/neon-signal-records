@@ -1074,15 +1074,24 @@ function bind() {
 
   const afterGenerate = async (msg: string) => {
     engine.setProject(project);
+    // Match desktop: stop whatever was playing, then audition the new material.
+    engine.stop();
     selected = { track: gen.targetTrack, scene: 0 };
     const ok = await ensureDesktopVoices();
+    if (project.arrangementPlay) {
+      tab = "arrange";
+      await engine.play();
+    } else {
+      tab = "session";
+      engine.launchScene(0);
+      await engine.play();
+    }
     setStatus(
       ok
-        ? `${msg} · FluidR3 voices (desktop SoundFont)`
-        : `${msg} · thin synth fallback — enable FluidR3 in Settings for desktop sound`,
+        ? `${msg} — playing · FluidR3 voices (desktop SoundFont)`
+        : `${msg} — playing · thin synth fallback — enable FluidR3 in Settings for desktop sound`,
       !ok && soundfontPreferred(),
     );
-    tab = "session";
     render();
   };
 

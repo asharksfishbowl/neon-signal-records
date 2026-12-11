@@ -85,6 +85,9 @@ https://github.com/asharksfishbowl/neon-signal-records/releases
 
 ### Build locally
 
+Product version comes from **macOS** `packaging/macos/Info.plist` (override with `NSR_VERSION`).
+Every package script syncs Cargo, Settings, Android, and iOS to that version.
+
 ```bash
 # Desktop
 ./scripts/package-macos.sh          # → dist/NeonSignalRecords-*-macos.dmg
@@ -106,8 +109,8 @@ iOS packages need your Apple team signing for device install.
 ### Publish a release (CI)
 
 ```bash
-git tag v0.1.1
-git push origin v0.1.1
+git tag v0.3.10
+git push origin v0.3.10
 ```
 
 Or run the **Release** workflow from the Actions tab (`workflow_dispatch`).

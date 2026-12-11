@@ -4,8 +4,12 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+# shellcheck source=package-common.sh
+source "$ROOT/scripts/package-common.sh"
 
-VERSION="${NSR_VERSION:-0.3.10}"
+VERSION="$(nsr_version "$ROOT")"
+nsr_sync_versions "$ROOT" "$VERSION"
+echo "==> Product version $VERSION (from macOS Info.plist / NSR_VERSION)"
 APP_NAME="Neon Signal Records"
 BUNDLE_ID="com.neonsignalrecords.app"
 DIST_DIR="$ROOT/dist"

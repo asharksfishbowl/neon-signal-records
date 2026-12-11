@@ -4,7 +4,16 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
 
-$Version = if ($env:NSR_VERSION) { $env:NSR_VERSION } else { "0.3.10" }
+# macOS Info.plist is the canonical product version (override with $env:NSR_VERSION).
+if ($env:NSR_VERSION) {
+    $Version = $env:NSR_VERSION
+} else {
+    $plist = Join-Path $Root "packaging\macos\Info.plist"
+    $m = Select-String -Path $plist -Pattern "CFBundleShortVersionString" -Context 0,1
+    if (-not $m) { throw "missing CFBundleShortVersionString in $plist" }
+    $Version = ([regex]::Match($m.Context.PostContext[0], "<string>([^<]+)</string>")).Groups[1].Value.Trim()
+}
+Write-Host "==> Product version $Version (from macOS Info.plist / NSR_VERSION)"
 $DistDir = Join-Path $Root "dist"
 $Stage = Join-Path $DistDir "windows-stage"
 $Bundle = "NeonSignalRecords-$Version-windows-x64"

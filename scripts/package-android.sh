@@ -4,12 +4,15 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MOBILE="$ROOT/mobile"
-VERSION="${NSR_VERSION:-0.3.10}"
 OUT_DIR="$ROOT/dist"
-OUT_APK="$OUT_DIR/NeonSignalRecords-${VERSION}-android.apk"
 
 # shellcheck source=package-common.sh
 source "$ROOT/scripts/package-common.sh"
+
+VERSION="$(nsr_version "$ROOT")"
+nsr_sync_versions "$ROOT" "$VERSION"
+echo "==> Product version $VERSION (from macOS Info.plist / NSR_VERSION)"
+OUT_APK="$OUT_DIR/NeonSignalRecords-${VERSION}-android.apk"
 
 mkdir -p "$OUT_DIR"
 
@@ -39,12 +42,7 @@ fi
 echo "==> gradle assembleRelease"
 cd "$MOBILE/android"
 chmod +x gradlew
-# Keep native version in lockstep with NSR_VERSION / desktop.
-VERSION_CODE="$(python3 - <<PY
-v = "${VERSION}".split(".")
-print(int(v[0]) * 10000 + int(v[1]) * 100 + int(v[2]) if len(v) >= 3 else 310)
-PY
-)"
+VERSION_CODE="$(nsr_version_code "$VERSION")"
 ./gradlew assembleRelease --no-daemon -PnsrVersionName="$VERSION" -PnsrVersionCode="$VERSION_CODE"
 APK_SRC=$(find app/build/outputs/apk/release -name '*.apk' | head -n1)
 
