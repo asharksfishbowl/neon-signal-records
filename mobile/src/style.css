@@ -203,11 +203,6 @@ body {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.drawer.drawer-full .drawer-section:last-of-type .btn,
-.drawer.drawer-full > .drawer-section:nth-of-type(n + 4) {
-  /* project actions stay full-bleed list */
-}
-
 .drawer.drawer-full > .drawer-section.project-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
