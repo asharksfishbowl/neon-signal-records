@@ -573,9 +573,8 @@ mod smoke {
         s.note_on_melodic(0, 0, 60, 0.8);
         let mut energy = 0.0f32;
         let mut other = 0.0f32;
-        let mut scratch = [0.0f32; 2];
         for _ in 0..8_000 {
-            scratch = [0.0; 2];
+            let mut scratch = [0.0f32; 2];
             s.process_tracks(&mut scratch);
             energy += scratch[0].abs();
             other += scratch[1].abs();

@@ -10,12 +10,13 @@ ensure_soundfont() {
 
   mkdir -p "$root/assets/soundfonts"
   if [[ ! -f "$sf2_src" ]] || [[ "$(wc -c <"$sf2_src" | tr -d ' ')" -lt 50000000 ]]; then
-    echo "    downloading $sf2_name (~148 MB)…"
+    echo "    downloading $sf2_name (~148 MB)…" >&2
     local tmp="$sf2_src.partial"
-    curl -L --fail --progress-bar -o "$tmp" "$sf2_url"
+    curl -L --fail --progress-bar -o "$tmp" "$sf2_url" >&2
     mv "$tmp" "$sf2_src"
   fi
-  echo "$sf2_src"
+  # Path only on stdout so callers can capture it cleanly.
+  printf '%s\n' "$sf2_src"
 }
 
 copy_bundle_assets() {

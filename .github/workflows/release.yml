@@ -96,6 +96,7 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: build
+    if: ${{ always() && !cancelled() && (needs.build.result == 'success' || needs.build.result == 'failure') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -105,12 +106,14 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: release-assets
+          merge-multiple: true
 
       - name: Flatten artifacts
         run: |
           mkdir -p dist
           find release-assets -type f \( -name '*.dmg' -o -name '*.zip' -o -name '*.tar.gz' \) -exec cp -v {} dist/ \;
           ls -lah dist
+          test -n "$(ls -A dist 2>/dev/null)" || { echo "no release assets produced"; exit 1; }
 
       - name: Resolve tag
         id: tag
