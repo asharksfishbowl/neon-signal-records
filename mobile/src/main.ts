@@ -16,11 +16,20 @@ const root = document.querySelector<HTMLDivElement>("#app")!;
 let project: Project = createDemoProject();
 const engine = new MobileEngine(project);
 
-let tab: "session" | "editor" | "levels" = "session";
+type TabId = "session" | "editor" | "levels";
+
+let tab: TabId = "session";
 let selected: { track: number; scene: number } | null = { track: 0, scene: 0 };
 let currentStep = 0;
 let statusMsg = "Launch clips, hit Play — full session DAW on your phone.";
 let statusError = false;
+let menuOpen = false;
+
+const TAB_LABEL: Record<TabId, string> = {
+  session: "Session",
+  editor: "Clip",
+  levels: "Levels",
+};
 
 async function tap() {
   try {
@@ -42,39 +51,68 @@ function setStatus(msg: string, error = false) {
 
 function render() {
   const clip = selectedClip();
+  document.body.classList.toggle("menu-open", menuOpen);
   root.innerHTML = `
     <header class="topbar">
-      <div>
-        <p class="kicker">Mobile DAW · v0.2.0</p>
+      <div class="topbar-brand">
+        <p class="kicker">Mobile DAW · v0.2.1 · ${TAB_LABEL[tab]}</p>
         <h1>Neon Signal Records</h1>
       </div>
-      <p class="kicker">${project.name}</p>
+      <button
+        type="button"
+        class="menu-toggle ${menuOpen ? "is-open" : ""}"
+        data-act="menu-toggle"
+        aria-label="${menuOpen ? "Close menu" : "Open menu"}"
+        aria-expanded="${menuOpen}"
+        aria-controls="app-drawer"
+      >
+        <span></span><span></span><span></span>
+      </button>
     </header>
 
-    <section class="panel">
-      <h2>Transport</h2>
+    <button type="button" class="menu-backdrop ${menuOpen ? "is-open" : ""}" data-act="menu-close" aria-label="Close menu"></button>
+    <aside id="app-drawer" class="drawer ${menuOpen ? "is-open" : ""}" aria-hidden="${!menuOpen}">
+      <div class="drawer-head">
+        <div>
+          <p class="kicker">Menu</p>
+          <strong>${project.name}</strong>
+        </div>
+        <button type="button" class="btn btn-ghost" data-act="menu-close" aria-label="Close">Close</button>
+      </div>
+      <nav class="drawer-nav" aria-label="Views">
+        <button type="button" class="btn ${tab === "session" ? "btn-primary" : "btn-ghost"}" data-tab="session">Session</button>
+        <button type="button" class="btn ${tab === "editor" ? "btn-primary" : "btn-ghost"}" data-tab="editor">Clip editor</button>
+        <button type="button" class="btn ${tab === "levels" ? "btn-primary" : "btn-ghost"}" data-tab="levels">Levels</button>
+      </nav>
+      <div class="drawer-section">
+        <h2>Project</h2>
+        <button type="button" class="btn btn-ghost" data-act="add-track">Add track</button>
+        <button type="button" class="btn btn-ghost" data-act="add-scene">Add scene</button>
+        <button type="button" class="btn btn-ghost" data-act="bounce">Bounce WAV</button>
+        <button type="button" class="btn btn-ghost" data-act="reset-demo">Reset demo</button>
+      </div>
+      <p class="drawer-note">Session · clip edit · levels · bounce — standalone on your phone. Desktop still has SoundFonts &amp; hardware MIDI.</p>
+    </aside>
+
+    <div class="transport-bar">
       <div class="transport">
         <button type="button" class="btn ${engine.isPlaying ? "btn-ghost is-on" : "btn-primary"}" data-act="play">${engine.isPlaying ? "Pause" : "Play"}</button>
         <button type="button" class="btn btn-ghost" data-act="stop">Stop</button>
         <button type="button" class="btn btn-ghost" data-act="scene-launch">Launch scene</button>
-        <button type="button" class="btn btn-ghost" data-act="bounce">Bounce WAV</button>
+        <button type="button" class="btn btn-ghost" data-act="menu-toggle">Menu</button>
       </div>
       <div class="transport-meta">
-        <label>Tempo <input type="range" min="60" max="180" value="${project.tempoBpm}" data-act="tempo" /> <span id="tempo-val">${project.tempoBpm}</span></label>
-        <label>Master <input type="range" min="0" max="100" value="${Math.round(project.masterVolume * 100)}" data-act="master" /></label>
+        <label><span>Tempo</span><input type="range" min="60" max="180" value="${project.tempoBpm}" data-act="tempo" /><span id="tempo-val">${project.tempoBpm}</span></label>
+        <label><span>Master</span><input type="range" min="0" max="100" value="${Math.round(project.masterVolume * 100)}" data-act="master" /><span>${Math.round(project.masterVolume * 100)}</span></label>
       </div>
       <p class="status ${statusError ? "error" : ""}">${statusMsg}</p>
-    </section>
+    </div>
 
-    <nav class="tabs panel" style="padding:0.5rem">
-      <button type="button" class="btn ${tab === "session" ? "btn-primary" : "btn-ghost"}" data-tab="session">Session</button>
-      <button type="button" class="btn ${tab === "editor" ? "btn-primary" : "btn-ghost"}" data-tab="editor">Clip</button>
-      <button type="button" class="btn ${tab === "levels" ? "btn-primary" : "btn-ghost"}" data-tab="levels">Levels</button>
-    </nav>
-
-    ${tab === "session" ? renderSession() : ""}
-    ${tab === "editor" ? renderEditor(clip) : ""}
-    ${tab === "levels" ? renderLevels() : ""}
+    <main class="main">
+      ${tab === "session" ? renderSession() : ""}
+      ${tab === "editor" ? renderEditor(clip) : ""}
+      ${tab === "levels" ? renderLevels() : ""}
+    </main>
   `;
 
   bind();
@@ -116,11 +154,7 @@ function renderSession(): string {
   return `<section class="panel">
     <h2>Session</h2>
     <div class="session-scroll"><div class="session-grid">${head}${rows}</div></div>
-    <div class="editor-tools">
-      <button type="button" class="btn btn-ghost" data-act="add-track">Add track</button>
-      <button type="button" class="btn btn-ghost" data-act="add-scene">Add scene</button>
-      <button type="button" class="btn btn-ghost" data-act="reset-demo">Reset demo</button>
-    </div>
+    <p class="kicker" style="margin-top:0.75rem">Swipe sideways for scenes · open Menu for project actions</p>
   </section>`;
 }
 
@@ -139,12 +173,12 @@ function renderEditor(clip: Clip | null): string {
   return `<section class="panel">
     <h2>Clip · ${track.name} / ${project.scenes[selected.scene]?.name ?? ""}</h2>
     <div class="editor-tools" style="margin-top:0">
-      <input type="text" data-act="clip-name" value="${escapeAttr(clip.name)}" />
-      <select data-act="clip-inst">
+      <input type="text" data-act="clip-name" value="${escapeAttr(clip.name)}" aria-label="Clip name" />
+      <select data-act="clip-inst" aria-label="Instrument">
         ${INSTRUMENTS.map((i) => `<option value="${i.id}" ${clip.instrument === i.id ? "selected" : ""}>${i.label}</option>`).join("")}
       </select>
     </div>
-    <p class="kicker" style="margin:0.75rem 0 0.4rem">Step sequencer (tap to cycle note)</p>
+    <p class="kicker" style="margin:0.75rem 0 0.4rem">Steps · tap to cycle note</p>
     <div class="editor-steps">
       ${steps
         .slice(0, 8)
@@ -154,7 +188,7 @@ function renderEditor(clip: Clip | null): string {
         })
         .join("")}
     </div>
-    <div class="editor-tools">
+    <div class="editor-tools row">
       <button type="button" class="btn btn-ghost" data-act="clear-clip">Clear</button>
       <button type="button" class="btn btn-primary" data-act="launch-selected">Launch clip</button>
     </div>
@@ -168,10 +202,14 @@ function renderLevels(): string {
       ${project.tracks
         .map(
           (t, i) => `<div class="level-row">
-          <strong>${t.name}</strong>
-          <input type="range" min="0" max="100" value="${Math.round(t.volume * 100)}" data-vol="${i}" />
-          <button type="button" class="chip ${t.muted ? "is-on" : ""}" data-mute="${i}">Mute</button>
-          <button type="button" class="chip ${t.solo ? "is-on" : ""}" data-solo="${i}">Solo</button>
+          <div class="level-row-top">
+            <strong>${t.name}</strong>
+            <div class="level-actions">
+              <button type="button" class="chip ${t.muted ? "is-on" : ""}" data-mute="${i}">Mute</button>
+              <button type="button" class="chip ${t.solo ? "is-on" : ""}" data-solo="${i}">Solo</button>
+            </div>
+          </div>
+          <input type="range" min="0" max="100" value="${Math.round(t.volume * 100)}" data-vol="${i}" aria-label="${t.name} volume" />
         </div>`,
         )
         .join("")}
@@ -183,10 +221,32 @@ function escapeAttr(s: string): string {
   return s.replace(/"/g, "&quot;");
 }
 
+function closeMenu() {
+  menuOpen = false;
+}
+
 function bind() {
+  root.querySelectorAll<HTMLElement>('[data-act="menu-toggle"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      menuOpen = !menuOpen;
+      render();
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>('[data-act="menu-close"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      closeMenu();
+      render();
+    });
+  });
+
   root.querySelectorAll<HTMLElement>("[data-tab]").forEach((el) => {
-    el.addEventListener("click", () => {
-      tab = el.getAttribute("data-tab") as typeof tab;
+    el.addEventListener("click", async () => {
+      await tap();
+      tab = el.getAttribute("data-tab") as TabId;
+      closeMenu();
       render();
     });
   });
@@ -230,27 +290,30 @@ function bind() {
     render();
   });
 
-  root.querySelector<HTMLElement>('[data-act="bounce"]')?.addEventListener("click", async () => {
-    await tap();
-    try {
-      if (!project.tracks.some((t) => t.clips.some((c) => c.playing))) {
-        engine.launchScene(selected?.scene ?? 0);
+  root.querySelectorAll<HTMLElement>('[data-act="bounce"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      try {
+        if (!project.tracks.some((t) => t.clips.some((c) => c.playing))) {
+          engine.launchScene(selected?.scene ?? 0);
+        }
+        closeMenu();
+        setStatus("Bouncing WAV…");
+        render();
+        const blob = await engine.bounceWav(8);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "neon-signal-bounce.wav";
+        a.click();
+        URL.revokeObjectURL(url);
+        setStatus("Bounce ready — WAV downloaded/shared.");
+        render();
+      } catch (e) {
+        setStatus(e instanceof Error ? e.message : "Bounce failed", true);
+        render();
       }
-      setStatus("Bouncing WAV…");
-      render();
-      const blob = await engine.bounceWav(8);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "neon-signal-bounce.wav";
-      a.click();
-      URL.revokeObjectURL(url);
-      setStatus("Bounce ready — WAV downloaded/shared.");
-      render();
-    } catch (e) {
-      setStatus(e instanceof Error ? e.message : "Bounce failed", true);
-      render();
-    }
+    });
   });
 
   root.querySelector<HTMLInputElement>('[data-act="tempo"]')?.addEventListener("input", (ev) => {
@@ -289,30 +352,42 @@ function bind() {
     });
   });
 
-  root.querySelector<HTMLElement>('[data-act="add-track"]')?.addEventListener("click", async () => {
-    await tap();
-    addTrack(project, `Track ${project.tracks.length + 1}`, "sine");
-    engine.setProject(project);
-    setStatus("Track added.");
-    render();
+  root.querySelectorAll<HTMLElement>('[data-act="add-track"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      addTrack(project, `Track ${project.tracks.length + 1}`, "sine");
+      engine.setProject(project);
+      setStatus("Track added.");
+      closeMenu();
+      tab = "session";
+      render();
+    });
   });
 
-  root.querySelector<HTMLElement>('[data-act="add-scene"]')?.addEventListener("click", async () => {
-    await tap();
-    addScene(project, `Scene ${project.scenes.length + 1}`);
-    engine.setProject(project);
-    setStatus("Scene added.");
-    render();
+  root.querySelectorAll<HTMLElement>('[data-act="add-scene"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      addScene(project, `Scene ${project.scenes.length + 1}`);
+      engine.setProject(project);
+      setStatus("Scene added.");
+      closeMenu();
+      tab = "session";
+      render();
+    });
   });
 
-  root.querySelector<HTMLElement>('[data-act="reset-demo"]')?.addEventListener("click", async () => {
-    await tap();
-    engine.stop();
-    project = createDemoProject();
-    engine.setProject(project);
-    selected = { track: 0, scene: 0 };
-    setStatus("Demo project restored.");
-    render();
+  root.querySelectorAll<HTMLElement>('[data-act="reset-demo"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      engine.stop();
+      project = createDemoProject();
+      engine.setProject(project);
+      selected = { track: 0, scene: 0 };
+      setStatus("Demo project restored.");
+      closeMenu();
+      tab = "session";
+      render();
+    });
   });
 
   root.querySelectorAll<HTMLElement>("[data-step]").forEach((el) => {

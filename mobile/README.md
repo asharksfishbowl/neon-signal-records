@@ -26,4 +26,4 @@ npm run dev
 ./scripts/package-ios.sh       # → dist/NeonSignalRecords-*-ios.zip
 ```
 
-Set `NSR_VERSION=0.2.0` (default in scripts may still say 0.1.1 — export the version you want).
+Set `NSR_VERSION=0.2.1` (default in scripts may still say 0.1.1 — export the version you want).

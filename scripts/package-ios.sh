@@ -5,7 +5,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MOBILE="$ROOT/mobile"
-VERSION="${NSR_VERSION:-0.2.0}"
+VERSION="${NSR_VERSION:-0.2.1}"
 OUT_DIR="$ROOT/dist"
 OUT_ZIP="$OUT_DIR/NeonSignalRecords-${VERSION}-ios.zip"
 DERIVED="$ROOT/target/ios-derived"
