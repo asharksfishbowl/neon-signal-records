@@ -7,16 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to create/publish (e.g. v0.1.0)"
+        description: "Release tag to create/publish (e.g. v0.1.1)"
         required: true
-        default: "v0.1.0"
+        default: "v0.1.1"
 
 permissions:
   contents: write
 
 env:
   CARGO_TERM_COLOR: always
-  NSR_VERSION: "0.1.0"
+  NSR_VERSION: "0.1.1"
 
 jobs:
   build:
@@ -28,32 +28,46 @@ jobs:
         include:
           - name: macos
             os: macos-latest
-            artifact: NeonSignalRecords-0.1.0-macos.dmg
+            artifact: NeonSignalRecords-0.1.1-macos.dmg
+            kind: desktop
           - name: windows
             os: windows-latest
-            artifact: NeonSignalRecords-0.1.0-windows-x64.zip
+            artifact: NeonSignalRecords-0.1.1-windows-x64.zip
+            kind: desktop
           - name: linux
             os: ubuntu-latest
-            artifact: NeonSignalRecords-0.1.0-linux-x86_64.tar.gz
+            artifact: NeonSignalRecords-0.1.1-linux-x86_64.tar.gz
+            kind: desktop
+          - name: android
+            os: ubuntu-latest
+            artifact: NeonSignalRecords-0.1.1-android.apk
+            kind: android
+          - name: ios
+            os: macos-latest
+            artifact: NeonSignalRecords-0.1.1-ios.zip
+            kind: ios
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Install Rust toolchain
+        if: matrix.kind == 'desktop' || matrix.kind == 'android' || matrix.kind == 'ios'
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo
+        if: matrix.kind == 'desktop'
         uses: Swatinem/rust-cache@v2
 
       - name: Cache FluidR3 SoundFont
+        if: matrix.kind == 'desktop' || matrix.kind == 'android' || matrix.kind == 'ios'
         uses: actions/cache@v4
         with:
           path: assets/soundfonts/FluidR3_GM.sf2
           key: fluidr3-gm-v3.1
 
       - name: Install Linux audio / GUI build deps
-        if: runner.os == 'Linux'
+        if: matrix.kind == 'desktop' && runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -70,21 +84,64 @@ jobs:
             pkg-config
 
       - name: Package macOS DMG
-        if: runner.os == 'macOS'
+        if: matrix.name == 'macos'
         run: |
           chmod +x scripts/package-macos.sh scripts/package-common.sh
-          ./scripts/package-macos.sh
+          NSR_VERSION=0.1.1 ./scripts/package-macos.sh
 
       - name: Package Windows zip
-        if: runner.os == 'Windows'
+        if: matrix.name == 'windows'
         shell: pwsh
-        run: .\scripts\package-windows.ps1
+        run: |
+          $env:NSR_VERSION = "0.1.1"
+          .\scripts\package-windows.ps1
 
       - name: Package Linux tarball
-        if: runner.os == 'Linux'
+        if: matrix.name == 'linux'
         run: |
           chmod +x scripts/package-linux.sh scripts/package-common.sh
-          ./scripts/package-linux.sh
+          NSR_VERSION=0.1.1 ./scripts/package-linux.sh
+
+      - name: Setup Node
+        if: matrix.kind == 'android' || matrix.kind == 'ios'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Setup Java
+        if: matrix.kind == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Android SDK
+        if: matrix.kind == 'android'
+        uses: android-actions/setup-android@v3
+
+      - name: Package Android APK
+        if: matrix.kind == 'android'
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+        run: |
+          chmod +x scripts/package-android.sh scripts/package-common.sh
+          # Ensure platform + build-tools for Capacitor
+          echo y | sdkmanager --install "platforms;android-35" "build-tools;35.0.0" || true
+          NSR_VERSION=0.1.1 ./scripts/package-android.sh
+
+      - name: Setup CocoaPods
+        if: matrix.kind == 'ios'
+        run: |
+          gem install cocoapods --no-document
+          pod --version
+
+      - name: Package iOS zip
+        if: matrix.kind == 'ios'
+        run: |
+          chmod +x scripts/package-ios.sh scripts/package-common.sh
+          NSR_VERSION=0.1.1 ./scripts/package-ios.sh
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -111,7 +168,7 @@ jobs:
       - name: Flatten artifacts
         run: |
           mkdir -p dist
-          find release-assets -type f \( -name '*.dmg' -o -name '*.zip' -o -name '*.tar.gz' \) -exec cp -v {} dist/ \;
+          find release-assets -type f \( -name '*.dmg' -o -name '*.zip' -o -name '*.tar.gz' -o -name '*.apk' \) -exec cp -v {} dist/ \;
           ls -lah dist
           test -n "$(ls -A dist 2>/dev/null)" || { echo "no release assets produced"; exit 1; }
 
@@ -135,16 +192,26 @@ jobs:
             dist/*.dmg
             dist/*.zip
             dist/*.tar.gz
+            dist/*.apk
           body: |
-            Desktop builds of **Neon Signal Records** for redistribution.
+            **Neon Signal Records** builds for redistribution.
 
+            ### Desktop DAW
             | Platform | File |
             |----------|------|
-            | macOS | `NeonSignalRecords-0.1.0-macos.dmg` |
-            | Windows x64 | `NeonSignalRecords-0.1.0-windows-x64.zip` |
-            | Linux x86_64 | `NeonSignalRecords-0.1.0-linux-x86_64.tar.gz` |
+            | macOS | `NeonSignalRecords-0.1.1-macos.dmg` |
+            | Windows x64 | `NeonSignalRecords-0.1.1-windows-x64.zip` |
+            | Linux x86_64 | `NeonSignalRecords-0.1.1-linux-x86_64.tar.gz` |
 
-            Each package bundles FluidR3 GM + FreePats bass samples.
-            macOS builds are ad-hoc signed (not notarized yet).
+            ### Mobile (standalone player)
+            | Platform | File |
+            |----------|------|
+            | Android | `NeonSignalRecords-0.1.1-android.apk` |
+            | iOS | `NeonSignalRecords-0.1.1-ios.zip` |
+
+            Mobile apps play the Am → F → C → G demo on-device — **no desktop install required**.
+            iOS zip is unsigned / Xcode-oriented until Apple signing is configured.
+            Desktop packages bundle FluidR3 GM + FreePats bass samples.
+            macOS desktop builds are ad-hoc signed (not notarized yet).
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

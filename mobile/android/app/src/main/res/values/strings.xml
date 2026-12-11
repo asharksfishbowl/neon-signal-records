@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Neon Signal Records</string>
+    <string name="title_activity_main">Neon Signal Records</string>
+    <string name="package_name">com.asharksfishbowl.neonsignal</string>
+    <string name="custom_url_scheme">com.asharksfishbowl.neonsignal</string>
+</resources>

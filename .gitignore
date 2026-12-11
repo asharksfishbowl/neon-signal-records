@@ -18,6 +18,8 @@ Thumbs.db
 *.nsrproj.bak
 # Bundled CC0 instrument samples ship with the app
 !assets/samples/**/*.wav
+# Mobile demo progression (rendered into the Capacitor app)
+!mobile/public/audio/progression.wav
 
 # Large SoundFonts (downloaded on first launch / packaging)
 assets/soundfonts/*.sf2

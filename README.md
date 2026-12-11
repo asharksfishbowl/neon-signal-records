@@ -4,7 +4,9 @@ Desktop music creation + teaching tool for the **Neon Signal Records** synthwave
 
 Built in Rust with an Ableton-inspired **Session View** (original Neon Signal product — not a clone or pirate of Ableton Live).
 
-Cross-platform desktop app: **macOS**, **Windows**, and **Linux** (via `eframe` / `cpal` / `midir`).
+Cross-platform desktop DAW: **macOS**, **Windows**, and **Linux** (via `eframe` / `cpal` / `midir`).
+
+Standalone **Android** / **iOS** player apps ship from `mobile/` (Capacitor) — play the Am → F → C → G demo on-device with no desktop install required.
 
 ## Crates
 
@@ -77,32 +79,35 @@ cargo build -p nsr-app --bins
 
 ## Downloads / packaging
 
-GitHub Releases ship installers for **macOS**, **Windows**, and **Linux**:
+GitHub Releases ship desktop + mobile builds:
 
 https://github.com/asharksfishbowl/neon-signal-records/releases
 
 ### Build locally
 
 ```bash
-# macOS → dist/NeonSignalRecords-0.1.0-macos.dmg (+ .app)
-./scripts/package-macos.sh
+# Desktop
+./scripts/package-macos.sh          # → dist/NeonSignalRecords-*-macos.dmg
+./scripts/package-linux.sh          # → dist/NeonSignalRecords-*-linux-x86_64.tar.gz
+.\scripts\package-windows.ps1       # → dist/NeonSignalRecords-*-windows-x64.zip
 
-# Linux → dist/NeonSignalRecords-0.1.0-linux-x86_64.tar.gz
-./scripts/package-linux.sh
-
-# Windows (PowerShell) → dist/NeonSignalRecords-0.1.0-windows-x64.zip
-.\scripts\package-windows.ps1
+# Mobile (standalone player)
+./scripts/package-android.sh        # → dist/NeonSignalRecords-*-android.apk
+./scripts/package-ios.sh            # → dist/NeonSignalRecords-*-ios.zip (Xcode on macOS)
 ```
 
-FluidR3 (~148 MB) is downloaded into `assets/soundfonts/` during packaging if missing.
-Packaged apps resolve assets from the bundle (or `NSR_ASSETS_DIR`). macOS builds are
-ad-hoc codesigned; Apple Developer ID / notarization is not included yet.
+See [`mobile/README.md`](mobile/README.md) for the Capacitor player.
+
+FluidR3 (~148 MB) is downloaded into `assets/soundfonts/` during desktop packaging if missing.
+Packaged desktop apps resolve assets from the bundle (or `NSR_ASSETS_DIR`). macOS desktop
+builds are ad-hoc codesigned; Apple Developer ID / notarization is not included yet.
+iOS packages need your Apple team signing for device install.
 
 ### Publish a release (CI)
 
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.1.1
+git push origin v0.1.1
 ```
 
 Or run the **Release** workflow from the Actions tab (`workflow_dispatch`).
