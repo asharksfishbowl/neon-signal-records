@@ -75,6 +75,24 @@ cargo test --workspace
 cargo build -p nsr-app --bins
 ```
 
+## Package (macOS)
+
+Build a drag-to-Applications DMG with FluidR3 + bass samples bundled:
+
+```bash
+./scripts/package-macos.sh
+open dist/NeonSignalRecords-0.1.0-macos.dmg
+```
+
+Output:
+
+- `dist/Neon Signal Records.app` — local test bundle
+- `dist/NeonSignalRecords-0.1.0-macos.dmg` — redistribute this
+
+The app resolves assets from `Contents/Resources/assets/` (or `NSR_ASSETS_DIR`). FluidR3 (~148 MB) is downloaded into `assets/soundfonts/` during packaging if missing. Ad-hoc codesigned for local installs; Apple Developer ID / notarization is not included yet.
+
+Windows and Linux installers are planned next.
+
 ## CI
 
 GitHub Actions builds and tests on **ubuntu-latest**, **macos-latest**, and **windows-latest** (see `.github/workflows/ci.yml`).
@@ -109,3 +127,9 @@ See [`research/`](research/) for clean-room Ableton Live interoperability notes 
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+Bundled third-party samples:
+
+- FluidR3 GM SoundFont — MIT ([packaging/licenses/FluidR3-MIT.txt](packaging/licenses/FluidR3-MIT.txt))
+- FreePats Electric Bass YR — CC0 ([packaging/licenses/FreePats-Bass-CC0.txt](packaging/licenses/FreePats-Bass-CC0.txt))
+- oxisynth — LGPL-2.1, vendored with a small multi-output patch ([vendor/oxisynth/PATCHES.md](vendor/oxisynth/PATCHES.md))

@@ -17,9 +17,12 @@ Thumbs.db
 *.als
 *.nsrproj.bak
 
-# Large SoundFonts (downloaded on first launch)
+# Large SoundFonts (downloaded on first launch / packaging)
 assets/soundfonts/*.sf2
 assets/soundfonts/*.sf2.partial
+
+# Packaged installers
+/dist/
 
 # Env / secrets
 .env

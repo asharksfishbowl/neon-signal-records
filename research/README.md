@@ -25,6 +25,8 @@ Goals:
 
 - [`ableton-interop.md`](ableton-interop.md) — research plan: session clips, Push MIDI mapping, device racks → Neon Signal compatibility layers.
 - [`notes/push-midi-mapping.md`](notes/push-midi-mapping.md) — pad note map, session wiring, Virtual Push, capture checklist.
+- [`notes/mixing-and-gain-staging.md`](notes/mixing-and-gain-staging.md) — how DAWs structure channel strips and gain staging; the per-track mixer fix.
+- [`notes/music-generation-theory.md`](notes/music-generation-theory.md) — swing, velocity, progressions, voice leading, motifs, bass idioms and song forms used by Generate / Random Song.
 
 ## Related crates
 

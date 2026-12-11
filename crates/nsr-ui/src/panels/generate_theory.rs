@@ -1,0 +1,1556 @@
+//! Music-theory toolkit for generation.
+//!
+//! Progressions come from genre banks written in Roman numerals (borrowed and
+//! extended chords included), harmony is voice-led, melodies are built from
+//! repeated motifs that land chord tones on strong beats, bass lines follow
+//! genre idioms with approach notes, and drums get accents, ghost notes, fills
+//! and per-style swing. See `research/notes/music-generation-theory.md`.
+
+use super::generate_grooves::{groove_bar, CLAP, CRASH, HAT_C, HAT_O, KICK, SNARE, TOM_H, TOM_L, TOM_M};
+use super::generate_styles::{GenerateStyle, GrooveFamily};
+
+pub const STEPS_PER_BAR: usize = 16;
+
+/// Small deterministic RNG (xorshift) so a seed always gives the same song.
+pub struct Rng(u32);
+
+impl Rng {
+    pub fn new(seed: u32) -> Self {
+        Self(seed.wrapping_mul(0x9E37_79B9) | 1)
+    }
+
+    pub fn next(&mut self) -> u32 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.0 = x;
+        x
+    }
+
+    pub fn f(&mut self) -> f32 {
+        (self.next() >> 8) as f32 / (1u32 << 24) as f32
+    }
+
+    pub fn range(&mut self, n: usize) -> usize {
+        if n == 0 {
+            0
+        } else {
+            (self.next() as usize) % n
+        }
+    }
+
+    pub fn chance(&mut self, p: f32) -> bool {
+        self.f() < p
+    }
+
+    pub fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+        &items[self.range(items.len())]
+    }
+}
+
+// ───────────────────────────── Chords ─────────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Q {
+    Maj,
+    Min,
+    Dim,
+    Aug,
+    Sus2,
+    Sus4,
+    Maj7,
+    Min7,
+    Dom7,
+    HalfDim,
+    Dim7,
+    Maj6,
+    Min6,
+    Add9,
+    Maj9,
+    Min9,
+    Dom9,
+    Dom13,
+    Dom7Sus4,
+    Dom7b9,
+}
+
+impl Q {
+    pub fn intervals(self) -> &'static [u8] {
+        match self {
+            Q::Maj => &[0, 4, 7],
+            Q::Min => &[0, 3, 7],
+            Q::Dim => &[0, 3, 6],
+            Q::Aug => &[0, 4, 8],
+            Q::Sus2 => &[0, 2, 7],
+            Q::Sus4 => &[0, 5, 7],
+            Q::Maj7 => &[0, 4, 7, 11],
+            Q::Min7 => &[0, 3, 7, 10],
+            Q::Dom7 => &[0, 4, 7, 10],
+            Q::HalfDim => &[0, 3, 6, 10],
+            Q::Dim7 => &[0, 3, 6, 9],
+            Q::Maj6 => &[0, 4, 7, 9],
+            Q::Min6 => &[0, 3, 7, 9],
+            Q::Add9 => &[0, 4, 7, 14],
+            Q::Maj9 => &[0, 4, 7, 11, 14],
+            Q::Min9 => &[0, 3, 7, 10, 14],
+            Q::Dom9 => &[0, 4, 7, 10, 14],
+            Q::Dom13 => &[0, 4, 10, 14, 21],
+            Q::Dom7Sus4 => &[0, 5, 7, 10],
+            Q::Dom7b9 => &[0, 4, 7, 10, 13],
+        }
+    }
+
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Q::Maj => "",
+            Q::Min => "m",
+            Q::Dim => "dim",
+            Q::Aug => "aug",
+            Q::Sus2 => "sus2",
+            Q::Sus4 => "sus4",
+            Q::Maj7 => "maj7",
+            Q::Min7 => "m7",
+            Q::Dom7 => "7",
+            Q::HalfDim => "m7b5",
+            Q::Dim7 => "dim7",
+            Q::Maj6 => "6",
+            Q::Min6 => "m6",
+            Q::Add9 => "add9",
+            Q::Maj9 => "maj9",
+            Q::Min9 => "m9",
+            Q::Dom9 => "9",
+            Q::Dom13 => "13",
+            Q::Dom7Sus4 => "7sus4",
+            Q::Dom7b9 => "7b9",
+        }
+    }
+
+    pub fn is_minor(self) -> bool {
+        self.intervals().get(1) == Some(&3)
+    }
+}
+
+/// A chord relative to the key: `offset` semitones above the tonic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Chord {
+    pub offset: u8,
+    pub q: Q,
+}
+
+pub const NOTE_NAMES: [&str; 12] = [
+    "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
+];
+
+impl Chord {
+    pub fn root_pc(&self, key: u8) -> u8 {
+        (key + self.offset) % 12
+    }
+
+    pub fn name(&self, key: u8) -> String {
+        format!("{}{}", NOTE_NAMES[self.root_pc(key) as usize], self.q.suffix())
+    }
+
+    /// Core chord tones (root, 3rd, 5th, 7th) as pitch classes.
+    pub fn core_pcs(&self, key: u8) -> Vec<u8> {
+        let r = self.root_pc(key);
+        self.q
+            .intervals()
+            .iter()
+            .filter(|&&i| i < 12)
+            .map(|&i| (r + i) % 12)
+            .collect()
+    }
+
+    pub fn third_interval(&self) -> u8 {
+        match self.q {
+            Q::Sus2 => 2,
+            Q::Sus4 | Q::Dom7Sus4 => 5,
+            q if q.is_minor() => 3,
+            Q::Dim | Q::HalfDim | Q::Dim7 => 3,
+            _ => 4,
+        }
+    }
+}
+
+/// Parse a Roman-numeral chord like `bVImaj7`, `ii7`, `V7b9`, `iiø`, `IVadd9`.
+/// Uppercase numerals are major-based, lowercase minor-based; accidentals move
+/// the root (so `bVII` in a major key is a borrowed chord).
+pub fn parse_chord(token: &str) -> Option<Chord> {
+    let mut s = token;
+    let mut acc: i8 = 0;
+    loop {
+        if let Some(r) = s.strip_prefix('b') {
+            acc -= 1;
+            s = r;
+        } else if let Some(r) = s.strip_prefix('#') {
+            acc += 1;
+            s = r;
+        } else {
+            break;
+        }
+    }
+    const NUMERALS: [(&str, i8); 7] = [
+        ("VII", 11),
+        ("III", 4),
+        ("IV", 5),
+        ("VI", 9),
+        ("II", 2),
+        ("V", 7),
+        ("I", 0),
+    ];
+    for (num, semis) in NUMERALS {
+        let Some(head) = s.get(..num.len()) else {
+            continue;
+        };
+        if !head.eq_ignore_ascii_case(num) {
+            continue;
+        }
+        let upper = head.starts_with(|c: char| c.is_ascii_uppercase());
+        let q = quality_from_suffix(&s[num.len()..], upper)?;
+        return Some(Chord {
+            offset: (semis + acc).rem_euclid(12) as u8,
+            q,
+        });
+    }
+    None
+}
+
+fn quality_from_suffix(suffix: &str, upper: bool) -> Option<Q> {
+    Some(match suffix {
+        "" => {
+            if upper {
+                Q::Maj
+            } else {
+                Q::Min
+            }
+        }
+        "7" => {
+            if upper {
+                Q::Dom7
+            } else {
+                Q::Min7
+            }
+        }
+        "9" => {
+            if upper {
+                Q::Dom9
+            } else {
+                Q::Min9
+            }
+        }
+        "6" => {
+            if upper {
+                Q::Maj6
+            } else {
+                Q::Min6
+            }
+        }
+        "maj7" => Q::Maj7,
+        "maj9" => Q::Maj9,
+        "add9" => {
+            if upper {
+                Q::Add9
+            } else {
+                Q::Min9
+            }
+        }
+        "sus2" => Q::Sus2,
+        "sus4" => Q::Sus4,
+        "7sus4" => Q::Dom7Sus4,
+        "ø" | "m7b5" => Q::HalfDim,
+        "o" | "dim" => Q::Dim,
+        "o7" => Q::Dim7,
+        "+" => Q::Aug,
+        "13" => Q::Dom13,
+        "7b9" => Q::Dom7b9,
+        _ => return None,
+    })
+}
+
+pub fn parse_progression(text: &str) -> Vec<Chord> {
+    text.split_whitespace().filter_map(parse_chord).collect()
+}
+
+// ───────────────────────────── Genres ─────────────────────────────
+
+/// Broad songwriting family used to pick progressions, forms and parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Genre {
+    Pop,
+    Edm,
+    Synthwave,
+    HipHop,
+    Trap,
+    RnB,
+    Funk,
+    Rock,
+    Metal,
+    Jazz,
+    Blues,
+    Reggae,
+    Latin,
+    Bossa,
+    Afro,
+    Ambient,
+    Country,
+    World,
+    Classical,
+}
+
+impl Genre {
+    pub fn label(self) -> &'static str {
+        match self {
+            Genre::Pop => "Pop",
+            Genre::Edm => "EDM",
+            Genre::Synthwave => "Synthwave",
+            Genre::HipHop => "Hip-Hop",
+            Genre::Trap => "Trap",
+            Genre::RnB => "R&B",
+            Genre::Funk => "Funk",
+            Genre::Rock => "Rock",
+            Genre::Metal => "Metal",
+            Genre::Jazz => "Jazz",
+            Genre::Blues => "Blues",
+            Genre::Reggae => "Reggae",
+            Genre::Latin => "Latin",
+            Genre::Bossa => "Bossa",
+            Genre::Afro => "Afro",
+            Genre::Ambient => "Ambient",
+            Genre::Country => "Country",
+            Genre::World => "World",
+            Genre::Classical => "Classical",
+        }
+    }
+
+    /// How often this genre is written in a minor key (0..1).
+    pub fn minor_bias(self) -> f32 {
+        match self {
+            Genre::Trap | Genre::Metal | Genre::Synthwave => 0.9,
+            Genre::Edm | Genre::World => 0.7,
+            Genre::HipHop | Genre::RnB | Genre::Latin => 0.55,
+            Genre::Ambient | Genre::Funk | Genre::Afro => 0.45,
+            Genre::Rock | Genre::Pop | Genre::Jazz | Genre::Bossa | Genre::Classical => 0.35,
+            Genre::Reggae => 0.4,
+            Genre::Blues | Genre::Country => 0.15,
+        }
+    }
+}
+
+pub fn genre_for(style: GenerateStyle) -> Genre {
+    let label = style.label();
+    let has = |s: &str| label.contains(s);
+    if has("Synthwave") {
+        return Genre::Synthwave;
+    }
+    if has("Neo-Soul") || has("UK Garage") {
+        return Genre::RnB;
+    }
+    if has("Disco") || has("City Pop") || has("K-Pop") || has("J-Pop") || has("Bollywood") {
+        return Genre::Pop;
+    }
+    if has("Amapiano") || has("Gqom") {
+        return Genre::Afro;
+    }
+    if has("Ballad") {
+        return Genre::Pop;
+    }
+    if has("Baroque") {
+        return Genre::Classical;
+    }
+    if has("Bachata") || has("Merengue") || has("Tango") || has("Reggaeton") || has("Soca") {
+        return Genre::Latin;
+    }
+    if has("Second Line") {
+        return Genre::Jazz;
+    }
+    if has("G-Funk") {
+        return Genre::Funk;
+    }
+    if has("Pop") {
+        return Genre::Pop;
+    }
+    match style.family() {
+        GrooveFamily::FourOnFloor
+        | GrooveFamily::Techno
+        | GrooveFamily::Trance
+        | GrooveFamily::DnB
+        | GrooveFamily::Breakbeat => Genre::Edm,
+        GrooveFamily::Disco => Genre::Pop,
+        GrooveFamily::BoomBap => Genre::HipHop,
+        GrooveFamily::Trap => Genre::Trap,
+        GrooveFamily::Funk => Genre::Funk,
+        GrooveFamily::Rock => Genre::Rock,
+        GrooveFamily::Metal => Genre::Metal,
+        GrooveFamily::Country | GrooveFamily::Polka => Genre::Country,
+        GrooveFamily::JazzSwing => Genre::Jazz,
+        GrooveFamily::Blues => Genre::Blues,
+        GrooveFamily::OneDrop | GrooveFamily::Ska => Genre::Reggae,
+        GrooveFamily::Clave32 | GrooveFamily::Clave23 | GrooveFamily::Cumbia => Genre::Latin,
+        GrooveFamily::Bossa | GrooveFamily::Samba => Genre::Bossa,
+        GrooveFamily::Afrobeat | GrooveFamily::Highlife => Genre::Afro,
+        GrooveFamily::Ambient => Genre::Ambient,
+        GrooveFamily::March | GrooveFamily::Waltz => Genre::Classical,
+        GrooveFamily::Maqsum
+        | GrooveFamily::Bhangra
+        | GrooveFamily::Aksak7
+        | GrooveFamily::Triplet68
+        | GrooveFamily::Taiko
+        | GrooveFamily::Powwow => Genre::World,
+    }
+}
+
+/// Swing percent and unit (1 = 16ths, 2 = 8ths) for a style.
+/// Values follow common MPC / DAW groove settings: house ~52–54 %, boom-bap
+/// ~58–62 %, jazz and shuffle ~64–66 % on 8ths, trap and techno straight.
+pub fn swing_for(style: GenerateStyle) -> (f32, u8) {
+    let label = style.label();
+    let has = |s: &str| label.contains(s);
+    if has("Deep House") {
+        return (55.0, 1);
+    }
+    if has("Amapiano") {
+        return (56.0, 1);
+    }
+    if has("UK Garage") {
+        return (59.0, 1);
+    }
+    if has("Neo-Soul") {
+        return (60.0, 1);
+    }
+    if has("G-Funk") {
+        return (56.0, 1);
+    }
+    if has("Bebop") || has("Gypsy") {
+        return (62.0, 2);
+    }
+    match style.family() {
+        GrooveFamily::BoomBap => (58.0, 1),
+        GrooveFamily::Funk => (54.0, 1),
+        GrooveFamily::JazzSwing => (65.0, 2),
+        GrooveFamily::Blues => (66.0, 2),
+        GrooveFamily::Triplet68 => (64.0, 2),
+        GrooveFamily::OneDrop => (56.0, 1),
+        GrooveFamily::FourOnFloor => (52.0, 1),
+        GrooveFamily::Disco => (51.0, 1),
+        GrooveFamily::Afrobeat => (55.0, 1),
+        GrooveFamily::Highlife => (54.0, 1),
+        GrooveFamily::Samba | GrooveFamily::Bossa => (53.0, 1),
+        GrooveFamily::Breakbeat => (53.0, 1),
+        GrooveFamily::Country => (52.0, 1),
+        _ => (50.0, 1),
+    }
+}
+
+/// Progression banks per genre: (major-key, minor-key). One chord per bar.
+fn banks(genre: Genre) -> (&'static [&'static str], &'static [&'static str]) {
+    match genre {
+        Genre::Pop => (
+            &[
+                "I V vi IV",
+                "vi IV I V",
+                "I vi IV V",
+                "I IV vi V",
+                "IV I V vi",
+                "I V vi iii IV I IV V",
+                "I iii IV V",
+                "Iadd9 V vi7 IVmaj7",
+                "IV V iii vi",
+                "I V vi iii",
+            ],
+            &[
+                "i bVI bIII bVII",
+                "i bVII bVI bVII",
+                "i iv bVI bVII",
+                "i bIII bVII iv",
+                "i bVI iv V",
+                "bVI bVII i i",
+            ],
+        ),
+        Genre::Edm => (
+            &["I V vi IV", "IV V vi vi", "vi IV I V", "IV I V vi"],
+            &[
+                "i bVI bIII bVII",
+                "i bVII bVI bVII",
+                "bVI bVII i i",
+                "i v bVI iv",
+                "i bIII bVII bVI",
+                "i bVI bVII V",
+            ],
+        ),
+        Genre::Synthwave => (
+            &["I bVII IV IV", "vi IV I V", "I V vi IV"],
+            &[
+                "i bVI bIII bVII",
+                "i bVII bVI V",
+                "i bVImaj7 bIIImaj7 bVII",
+                "i iv bVII bIII",
+                "i bVI iv bVII",
+            ],
+        ),
+        Genre::HipHop => (
+            &[
+                "ii7 V7 Imaj7 vi7",
+                "Imaj7 IVmaj7",
+                "IVmaj7 iii7 ii7 Imaj7",
+                "ii9 V9 Imaj9 Imaj9",
+                "vi7 ii7 V7 Imaj7",
+            ],
+            &[
+                "i7 iv7",
+                "i9 iv9 bVIImaj7 bIIImaj7",
+                "i7 bVImaj7 v7 iv7",
+                "i7 i7 bVImaj7 V7",
+                "iiø V7b9 i7 i7",
+            ],
+        ),
+        Genre::Trap => (
+            &["vi IV", "I vi IV V"],
+            &[
+                "i bVI",
+                "i iv",
+                "i bII",
+                "i bVI iv V",
+                "i bVI bIII bVII",
+                "i v bVI bVII",
+                "i i bVI V",
+            ],
+        ),
+        Genre::RnB => (
+            &[
+                "Imaj9 vi9 ii9 V13",
+                "IVmaj9 iii7 ii9 Imaj9",
+                "ii9 V13 Imaj9 Imaj9",
+                "Imaj7 iii7 IVmaj7 V7sus4",
+                "vi9 ii9 V7sus4 Imaj9",
+            ],
+            &["i9 iv9", "i9 bVImaj7 iv9 V7b9", "i9 bVIImaj7 bVImaj7 V7"],
+        ),
+        Genre::Funk => (
+            &["I7 I7 IV7 I7", "I9 IV9", "I7 bVII7 IV7 I7"],
+            &["i7 IV7", "i9 IV9", "i7 i7 IV7 bVII7", "i7 bIII7 IV7 i7"],
+        ),
+        Genre::Rock => (
+            &[
+                "I bVII IV I",
+                "I IV V IV",
+                "I V IV IV",
+                "I bIII IV I",
+                "I IV I V",
+                "vi IV I V",
+                "I V vi IV",
+            ],
+            &[
+                "i bVII bVI bVII",
+                "i bVI bVII i",
+                "i iv bVII bIII",
+                "i bIII bVII IV",
+            ],
+        ),
+        Genre::Metal => (
+            &["i bVI bVII i"],
+            &[
+                "i bVI bVII i",
+                "i bII i bVII",
+                "i bVI bIII bVII",
+                "i iv bVI V",
+                "i i bII bVI",
+            ],
+        ),
+        Genre::Jazz => (
+            &[
+                "ii7 V7 Imaj7 VI7",
+                "Imaj7 vi7 ii7 V7",
+                "iii7 VI7 ii7 V7",
+                "Imaj7 VI7 ii7 V7",
+                "Imaj7 VI7 ii7 V7 iii7 VI7 ii7 V7",
+                "ii7 V7 Imaj7 Imaj7 iiø V7b9 vi7 vi7",
+            ],
+            &[
+                "iiø V7b9 i7 i7",
+                "i7 iv7 bVII7 bIIImaj7 bVImaj7 iiø V7b9 i7",
+                "i6 i6 iiø V7b9",
+            ],
+        ),
+        Genre::Blues => (
+            &[
+                "I7 I7 I7 I7 IV7 IV7 I7 I7 V7 IV7 I7 V7",
+                "I7 IV7 I7 I7 IV7 IV7 I7 I7 V7 IV7 I7 V7",
+                "I7 IV7 I7 I7 IV7 IV7 I7 VI7 ii7 V7 I7 V7",
+            ],
+            &["i7 i7 i7 i7 iv7 iv7 i7 i7 bVI7 V7 i7 V7"],
+        ),
+        Genre::Reggae => (
+            &["I IV", "I V", "I vi IV V", "IV V I I", "ii V"],
+            &["i iv", "i bVII", "i bVII bVI bVII", "i iv bVII i"],
+        ),
+        Genre::Latin => (
+            &["I IV V IV", "I V7 V7 I", "I IV V7 I"],
+            &["i iv V7 i", "i bVII bVI V7", "i bVI bVII i", "iv V7 i i"],
+        ),
+        Genre::Bossa => (
+            &[
+                "Imaj7 II7 ii7 V7",
+                "Imaj7 Imaj7 II7 II7 ii7 V7 Imaj7 V7",
+                "ii7 V7 Imaj7 VI7",
+                "Imaj7 bVII7 Imaj7 bVII7",
+            ],
+            &["i7 iv7 iiø V7b9", "i6 i6 iv7 V7b9"],
+        ),
+        Genre::Afro => (
+            &[
+                "I vi IV V",
+                "vi IV I V",
+                "IVmaj7 V7 iii7 vi7",
+                "ii7 iii7 IVmaj7 V",
+                "I IV vi V",
+            ],
+            &["i7 iv7", "i9 iv9 bVII9 bIIImaj7", "i bVI bVII i"],
+        ),
+        Genre::Ambient => (
+            &[
+                "Imaj7 IVmaj7",
+                "Isus2 vi7 IVmaj7 IVmaj7",
+                "Iadd9 Iadd9 IVmaj7 IVmaj7",
+                "Imaj7 iii7 IVmaj7 IVmaj7",
+                "I II I II",
+            ],
+            &["i9 bVImaj7", "i bVImaj7 bIIImaj7 bVII", "i9 i9 iv9 bVImaj7"],
+        ),
+        Genre::Country => (
+            &[
+                "I IV I V",
+                "I V IV I",
+                "I IV V I",
+                "I vi IV V",
+                "I I IV IV V V I I",
+            ],
+            &["i bVII bVI bVII", "vi IV I V"],
+        ),
+        Genre::World => (
+            &["I bII I bVII", "I bII I iv", "I IV V I"],
+            &["i bII i bII", "i bII bIII bII", "i bVII bVI V", "i iv V7 i"],
+        ),
+        Genre::Classical => (
+            &[
+                "I IV V I",
+                "I vi ii V",
+                "I V vi iii IV I IV V",
+                "I ii V I",
+                "I IV ii V",
+            ],
+            &["i iv V i", "i bVI iiø V", "i iv bVII bIII bVI iiø V i"],
+        ),
+    }
+}
+
+/// Contrasting B-section (bridge) material per genre.
+fn bridge_bank(genre: Genre, minor: bool) -> &'static [&'static str] {
+    match (genre, minor) {
+        (Genre::Jazz, false) => &["III7 III7 VI7 VI7 II7 II7 V7 V7", "iv7 bVII7 Imaj7 Imaj7"],
+        (Genre::Jazz, true) => &["bVImaj7 bVImaj7 iiø V7b9", "iv7 iv7 bVII7 bIIImaj7"],
+        (Genre::Blues, _) => &["IV7 IV7 I7 I7 V7 V7 I7 I7"],
+        (_, false) => &["vi IV I V", "IV V vi vi", "ii V I vi", "bVI bVII I I", "iv iv I I"],
+        (_, true) => &["bVI bVII i i", "iv v bVI bVII", "bIII bVII iv V", "bVI iv V V"],
+    }
+}
+
+/// Pick verse (A), chorus (B) and bridge (C) progressions for a song.
+pub fn pick_song_progressions(genre: Genre, minor: bool, rng: &mut Rng) -> [Vec<Chord>; 3] {
+    let (maj, min) = banks(genre);
+    let bank = if minor { min } else { maj };
+    let a_idx = rng.range(bank.len());
+    let mut b_idx = rng.range(bank.len());
+    if bank.len() > 1 {
+        while b_idx == a_idx {
+            b_idx = rng.range(bank.len());
+        }
+    }
+    let a = parse_progression(bank[a_idx]);
+    let b = parse_progression(bank[b_idx]);
+    let c = parse_progression(rng.pick(bridge_bank(genre, minor)));
+    [a, b, c]
+}
+
+pub fn tonic_chord(genre: Genre, minor: bool) -> Chord {
+    let q = match (genre, minor) {
+        (Genre::Blues, false) => Q::Dom7,
+        (Genre::Jazz | Genre::RnB | Genre::Bossa | Genre::HipHop, false) => Q::Maj7,
+        (Genre::Jazz | Genre::RnB | Genre::Bossa | Genre::HipHop, true) => Q::Min7,
+        (_, true) => Q::Min,
+        (_, false) => Q::Maj,
+    };
+    Chord { offset: 0, q }
+}
+
+// ───────────────────────────── Parts ─────────────────────────────
+
+/// A monophonic part (melody / bass): `notes[i]` 0 = rest.
+#[derive(Debug, Clone, Default)]
+pub struct Part {
+    pub notes: Vec<u8>,
+    pub holds: Vec<u8>,
+    pub vels: Vec<u8>,
+}
+
+/// A polyphonic part (harmony / drums).
+#[derive(Debug, Clone, Default)]
+pub struct PolyPart {
+    pub steps: Vec<Vec<u8>>,
+    pub holds: Vec<u8>,
+    pub vels: Vec<u8>,
+}
+
+impl Part {
+    fn silent(steps: usize) -> Self {
+        Self {
+            notes: vec![0; steps],
+            holds: vec![1; steps],
+            vels: vec![0; steps],
+        }
+    }
+
+    fn put(&mut self, step: usize, note: u8, hold: usize, vel: u8) {
+        if step < self.notes.len() {
+            self.notes[step] = note;
+            self.holds[step] = hold.clamp(1, 64) as u8;
+            self.vels[step] = vel.clamp(1, 127);
+        }
+    }
+}
+
+impl PolyPart {
+    fn silent(steps: usize) -> Self {
+        Self {
+            steps: vec![Vec::new(); steps],
+            holds: vec![1; steps],
+            vels: vec![0; steps],
+        }
+    }
+}
+
+fn humanize(rng: &mut Rng, vel: i32, amount: i32) -> u8 {
+    let jitter = rng.range((amount * 2 + 1) as usize) as i32 - amount;
+    (vel + jitter).clamp(1, 127) as u8
+}
+
+/// Which section of a song a part is written for (shapes register and density).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MelodyShape {
+    Verse,
+    Chorus,
+    Bridge,
+    Solo,
+}
+
+fn is_legato(genre: Genre) -> bool {
+    matches!(
+        genre,
+        Genre::Pop
+            | Genre::Ambient
+            | Genre::RnB
+            | Genre::Edm
+            | Genre::Synthwave
+            | Genre::Classical
+            | Genre::Jazz
+            | Genre::Country
+            | Genre::Rock
+            | Genre::Metal
+            | Genre::Bossa
+            | Genre::Blues
+    )
+}
+
+fn syncopation(genre: Genre) -> f32 {
+    match genre {
+        Genre::HipHop | Genre::Funk | Genre::Afro | Genre::Latin | Genre::RnB | Genre::Trap => 1.7,
+        Genre::Reggae | Genre::Bossa | Genre::Pop | Genre::Edm => 1.1,
+        _ => 0.7,
+    }
+}
+
+/// Scale the melody draws passing tones from.
+fn key_scale(genre: Genre, minor: bool) -> &'static [u8] {
+    match (genre, minor) {
+        (Genre::Blues, _) => &[0, 3, 4, 5, 7, 10],
+        (Genre::Pop | Genre::Afro | Genre::Country | Genre::Trap | Genre::Reggae, false) => {
+            &[0, 2, 4, 7, 9]
+        }
+        (Genre::Pop | Genre::Afro | Genre::Trap | Genre::Reggae | Genre::HipHop, true) => {
+            &[0, 3, 5, 7, 10]
+        }
+        (Genre::World, true) => &[0, 1, 4, 5, 7, 8, 10],
+        (_, false) => &[0, 2, 4, 5, 7, 9, 11],
+        (Genre::Funk | Genre::RnB | Genre::Jazz, true) => &[0, 2, 3, 5, 7, 9, 10],
+        (_, true) => &[0, 2, 3, 5, 7, 8, 10],
+    }
+}
+
+/// Melody pitch classes over a chord: chord tones plus scale tones that aren't
+/// "avoid notes" (a half step above a chord tone).
+fn melody_pcs(chord: &Chord, key: u8, genre: Genre, minor: bool) -> Vec<u8> {
+    let chord_pcs = chord.core_pcs(key);
+    let mut out = chord_pcs.clone();
+    for &iv in key_scale(genre, minor) {
+        let pc = (key + iv) % 12;
+        let avoid = chord_pcs.iter().any(|&c| (c + 1) % 12 == pc);
+        if !avoid && !out.contains(&pc) {
+            out.push(pc);
+        }
+    }
+    out
+}
+
+fn pitches_in(pcs: &[u8], lo: u8, hi: u8) -> Vec<u8> {
+    (lo..=hi).filter(|n| pcs.contains(&(n % 12))).collect()
+}
+
+fn nearest(cands: &[u8], target: i32) -> u8 {
+    *cands
+        .iter()
+        .min_by_key(|&&c| (c as i32 - target).abs())
+        .unwrap_or(&(target.clamp(0, 127) as u8))
+}
+
+/// Weighted onset pattern for one bar (strong beats favored, syncopation per genre).
+fn rhythm_motif(count: usize, genre: Genre, rng: &mut Rng) -> Vec<usize> {
+    let sync = syncopation(genre);
+    let mut weights: Vec<f32> = (0..STEPS_PER_BAR)
+        .map(|s| match s % 4 {
+            0 => 3.0,
+            2 => 2.0,
+            _ => sync,
+        })
+        .collect();
+    let mut out = Vec::new();
+    // Phrases start near the downbeat so the hook is easy to hear.
+    let first = *rng.pick(&[0usize, 0, 2, 1]);
+    out.push(first);
+    weights[first] = 0.0;
+    while out.len() < count.min(STEPS_PER_BAR) {
+        let total: f32 = weights.iter().sum();
+        if total <= 0.0 {
+            break;
+        }
+        let mut r = rng.f() * total;
+        let mut pick = 0;
+        for (i, w) in weights.iter().enumerate() {
+            if r < *w {
+                pick = i;
+                break;
+            }
+            r -= *w;
+        }
+        out.push(pick);
+        weights[pick] = 0.0;
+    }
+    out.sort_unstable();
+    out
+}
+
+/// Motif-based melody across the progression (one chord per bar).
+///
+/// Phrases follow A A' B A-cadence: the motif rhythm repeats and its contour is
+/// re-fit to each chord (chord tones on strong beats, stepwise passing tones,
+/// leaps recover by step), and the phrase ends on a held root or third.
+pub fn render_melody(
+    prog: &[Chord],
+    key: u8,
+    genre: Genre,
+    minor: bool,
+    shape: MelodyShape,
+    rng: &mut Rng,
+) -> Part {
+    let bars = prog.len().max(1);
+    let mut part = Part::silent(bars * STEPS_PER_BAR);
+    let (lo, hi, base_density) = match shape {
+        MelodyShape::Verse => (60u8, 74u8, 5usize),
+        MelodyShape::Chorus => (65, 81, 6),
+        MelodyShape::Bridge => (62, 77, 5),
+        MelodyShape::Solo => (60, 84, 11),
+    };
+    let density_adj: i32 = match genre {
+        Genre::HipHop | Genre::Funk | Genre::Afro | Genre::Latin | Genre::Jazz => 1,
+        Genre::Ambient | Genre::Classical => -2,
+        Genre::Trap => -1,
+        _ => 0,
+    };
+    let density = (base_density as i32 + density_adj).clamp(2, 14) as usize;
+    let legato = is_legato(genre) && shape != MelodyShape::Solo;
+
+    let motif_a = rhythm_motif(density, genre, rng);
+    let motif_b = rhythm_motif((density + 1).min(14), genre, rng);
+    // Contour of motif A as semitone steps, captured the first time it plays.
+    let mut contour_a: Option<Vec<i32>> = None;
+    let mut cur: i32 = ((lo as i32 + hi as i32) / 2) - 2;
+
+    for bar in 0..bars {
+        let chord = &prog[bar];
+        let chord_pitches = pitches_in(&chord.core_pcs(key), lo, hi);
+        let scale_pitches = pitches_in(&melody_pcs(chord, key, genre, minor), lo, hi);
+        let last_bar = bar + 1 == bars;
+        let slot = bar % 4;
+        let cadence = last_bar || (slot == 3 && bars > 4 && bar % 8 == 7);
+        let (onsets, reuse) = match slot {
+            0 => (motif_a.clone(), contour_a.is_some()),
+            1 => {
+                // A': same rhythm, sometimes drop or move the last hit.
+                let mut m = motif_a.clone();
+                if m.len() > 2 && rng.chance(0.5) {
+                    m.pop();
+                }
+                (m, true)
+            }
+            2 => (motif_b.clone(), false),
+            _ => {
+                let mut m: Vec<usize> = motif_a.iter().copied().filter(|&s| s < 10).collect();
+                if m.is_empty() {
+                    m.push(0);
+                }
+                (m, true)
+            }
+        };
+        let onsets = if cadence {
+            let mut m: Vec<usize> = onsets.iter().copied().filter(|&s| s < 9).collect();
+            if m.is_empty() {
+                m.push(0);
+            }
+            m
+        } else {
+            onsets
+        };
+
+        let mut prev_interval = 0i32;
+        let mut pitches: Vec<i32> = Vec::with_capacity(onsets.len());
+        for (i, &s) in onsets.iter().enumerate() {
+            let strong = s % 8 == 0 || i == 0;
+            let is_last = i + 1 == onsets.len();
+            let target = if cadence && is_last {
+                // Resolve to the chord root or third.
+                let r = chord.root_pc(key);
+                let t = (r + chord.third_interval()) % 12;
+                nearest(&pitches_in(&[r, t], lo, hi), cur) as i32
+            } else if reuse && contour_a.as_ref().map(|c| i < c.len()).unwrap_or(false) {
+                let step = contour_a.as_ref().unwrap()[i];
+                let want = cur + step;
+                let pool = if strong { &chord_pitches } else { &scale_pitches };
+                nearest(pool, want) as i32
+            } else if strong {
+                // Chord tone near the current pitch, nudged by a gentle arch.
+                let bias = if bar % 4 < 2 { 2 } else { -2 };
+                nearest(&chord_pitches, cur + bias) as i32
+            } else {
+                let idx = scale_pitches
+                    .iter()
+                    .position(|&p| p as i32 >= cur)
+                    .unwrap_or(scale_pitches.len().saturating_sub(1)) as i32;
+                let mut delta: i32 = if rng.chance(0.8) {
+                    *rng.pick(&[-1, 1, 1, -2, 2])
+                } else {
+                    *rng.pick(&[-3, 3, 4, -4])
+                };
+                // After a leap, step back the other way.
+                if prev_interval.abs() > 4 {
+                    delta = -prev_interval.signum();
+                }
+                let j = (idx + delta).clamp(0, scale_pitches.len() as i32 - 1) as usize;
+                scale_pitches.get(j).copied().unwrap_or(cur as u8) as i32
+            };
+            prev_interval = target - cur;
+            cur = target.clamp(lo as i32, hi as i32);
+            pitches.push(cur);
+        }
+        if slot == 0 && contour_a.is_none() {
+            let mut c = Vec::with_capacity(pitches.len());
+            let mut last = pitches.first().copied().unwrap_or(cur);
+            for (i, &p) in pitches.iter().enumerate() {
+                c.push(if i == 0 { 0 } else { p - last });
+                last = p;
+            }
+            contour_a = Some(c);
+        }
+
+        for (i, &s) in onsets.iter().enumerate() {
+            let next = onsets.get(i + 1).copied().unwrap_or(STEPS_PER_BAR);
+            let gap = next - s;
+            let hold = if cadence && i + 1 == onsets.len() {
+                STEPS_PER_BAR - s
+            } else if legato {
+                gap
+            } else {
+                gap.min(2)
+            };
+            let strong = s % 4 == 0;
+            let arc = if slot == 2 { 6 } else { 0 };
+            let base = if strong { 104 } else { 88 } + arc;
+            let vel = humanize(rng, base, 6);
+            part.put(bar * STEPS_PER_BAR + s, pitches[i] as u8, hold, vel);
+        }
+    }
+    part
+}
+
+/// Voice a chord close to the previous voicing (smallest total motion).
+pub fn voice_lead(chord: &Chord, key: u8, prev: &[u8], lo: u8, hi: u8) -> Vec<u8> {
+    let mut ivs: Vec<u8> = chord.q.intervals().to_vec();
+    // Five-note chords: drop the fifth so voicings stay clear.
+    if ivs.len() > 4 {
+        ivs.retain(|&i| i != 7);
+    }
+    let root_pc = chord.root_pc(key);
+    let mut best: Option<(f32, Vec<u8>)> = None;
+    for base in [36u8, 48, 60] {
+        let root = base + root_pc;
+        let stack: Vec<u8> = ivs.iter().map(|&i| root + i).collect();
+        for inv in 0..stack.len() {
+            let mut v = stack.clone();
+            for _ in 0..inv {
+                let low = v.remove(0);
+                v.push(low + 12);
+            }
+            for shift in [-12i32, 0, 12] {
+                let cand: Vec<u8> = v.iter().map(|&n| (n as i32 + shift) as u8).collect();
+                if cand.iter().any(|&n| n < lo || n > hi) {
+                    continue;
+                }
+                let mean = cand.iter().map(|&n| n as f32).sum::<f32>() / cand.len() as f32;
+                let center = (lo as f32 + hi as f32) / 2.0;
+                let motion = if prev.is_empty() {
+                    0.0
+                } else {
+                    cand.iter()
+                        .enumerate()
+                        .map(|(i, &n)| {
+                            let p = prev[i.min(prev.len() - 1)];
+                            (n as f32 - p as f32).abs()
+                        })
+                        .sum::<f32>()
+                };
+                let cost = motion + (mean - center).abs() * 0.4;
+                if best.as_ref().map(|b| cost < b.0).unwrap_or(true) {
+                    best = Some((cost, cand));
+                }
+            }
+        }
+    }
+    best.map(|b| b.1).unwrap_or_default()
+}
+
+/// Comping rhythm for a bar: (step, hold).
+fn comp_pattern(genre: Genre, energy: u8, bar: usize, rng: &mut Rng) -> Vec<(usize, usize)> {
+    if energy <= 1 && !matches!(genre, Genre::Reggae | Genre::Classical) {
+        return vec![(0, 16)];
+    }
+    match genre {
+        Genre::Ambient | Genre::Trap | Genre::Synthwave => vec![(0, 16)],
+        Genre::RnB => {
+            if rng.chance(0.5) {
+                vec![(0, 16)]
+            } else {
+                vec![(0, 10), (10, 6)]
+            }
+        }
+        Genre::Edm => {
+            if energy >= 3 {
+                vec![(2, 1), (6, 1), (10, 1), (14, 1)]
+            } else {
+                vec![(0, 8), (8, 8)]
+            }
+        }
+        Genre::Pop | Genre::Afro => {
+            if energy >= 3 {
+                vec![(0, 3), (3, 3), (6, 2), (8, 3), (11, 3), (14, 2)]
+            } else {
+                vec![(0, 6), (6, 2), (8, 8)]
+            }
+        }
+        Genre::Rock | Genre::Metal => (0..8).map(|i| (i * 2, 2)).collect(),
+        Genre::Reggae => vec![(2, 1), (6, 1), (10, 1), (14, 1)],
+        Genre::Funk => vec![(0, 1), (3, 1), (6, 1), (10, 1), (12, 1), (14, 1)],
+        Genre::Jazz => match (bar + rng.range(3)) % 3 {
+            0 => vec![(0, 3), (6, 2)],
+            1 => vec![(4, 2), (10, 4)],
+            _ => vec![(2, 2), (8, 3), (14, 2)],
+        },
+        Genre::Blues => vec![(0, 3), (4, 3), (8, 3), (12, 3)],
+        Genre::Bossa => vec![(0, 2), (3, 2), (6, 2), (10, 2), (12, 2)],
+        Genre::Latin => vec![(0, 2), (3, 1), (4, 2), (6, 1), (8, 2), (11, 1), (12, 2), (14, 1)],
+        Genre::Country => vec![(4, 2), (12, 2)],
+        Genre::HipHop => vec![(0, 6), (10, 6)],
+        Genre::World => vec![(0, 4), (6, 2), (8, 4), (12, 4)],
+        Genre::Classical => Vec::new(),
+    }
+}
+
+/// Voice-led harmony with genre comping. Classical gets an Alberti figure.
+pub fn render_harmony(
+    prog: &[Chord],
+    key: u8,
+    genre: Genre,
+    energy: u8,
+    rng: &mut Rng,
+) -> PolyPart {
+    let bars = prog.len().max(1);
+    let mut part = PolyPart::silent(bars * STEPS_PER_BAR);
+    let (lo, hi) = match genre {
+        Genre::Metal => (40, 64),
+        Genre::Rock => (48, 72),
+        _ => (50, 76),
+    };
+    let mut prev: Vec<u8> = Vec::new();
+    for (bar, chord) in prog.iter().enumerate() {
+        let voicing = if genre == Genre::Metal {
+            let r = 40 + (chord.root_pc(key) + 8) % 12; // E2..D#3 power chords
+            vec![r, r + 7, r + 12]
+        } else {
+            voice_lead(chord, key, &prev, lo, hi)
+        };
+        if voicing.is_empty() {
+            continue;
+        }
+        prev = voicing.clone();
+        let base = bar * STEPS_PER_BAR;
+        let pattern = comp_pattern(genre, energy, bar, rng);
+        if pattern.is_empty() {
+            // Alberti: low, high, middle, high in 8ths.
+            let low = voicing[0];
+            let mid = voicing[voicing.len() / 2];
+            let high = *voicing.last().unwrap();
+            for (i, n) in [low, high, mid, high, low, high, mid, high].iter().enumerate() {
+                let s = base + i * 2;
+                part.steps[s] = vec![*n];
+                part.holds[s] = 2;
+                part.vels[s] = humanize(rng, if i % 4 == 0 { 92 } else { 76 }, 5);
+            }
+            continue;
+        }
+        for (s, hold) in pattern {
+            let idx = base + s;
+            part.steps[idx] = voicing.clone();
+            part.holds[idx] = hold as u8;
+            let accent = if s % 4 == 0 { 96 } else { 84 };
+            let lift = if energy >= 3 { 6 } else { 0 };
+            part.vels[idx] = humanize(rng, accent + lift, 5);
+        }
+    }
+    part
+}
+
+#[derive(Clone, Copy)]
+enum B {
+    Root,
+    Fifth,
+    Octave,
+    Third,
+    Sixth,
+    Seventh,
+    FifthBelow,
+    Approach,
+}
+
+/// Idiomatic bass lines: walking (jazz), boogie (blues), tumbao (latin),
+/// octave disco, offbeat house, 808 holds (trap) — with approach notes into
+/// the next chord at higher energy.
+pub fn render_bass(prog: &[Chord], key: u8, genre: Genre, energy: u8, rng: &mut Rng) -> Part {
+    use B::*;
+    let bars = prog.len().max(1);
+    let mut part = Part::silent(bars * STEPS_PER_BAR);
+    for bar in 0..bars {
+        let chord = &prog[bar];
+        let next = &prog[(bar + 1) % bars];
+        let mut root = 36 + chord.root_pc(key);
+        if root > 45 {
+            root -= 12;
+        }
+        let mut next_root = 36 + next.root_pc(key);
+        if next_root > 45 {
+            next_root -= 12;
+        }
+        let third = root + chord.third_interval();
+        let seventh = root
+            + match chord.q {
+                Q::Maj7 | Q::Maj9 => 11,
+                Q::Maj | Q::Maj6 | Q::Add9 | Q::Sus2 | Q::Sus4 => 9,
+                _ => 10,
+            };
+        let note_of = |b: B, rng: &mut Rng| -> u8 {
+            match b {
+                Root => root,
+                Fifth => root + 7,
+                Octave => root + 12,
+                Third => third,
+                Sixth => root + 9,
+                Seventh => seventh,
+                FifthBelow => root.saturating_sub(5),
+                Approach => {
+                    if next_root == root {
+                        root + 7
+                    } else if rng.chance(0.5) {
+                        next_root.saturating_sub(1)
+                    } else {
+                        next_root + 1
+                    }
+                }
+            }
+        };
+        let pat: Vec<(usize, B, usize)> = match genre {
+            Genre::Jazz => {
+                let mid = *rng.pick(&[Third, Fifth, Sixth]);
+                vec![(0, Root, 4), (4, mid, 4), (8, Fifth, 4), (12, Approach, 4)]
+            }
+            Genre::Blues => [Root, Third, Fifth, Sixth, Seventh, Sixth, Fifth, Third]
+                .into_iter()
+                .enumerate()
+                .map(|(i, b)| (i * 2, b, 2))
+                .collect(),
+            Genre::Edm => {
+                if energy >= 3 {
+                    vec![(2, Root, 2), (6, Root, 2), (10, Root, 2), (14, Octave, 2)]
+                } else {
+                    vec![(0, Root, 8), (8, Root, 8)]
+                }
+            }
+            Genre::Synthwave => (0..8).map(|i| (i * 2, Root, 1)).collect(),
+            Genre::Pop if energy >= 3 => {
+                vec![(0, Root, 3), (3, Root, 3), (6, Fifth, 2), (8, Root, 3), (11, Root, 3), (14, Approach, 2)]
+            }
+            Genre::Pop => vec![(0, Root, 6), (6, Root, 2), (8, Fifth, 6), (14, Approach, 2)],
+            Genre::HipHop => vec![(0, Root, 3), (7, Root, 1), (10, Fifth, 3), (14, Approach, 2)],
+            Genre::Trap => {
+                let mut v = vec![(0, Root, 6), (10, Root, 4)];
+                if rng.chance(0.5) {
+                    v.push((7, Octave, 2));
+                }
+                v
+            }
+            Genre::RnB => vec![(0, Root, 4), (6, Fifth, 2), (8, Root, 4), (14, Approach, 2)],
+            Genre::Funk => vec![
+                (0, Root, 1),
+                (3, Octave, 1),
+                (6, Root, 1),
+                (7, Fifth, 1),
+                (10, Root, 1),
+                (12, Octave, 1),
+                (14, Seventh, 1),
+                (15, Approach, 1),
+            ],
+            Genre::Rock => (0..8).map(|i| (i * 2, Root, 2)).collect(),
+            Genre::Metal => (0..16).map(|i| (i, Root, 1)).collect(),
+            Genre::Country => vec![(0, Root, 4), (8, FifthBelow, 4), (12, Approach, 4)],
+            Genre::Reggae => vec![(2, Root, 2), (4, Third, 2), (6, Fifth, 4), (12, Sixth, 2), (14, Approach, 2)],
+            Genre::Latin => vec![(0, Root, 3), (6, Fifth, 6), (12, Approach, 4)],
+            Genre::Bossa => vec![(0, Root, 6), (6, Root, 2), (8, Fifth, 6), (14, Fifth, 2)],
+            Genre::Afro => vec![(0, Root, 2), (3, Octave, 2), (6, Root, 2), (10, Fifth, 3), (13, Root, 3)],
+            Genre::Ambient => vec![(0, Root, 16)],
+            Genre::World => vec![(0, Root, 4), (6, Fifth, 2), (8, Root, 4), (12, Fifth, 4)],
+            Genre::Classical => vec![(0, Root, 8), (8, Fifth, 8)],
+        };
+        for (s, b, hold) in pat {
+            let strong = s % 8 == 0;
+            let vel = humanize(rng, if strong { 108 } else { 92 }, 6);
+            let n = note_of(b, rng);
+            part.put(bar * STEPS_PER_BAR + s, n, hold, vel);
+        }
+        // Energy: pickup into the next bar when the line leaves room.
+        if energy >= 3 && part.notes[bar * STEPS_PER_BAR + 15] == 0 && rng.chance(0.4) {
+            let n = note_of(Approach, rng);
+            let v = humanize(rng, 84, 5);
+            part.put(bar * STEPS_PER_BAR + 15, n, 1, v);
+        }
+    }
+    part
+}
+
+/// Drum intensity for a section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DrumLevel {
+    None,
+    Light,
+    Full,
+    Build,
+}
+
+fn ghost_family(f: GrooveFamily) -> bool {
+    matches!(
+        f,
+        GrooveFamily::BoomBap
+            | GrooveFamily::Funk
+            | GrooveFamily::JazzSwing
+            | GrooveFamily::Breakbeat
+            | GrooveFamily::Rock
+            | GrooveFamily::Blues
+            | GrooveFamily::OneDrop
+    )
+}
+
+/// Per-step drum velocity: kick/snare accents, 3-level hat accents, ghosts.
+pub fn drum_velocity(hits: &[u8], step: usize, ghost: bool, rng: &mut Rng) -> u8 {
+    let s = step % STEPS_PER_BAR;
+    let has_kick = hits.contains(&KICK);
+    let has_back = hits.contains(&SNARE) || hits.contains(&CLAP);
+    let base = if ghost {
+        42
+    } else if has_kick && (s == 0 || s == 8) {
+        118
+    } else if has_back && (s == 4 || s == 12) {
+        108
+    } else if has_kick || has_back {
+        98
+    } else if s % 4 == 0 {
+        100
+    } else if s % 2 == 0 {
+        84
+    } else {
+        62
+    };
+    humanize(rng, base, if ghost { 4 } else { 5 })
+}
+
+/// Drums for a section: groove per bar, then energy shaping, ghost notes,
+/// crash on the downbeat of big sections, and a fill into the next section.
+pub fn render_drums(
+    style: GenerateStyle,
+    bars: usize,
+    level: DrumLevel,
+    crash: bool,
+    fill: bool,
+    rng: &mut Rng,
+) -> PolyPart {
+    let bars = bars.max(1);
+    let mut part = PolyPart::silent(bars * STEPS_PER_BAR);
+    if level == DrumLevel::None {
+        return part;
+    }
+    let family = style.family();
+    // Two seeds alternate so bars feel like a consistent 2-bar phrase.
+    let seeds = [rng.next(), rng.next()];
+    for bar in 0..bars {
+        let mut seed = seeds[bar % 2];
+        let mut groove = groove_bar(style, bar, &mut seed, 0.3);
+        let mut ghosts = [false; STEPS_PER_BAR];
+        match level {
+            DrumLevel::Light => {
+                for (s, step) in groove.iter_mut().enumerate() {
+                    step.retain(|&n| n == HAT_C || n == HAT_O || (n == KICK && s % 8 == 0));
+                }
+            }
+            DrumLevel::Build => {
+                // Riser: kick on quarters, snare density doubles each quarter of the section.
+                for step in groove.iter_mut() {
+                    step.clear();
+                }
+                let progress = (bar as f32 + 0.5) / bars as f32;
+                let every = if progress < 0.5 {
+                    4
+                } else if progress < 0.75 {
+                    2
+                } else {
+                    1
+                };
+                for s in 0..STEPS_PER_BAR {
+                    if s % 4 == 0 {
+                        groove[s].push(KICK);
+                    }
+                    if s % every == 0 {
+                        groove[s].push(SNARE);
+                    }
+                }
+            }
+            DrumLevel::Full | DrumLevel::None => {}
+        }
+        if level == DrumLevel::Full && ghost_family(family) {
+            let slots = [3usize, 7, 9, 11, 13, 15];
+            for _ in 0..2 {
+                let s = *rng.pick(&slots);
+                if !groove[s].contains(&SNARE) && !groove[s].contains(&KICK) && rng.chance(0.7) {
+                    groove[s].push(SNARE);
+                    ghosts[s] = true;
+                }
+            }
+        }
+        if crash && bar == 0 && level != DrumLevel::Light {
+            if !groove[0].contains(&CRASH) {
+                groove[0].push(CRASH);
+            }
+        }
+        let is_fill_bar = fill && bar + 1 == bars && level == DrumLevel::Full;
+        if is_fill_bar {
+            let fill_notes = [SNARE, SNARE, TOM_H, TOM_M, SNARE, TOM_M, TOM_L, TOM_L];
+            let start = if rng.chance(0.5) { 12 } else { 8 };
+            for (i, s) in (start..STEPS_PER_BAR).enumerate() {
+                groove[s].retain(|&n| n == KICK);
+                groove[s].push(fill_notes[(i + 8 - (STEPS_PER_BAR - start)) % fill_notes.len()]);
+            }
+        }
+        for s in 0..STEPS_PER_BAR {
+            let idx = bar * STEPS_PER_BAR + s;
+            let hits = std::mem::take(&mut groove[s]);
+            if hits.is_empty() {
+                continue;
+            }
+            let mut vel = drum_velocity(&hits, s, ghosts[s], rng) as i32;
+            if level == DrumLevel::Build {
+                let progress = (bar * STEPS_PER_BAR + s) as f32 / (bars * STEPS_PER_BAR) as f32;
+                vel = (55.0 + progress * 65.0) as i32;
+            } else if is_fill_bar && s >= 8 && hits.iter().any(|&n| n != KICK && n != HAT_C) {
+                // Fills crescendo into the next downbeat.
+                vel = 78 + (s as i32 - 8) * 5;
+            } else if level == DrumLevel::Light {
+                vel = vel * 85 / 100;
+            }
+            part.steps[idx] = hits;
+            part.vels[idx] = vel.clamp(1, 127) as u8;
+        }
+    }
+    part
+}
+
+/// Generic accent curve for one-off melodic clips (no explicit velocities).
+pub fn accent_velocities(notes: &[u8], steps_per_bar: usize, seed: u32) -> Vec<u8> {
+    let mut rng = Rng::new(seed);
+    let per_beat = (steps_per_bar / 4).max(1);
+    notes
+        .iter()
+        .enumerate()
+        .map(|(i, &n)| {
+            if n == 0 {
+                return 0;
+            }
+            let pos = i % steps_per_bar.max(1);
+            let base = if pos == 0 {
+                108
+            } else if pos % per_beat == 0 {
+                98
+            } else if per_beat >= 2 && pos % (per_beat / 2).max(1) == 0 {
+                86
+            } else {
+                74
+            };
+            humanize(&mut rng, base, 5)
+        })
+        .collect()
+}
+
+/// Velocities for an existing drum grid (used by one-off Generate).
+pub fn drum_velocities(steps: &[Vec<u8>], seed: u32) -> Vec<u8> {
+    let mut rng = Rng::new(seed);
+    let n = steps.len().max(1);
+    steps
+        .iter()
+        .enumerate()
+        .map(|(i, hits)| {
+            if hits.is_empty() {
+                return 0;
+            }
+            let s16 = i * STEPS_PER_BAR / n;
+            drum_velocity(hits, s16, false, &mut rng)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_roman_numerals() {
+        let p = parse_progression("I V vi IV bVII ii7 V7 Imaj7 iiø bVImaj7 V7b9");
+        assert_eq!(p.len(), 11);
+        assert_eq!(p[0], Chord { offset: 0, q: Q::Maj });
+        assert_eq!(p[1], Chord { offset: 7, q: Q::Maj });
+        assert_eq!(p[2], Chord { offset: 9, q: Q::Min });
+        assert_eq!(p[3], Chord { offset: 5, q: Q::Maj });
+        assert_eq!(p[4], Chord { offset: 10, q: Q::Maj });
+        assert_eq!(p[5].q, Q::Min7);
+        assert_eq!(p[6].q, Q::Dom7);
+        assert_eq!(p[7].q, Q::Maj7);
+        assert_eq!(p[8], Chord { offset: 2, q: Q::HalfDim });
+        assert_eq!(p[9], Chord { offset: 8, q: Q::Maj7 });
+        assert_eq!(p[10].q, Q::Dom7b9);
+        assert_eq!(p[4].name(0), "Bb");
+    }
+
+    #[test]
+    fn every_bank_entry_parses() {
+        for g in [
+            Genre::Pop,
+            Genre::Edm,
+            Genre::Synthwave,
+            Genre::HipHop,
+            Genre::Trap,
+            Genre::RnB,
+            Genre::Funk,
+            Genre::Rock,
+            Genre::Metal,
+            Genre::Jazz,
+            Genre::Blues,
+            Genre::Reggae,
+            Genre::Latin,
+            Genre::Bossa,
+            Genre::Afro,
+            Genre::Ambient,
+            Genre::Country,
+            Genre::World,
+            Genre::Classical,
+        ] {
+            let (maj, min) = banks(g);
+            for text in maj.iter().chain(min.iter()) {
+                let n = text.split_whitespace().count();
+                assert_eq!(parse_progression(text).len(), n, "{g:?}: {text}");
+            }
+            for minor in [false, true] {
+                for text in bridge_bank(g, minor) {
+                    let n = text.split_whitespace().count();
+                    assert_eq!(parse_progression(text).len(), n, "{g:?} bridge: {text}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn voice_leading_moves_little() {
+        let prog = parse_progression("I vi IV V");
+        let mut prev = Vec::new();
+        for c in &prog {
+            let v = voice_lead(c, 0, &prev, 50, 76);
+            assert!(!v.is_empty());
+            if !prev.is_empty() {
+                let motion: i32 = v
+                    .iter()
+                    .zip(prev.iter())
+                    .map(|(a, b)| (*a as i32 - *b as i32).abs())
+                    .sum();
+                assert!(motion <= 12, "too much motion {motion} for {c:?}");
+            }
+            prev = v;
+        }
+    }
+
+    #[test]
+    fn melody_lands_chord_tones_on_downbeats() {
+        let prog = parse_progression("I V vi IV");
+        let mut rng = Rng::new(7);
+        let m = render_melody(&prog, 0, Genre::Pop, false, MelodyShape::Chorus, &mut rng);
+        assert_eq!(m.notes.len(), 64);
+        for (bar, chord) in prog.iter().enumerate() {
+            let first = (0..STEPS_PER_BAR)
+                .map(|s| m.notes[bar * STEPS_PER_BAR + s])
+                .find(|&n| n != 0);
+            if let Some(n) = first {
+                assert!(chord.core_pcs(0).contains(&(n % 12)), "bar {bar} starts on {n}");
+            }
+        }
+    }
+
+    #[test]
+    fn walking_bass_hits_every_beat() {
+        let prog = parse_progression("ii7 V7 Imaj7 VI7");
+        let mut rng = Rng::new(3);
+        let b = render_bass(&prog, 0, Genre::Jazz, 2, &mut rng);
+        for bar in 0..4 {
+            for beat in 0..4 {
+                assert_ne!(b.notes[bar * 16 + beat * 4], 0);
+            }
+        }
+    }
+}

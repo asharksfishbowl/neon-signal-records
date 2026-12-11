@@ -35,3 +35,8 @@ parking_lot = "=0.12.3"
 log = "=0.4.22"
 env_logger = "=0.11.5"
 oxisynth = "=0.1.0"
+
+# Vendored oxisynth (LGPL-2.1) with a multi-output read so each MIDI channel
+# can feed its own mixer channel strip. See vendor/oxisynth/PATCHES.md.
+[patch.crates-io]
+oxisynth = { path = "vendor/oxisynth" }

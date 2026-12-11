@@ -1,24 +1,24 @@
 use eframe::egui;
 use nsr_audio::{
+    ClipFeel,
     list_output_devices, load_wav_mono, AudioDeviceInfo, AudioEngine, ClipLaunch, EngineStatus,
     FxSlotSync,
 };
 use nsr_core::{
     AutomationTarget, ClipKind, FollowAction, InstrumentKind, LaunchQuantize, Project,
-    TrackKind, TransportState,
+    TrackId, TrackKind, TransportState,
 };
 use nsr_midi::{
     ControllerEvent, MidiController, MidiHub, PadColor, PadCoord, PushDevice, PushEvent,
     PushMidir, PushModel, PushStub,
 };
-use nsr_plugins::PluginHost;
 
 use crate::panels::{
-    apply_generate, apply_generate_band, auto_role_for_track, clamp_piano_low, clip_step_at,
+    apply_generate, apply_generate_band, apply_generate_song, auto_role_for_track, clamp_piano_low, clip_step_at,
     collapsible_panel_header, draw_arrangement_view, draw_device_rack, draw_generate_window,
     draw_levels, draw_midi_editor, draw_note_guide, draw_piano_overlay, draw_session_view,
     draw_settings, draw_transport, draw_view_switcher, draw_virtual_push, ensure_note_visible,
-    glow_from_clip_notes, icon_button, note_glow_off, note_glow_on, pad_glow_on, tick_note_glow,
+    glow_from_clip_notes, next_from_clip_notes, icon_button, PianoGuide, note_glow_off, note_glow_on, pad_glow_on, tick_note_glow,
     tick_pad_glow, AppView, ArrangementAction, GenerateAction, GenerateState, IconKind,
     MidiPortAction, SessionAction, SessionLaunch, SettingsState, SettingsView, TransportAction,
     PIANO_DEFAULT_LOW,
@@ -100,7 +100,6 @@ pub struct NeonSignalApp {
     midi_input_index: Option<usize>,
     /// When true, notes 36–99 also launch session clips (Push-style grid).
     map_pads_to_session: bool,
-    plugin_host: PluginHost,
     selected_track: usize,
     selected_instrument: Option<usize>,
     /// Clip open in the MIDI editor (track, scene).
@@ -118,6 +117,12 @@ pub struct NeonSignalApp {
     pad_glow: [f32; 64],
     /// Notes currently held (controller / computer / click) — stay fully lit.
     notes_held: [bool; 128],
+    /// Track whose notes the keyboard teaches (None = follow the track you play).
+    keyboard_guide: Option<TrackId>,
+    /// Guide-track notes sounding now (gold on the keyboard).
+    guide_glow: [f32; 128],
+    /// Guide-track notes on the next step.
+    guide_next: [bool; 128],
     /// Lowest C of the two-octave neon keyboard window.
     piano_low: u8,
     /// Mouse-held key on the neon piano overlay.
@@ -130,6 +135,9 @@ pub struct NeonSignalApp {
     midi_capture_buf: Vec<CapturedHit>,
     /// Beat when each track's playing clip started (for follow actions).
     clip_started_beat: Vec<f64>,
+    /// Timeline beat where each track's current arrangement region begins, so
+    /// section clips start from their first step.
+    region_anchor: Vec<Option<f64>>,
     /// Fingerprint of last FX sync (avoid redundant rebuilds from UI side).
     last_fx_fingerprint: u64,
     /// Last volume/pan for automation write detection.
@@ -150,7 +158,6 @@ impl NeonSignalApp {
         let project = Project::blank();
         let tracks = project.tracks.len();
         let audio = AudioEngine::start_or_stub(tracks);
-        let sample_rate = audio.sample_rate();
         let audio_devices = list_output_devices();
 
         let midi = MidiHub::scan_or_empty();
@@ -211,7 +218,6 @@ impl NeonSignalApp {
             controller,
             midi_input_index,
             map_pads_to_session: false,
-            plugin_host: PluginHost::new(sample_rate),
             selected_track: 0,
             selected_instrument: Some(0),
             selected_clip: Some((0, 0)),
@@ -222,6 +228,9 @@ impl NeonSignalApp {
             show_devices: true,
             view: AppView::Session,
             note_glow: [0.0; 128],
+            keyboard_guide: None,
+            guide_glow: [0.0; 128],
+            guide_next: [false; 128],
             pad_glow: [0.0; 64],
             notes_held: [false; 128],
             piano_low: PIANO_DEFAULT_LOW,
@@ -229,6 +238,7 @@ impl NeonSignalApp {
             midi_clip_record: None,
             pending_launches: Vec::new(),
             midi_capture_buf: Vec::new(),
+            region_anchor: Vec::new(),
             clip_started_beat: vec![0.0; tracks],
             last_fx_fingerprint: 0,
             last_auto_vals: Vec::new(),
@@ -438,6 +448,11 @@ impl NeonSignalApp {
         let gain = preset.map(|i| i.gain).unwrap_or(0.35);
         let drum_program = preset.map(|i| i.drum_program).unwrap_or(0);
         let sf_program = preset.map(|i| i.sf_program).unwrap_or(0);
+        let anchor = if self.project.arrangement_play {
+            self.region_anchor.get(track).copied().flatten()
+        } else {
+            None
+        };
         Some(ClipLaunch {
             track,
             notes: clip.notes.clone(),
@@ -447,6 +462,7 @@ impl NeonSignalApp {
             gain,
             drum_program,
             sf_program,
+            feel: ClipFeel::from_clip(clip, anchor),
         })
     }
 
@@ -547,11 +563,13 @@ impl NeonSignalApp {
             {
                 continue;
             }
-            let desired = self
+            let arr_len = self.project.arrangement.length_beats.max(1.0) as f64;
+            let region = self
                 .project
                 .arrangement
                 .region_at(t, beat)
-                .map(|r| r.scene);
+                .map(|r| (r.scene, (beat / arr_len).floor() * arr_len + r.start_beats as f64));
+            let desired = region.map(|r| r.0);
             let current = self.project.tracks[t]
                 .clips
                 .iter()
@@ -559,6 +577,10 @@ impl NeonSignalApp {
             match (desired, current) {
                 (Some(scene), Some(cur)) if scene == cur => {}
                 (Some(scene), _) => {
+                    if self.region_anchor.len() <= t {
+                        self.region_anchor.resize(t + 1, None);
+                    }
+                    self.region_anchor[t] = region.map(|r| r.1);
                     let _ = self.project.launch_clip(t, scene);
                     dirty = true;
                 }
@@ -753,11 +775,9 @@ impl NeonSignalApp {
             .collect();
         self.audio.sync_sends(matrix, returns);
 
-        // Instrument dials → sampled piano / SF bus (selected track's Device Rack).
-        let track = self
-            .selected_track
-            .min(self.project.tracks.len().saturating_sub(1));
-        if let Some(t) = self.project.tracks.get(track) {
+        // Instrument dials → each track's own SoundFont channel. Every track keeps
+        // its own tone, so selecting a track never changes how the others sound.
+        for (track, t) in self.project.tracks.iter().enumerate() {
             let c = &t.controls;
             self.audio.sync_tone(
                 track,
@@ -768,7 +788,6 @@ impl NeonSignalApp {
                 c.cutoff,
                 c.resonance,
                 c.tone_gain,
-                c.pan,
             );
         }
 
@@ -821,37 +840,41 @@ impl NeonSignalApp {
     }
 
     fn sync_track_fx(&mut self) {
-        let mut fingerprint: u64 = 0xcbf29ce484222325;
-        let mut racks: Vec<Vec<FxSlotSync>> = Vec::with_capacity(self.project.tracks.len());
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
         for track in &self.project.tracks {
-            let mut slots = Vec::with_capacity(track.device_rack.len());
+            track.device_rack.len().hash(&mut h);
             for slot in &track.device_rack {
-                fingerprint = fingerprint
-                    .wrapping_mul(0x100000001b3)
-                    .wrapping_add(slot.plugin.name.len() as u64);
-                fingerprint = fingerprint
-                    .wrapping_mul(0x100000001b3)
-                    .wrapping_add(slot.bypassed as u64);
+                slot.plugin.name.hash(&mut h);
+                slot.bypassed.hash(&mut h);
                 for (name, val) in &slot.params {
-                    fingerprint = fingerprint
-                        .wrapping_mul(0x100000001b3)
-                        .wrapping_add(name.len() as u64);
-                    fingerprint = fingerprint
-                        .wrapping_mul(0x100000001b3)
-                        .wrapping_add(val.to_bits() as u64);
+                    name.hash(&mut h);
+                    val.to_bits().hash(&mut h);
                 }
-                slots.push(FxSlotSync {
-                    name: slot.plugin.name.clone(),
-                    bypassed: slot.bypassed,
-                    params: slot.params.clone(),
-                });
             }
-            racks.push(slots);
         }
-        if fingerprint != self.last_fx_fingerprint {
-            self.last_fx_fingerprint = fingerprint;
-            self.audio.sync_track_fx(&racks);
+        let fingerprint = h.finish();
+        if fingerprint == self.last_fx_fingerprint {
+            return;
         }
+        self.last_fx_fingerprint = fingerprint;
+        let racks: Vec<Vec<FxSlotSync>> = self
+            .project
+            .tracks
+            .iter()
+            .map(|track| {
+                track
+                    .device_rack
+                    .iter()
+                    .map(|slot| FxSlotSync {
+                        name: slot.plugin.name.clone(),
+                        bypassed: slot.bypassed,
+                        params: slot.params.clone(),
+                    })
+                    .collect()
+            })
+            .collect();
+        self.audio.sync_track_fx(&racks);
     }
 
     fn quantize_fire_beat(&self) -> f64 {
@@ -1384,17 +1407,24 @@ impl NeonSignalApp {
         cells
     }
 
-    /// Light keys only for the selected track’s playing clip (plus live held notes).
+    /// Track the keyboard teaches: the pinned guide track, else the one you play.
+    fn guide_track(&self) -> usize {
+        self.keyboard_guide
+            .and_then(|id| self.project.tracks.iter().position(|t| t.id == id))
+            .unwrap_or_else(|| self.live_target_track())
+    }
+
+    /// Light the guide track's playing clip in gold (your own keys glow separately).
     fn sync_clip_note_glow(&mut self) {
+        self.guide_next = [false; 128];
         if self.project.transport != TransportState::Playing
             && self.project.transport != TransportState::Recording
         {
             return;
         }
-        let track = self.live_target_track();
+        let track = self.guide_track();
         let beat = self.audio.beat_position();
-        // Prefer the selected track’s playing clip; fall back to in-progress record buffer.
-        let clips = self
+        let clips: Vec<(f32, Vec<u8>, Vec<Vec<u8>>)> = self
             .playing_cells()
             .into_iter()
             .filter(|(t, _)| *t == track)
@@ -1404,13 +1434,15 @@ impl NeonSignalApp {
                     return None;
                 }
                 Some((clip.length_beats, clip.notes.clone(), clip.poly.clone()))
-            });
-        glow_from_clip_notes(&mut self.note_glow, beat, clips);
+            })
+            .collect();
+        glow_from_clip_notes(&mut self.guide_glow, beat, clips.iter().cloned());
+        next_from_clip_notes(&mut self.guide_next, beat, clips.into_iter());
 
         if let Some(rec) = &self.midi_clip_record {
             if rec.track == track && !rec.notes.is_empty() {
                 glow_from_clip_notes(
-                    &mut self.note_glow,
+                    &mut self.guide_glow,
                     beat,
                     std::iter::once((rec.length_beats, rec.notes.clone(), rec.poly.clone())),
                 );
@@ -1659,7 +1691,26 @@ impl NeonSignalApp {
     }
 
     fn run_generate_action(&mut self, action: GenerateAction) {
-        if action.apply_all {
+        if action.apply_song {
+            let surprise = self.generate.song_surprise;
+            match apply_generate_song(&mut self.project, &mut self.generate, surprise) {
+                Ok(msg) => {
+                    self.audio.set_tempo(self.project.tempo_bpm);
+                    self.clip_started_beat.resize(self.project.tracks.len(), 0.0);
+                    self.region_anchor = vec![None; self.project.tracks.len()];
+                    // Hand playback to the new arrangement from the top.
+                    for t in 0..self.project.tracks.len() {
+                        for c in &mut self.project.tracks[t].clips {
+                            c.is_playing = false;
+                        }
+                        self.audio.stop_track(t);
+                    }
+                    self.view = AppView::Arrangement;
+                    self.status_message = format!("{msg} — press Play");
+                }
+                Err(e) => self.status_message = format!("Random song failed: {e}"),
+            }
+        } else if action.apply_all {
             match apply_generate_band(&mut self.project, &self.generate) {
                 Ok(msg) => {
                     self.audio.set_tempo(self.project.tempo_bpm);
@@ -1771,6 +1822,7 @@ impl eframe::App for NeonSignalApp {
 
         let dt = ctx.input(|i| i.stable_dt).clamp(1.0 / 120.0, 0.05);
         tick_note_glow(&mut self.note_glow, &self.notes_held, dt);
+        tick_note_glow(&mut self.guide_glow, &[false; 128], dt * 2.0);
         self.sync_clip_note_glow();
         let playing = self.playing_cells();
         tick_pad_glow(&mut self.pad_glow, &playing, dt);
@@ -1783,6 +1835,7 @@ impl eframe::App for NeonSignalApp {
             || self.view == AppView::Arrangement
             || self.show_piano_guide
             || self.note_glow.iter().any(|g| *g > 0.01)
+            || self.guide_glow.iter().any(|g| *g > 0.01)
             || self.pad_glow.iter().any(|g| *g > 0.01)
         {
             // Keep meters / piano + push glow / live MIDI animating smoothly.
@@ -1943,11 +1996,12 @@ impl eframe::App for NeonSignalApp {
                 if !collapsible_panel_header(ui, "Device Rack", &mut self.show_devices) {
                     return;
                 }
+                let fx_meters = self.audio.fx_meters(self.selected_track);
                 if let Some(id) = draw_device_rack(
                     ui,
                     &mut self.project,
                     self.selected_track,
-                    &mut self.plugin_host,
+                    &fx_meters,
                 ) {
                     self.on_instrument_changed(id);
                 }
@@ -2021,11 +2075,12 @@ impl eframe::App for NeonSignalApp {
                     if !collapsible_panel_header(ui, "Play guide", &mut self.show_piano_guide) {
                         return;
                     }
+                    let guide_track = self.guide_track();
                     draw_note_guide(
                         ui,
                         &self.project,
-                        self.selected_track,
-                        self.selected_clip,
+                        guide_track,
+                        self.selected_clip.filter(|(t, _)| *t == guide_track),
                         self.audio.beat_position(),
                     );
                     ui.add_space(4.0);
@@ -2036,8 +2091,29 @@ impl eframe::App for NeonSignalApp {
                         .map(|t| t.name.as_str())
                         .unwrap_or("Track")
                         .to_string();
-                    let piano =
-                        draw_piano_overlay(ui, &self.note_glow, self.piano_low, &track_name);
+                    let track_names: Vec<String> =
+                        self.project.tracks.iter().map(|t| t.name.clone()).collect();
+                    let pinned = self.keyboard_guide.and_then(|id| {
+                        self.project.tracks.iter().position(|t| t.id == id)
+                    });
+                    let guide = PianoGuide {
+                        glow: &self.guide_glow,
+                        next: &self.guide_next,
+                        track_names: &track_names,
+                        pinned,
+                    };
+                    let piano = draw_piano_overlay(
+                        ui,
+                        &self.note_glow,
+                        &guide,
+                        self.piano_low,
+                        &track_name,
+                    );
+                    if let Some(pick) = piano.guide_pick {
+                        self.keyboard_guide =
+                            pick.and_then(|i| self.project.tracks.get(i).map(|t| t.id));
+                        self.guide_glow = [0.0; 128];
+                    }
                     if piano.octave_delta != 0 {
                         self.shift_piano_octave(piano.octave_delta);
                     }

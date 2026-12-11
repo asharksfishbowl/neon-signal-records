@@ -403,16 +403,7 @@ impl SampledBass {
 }
 
 fn bass_assets_dir() -> PathBuf {
-    let mut candidates = Vec::new();
-    candidates.push(PathBuf::from("assets/samples/bass"));
-    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/samples/bass"));
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("assets/samples/bass"));
-    }
-    candidates
-        .into_iter()
-        .find(|p| p.join("finger").is_dir())
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/samples/bass"))
+    crate::assets::bass_samples_dir()
 }
 
 #[cfg(test)]

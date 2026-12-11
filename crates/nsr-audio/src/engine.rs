@@ -5,6 +5,7 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use crate::{
+    ClipFeel,
     AudioClipPlayer, BassArticulation, FxSlotSync, LivePlay, MeterLevels, Mixer, RecordBuffer,
     SampledBass, SampledPiano, SessionSequencer, TrackFxBank, TransportClock,
 };
@@ -40,10 +41,6 @@ pub struct EngineShared {
     pub sampled_piano: SampledPiano,
     /// Real electric-bass WAV bank (FreePats Yamaha RBX).
     pub sampled_bass: SampledBass,
-    /// Pan for the shared sampled-piano bus (−1…1).
-    pub sf_pan: f32,
-    /// Track index that owns the SF bus for metering / dials.
-    pub sf_meter_track: usize,
     /// Scratch buffer for per-track samples (sized to track count).
     pub track_scratch: Vec<f32>,
     /// Per-track device-rack FX (synced from UI).
@@ -69,8 +66,6 @@ impl EngineShared {
             live: LivePlay::new(tracks, sample_rate),
             sampled_piano,
             sampled_bass,
-            sf_pan: 0.0,
-            sf_meter_track: 0,
             track_scratch: vec![0.0; tracks],
             track_fx: TrackFxBank::new(tracks, sample_rate),
             audio_clips: AudioClipPlayer::new(),
@@ -91,6 +86,7 @@ pub struct ClipLaunch {
     pub gain: f32,
     pub drum_program: u8,
     pub sf_program: u8,
+    pub feel: ClipFeel,
 }
 
 /// One Core Audio / cpal output device.
@@ -455,6 +451,7 @@ impl AudioEngine {
             launch.gain,
             launch.drum_program,
             launch.sf_program,
+            launch.feel,
         );
         s.clock.playing = true;
     }
@@ -715,6 +712,11 @@ impl AudioEngine {
         s.track_fx.sync(racks);
     }
 
+    /// Live gain reduction (dB) for each slot on a track's rack.
+    pub fn fx_meters(&self, track: usize) -> Vec<f32> {
+        self.shared.lock().track_fx.meters(track)
+    }
+
     /// Sync send matrix + return track indices for the mixer.
     pub fn sync_sends(&self, matrix: Vec<Vec<(usize, f32)>>, returns: Vec<usize>) {
         let mut s = self.shared.lock();
@@ -741,7 +743,8 @@ impl AudioEngine {
         self.shared.lock().audio_clips.stop_track(track);
     }
 
-    /// Push instrument dials (attack / hardness / …) into the sampled piano.
+    /// Push one track's instrument dials (attack / hardness / …) into its own
+    /// SoundFont channel and tone filter. Call for every track; pan is a mixer job.
     pub fn sync_tone(
         &self,
         track: usize,
@@ -752,11 +755,8 @@ impl AudioEngine {
         cutoff: f32,
         resonance: f32,
         tone_gain: f32,
-        pan: f32,
     ) {
         let mut s = self.shared.lock();
-        s.sf_pan = pan.clamp(-1.0, 1.0);
-        s.sf_meter_track = track;
         s.sampled_piano.apply_tone(
             track, attack, hardness, brightness, release, cutoff, resonance, tone_gain,
         );
@@ -937,8 +937,6 @@ where
                         mixer,
                         record,
                         track_scratch,
-                        sf_meter_track,
-                        sf_pan,
                         track_fx,
                         audio_clips,
                         send_matrix,
@@ -955,26 +953,10 @@ where
                     audio_clips.mix_into(&mut scratch, tempo, sr);
                     sampled_bass.mix_into(&mut scratch);
 
-                    // SoundFont is one stereo bus (all melodic MIDI channels mixed).
-                    // Per-track level for SF voices is CC7 (synced from faders). Do NOT
-                    // split this bus across owners — that made new/extra tracks tiny.
-                    let sf = sampled_piano.process_mono();
-                    let sf_pan = *sf_pan;
-                    mixer.ensure_channels(scratch.len().max(*sf_meter_track + 1));
-                    for ti in 0..scratch.len() {
-                        if sampled_piano.track_has_voices(ti) {
-                            let g = mixer.channel_gains.get(ti).copied().unwrap_or(0.8);
-                            mixer.bump_channel_peak(ti, sf.abs() * g * 1.8);
-                        }
-                        if sampled_bass.track_has_voices(ti) {
-                            mixer.bump_channel_peak(ti, scratch.get(ti).copied().unwrap_or(0.0).abs() * 1.4);
-                        }
-                    }
-                    if sampled_piano.drums_have_voices() {
-                        let dt = sampled_piano.drum_meter_track;
-                        let g = mixer.channel_gains.get(dt).copied().unwrap_or(0.8);
-                        mixer.bump_channel_peak(dt, sf.abs() * g * 1.8);
-                    }
+                    // SoundFont: each MIDI channel lands in its own track's input,
+                    // pre-fader, exactly like any other instrument.
+                    let sf_return = sampled_piano.process_tracks(&mut scratch);
+                    mixer.ensure_channels(scratch.len());
 
                     // FX on sources, then sends into returns, then FX on returns.
                     let returns = return_indices.clone();
@@ -989,8 +971,7 @@ where
                         track_fx.process_indices(&mut scratch, &returns);
                     }
 
-                    let (bus_l, bus_r) = mixer.mix_mono(&mut scratch);
-                    let (out_l, out_r) = mixer.sum_aux(bus_l, bus_r, sf, sf_pan);
+                    let (out_l, out_r) = mixer.mix_with_return(&scratch, sf_return);
                     *track_scratch = scratch;
                     let mono = (out_l + out_r) * 0.5;
 

@@ -3,6 +3,7 @@
 //! Clock, mixer, record buffer, and preset instrument stubs (sine / saw).
 //! Uses `cpal` for output when a device is available; otherwise runs in silent stub mode.
 
+mod assets;
 mod audio_clip;
 mod bass;
 mod clock;
@@ -19,6 +20,7 @@ mod sequencer;
 mod sf_piano;
 mod track_fx;
 
+pub use assets::{assets_root, bass_samples_dir, soundfonts_dir};
 pub use audio_clip::{load_wav_mono, AudioClipPlayer};
 
 pub use clock::TransportClock;
@@ -36,6 +38,6 @@ pub use render::{
 };
 pub use sampled_bass::{BassArticulation, SampledBass};
 pub use section::{SectionPoly, SectionVoice};
-pub use sequencer::{SessionSequencer, TrackClipPlayer};
+pub use sequencer::{ClipFeel, SessionSequencer, TrackClipPlayer};
 pub use sf_piano::SampledPiano;
 pub use track_fx::{FxSlotSync, TrackFxBank};
