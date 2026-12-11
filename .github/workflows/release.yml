@@ -120,15 +120,15 @@ jobs:
       - name: Setup Android SDK
         if: matrix.kind == 'android'
         uses: android-actions/setup-android@v3
+        with:
+          # Do not install the obsolete `tools` package (sdkmanager fails on it).
+          packages: platform-tools platforms;android-35 build-tools;35.0.0
 
       - name: Package Android APK
         if: matrix.kind == 'android'
-        env:
-          ANDROID_HOME: ${{ env.ANDROID_HOME }}
         run: |
           chmod +x scripts/package-android.sh scripts/package-common.sh
-          # Ensure platform + build-tools for Capacitor
-          echo y | sdkmanager --install "platforms;android-35" "build-tools;35.0.0" || true
+          echo "ANDROID_HOME=${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           NSR_VERSION=0.1.1 ./scripts/package-android.sh
 
       - name: Setup CocoaPods
