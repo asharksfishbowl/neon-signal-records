@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-VERSION="${NSR_VERSION:-0.1.0}"
+VERSION="${NSR_VERSION:-0.3.10}"
 APP_NAME="Neon Signal Records"
 BUNDLE_ID="com.neonsignalrecords.app"
 DIST_DIR="$ROOT/dist"

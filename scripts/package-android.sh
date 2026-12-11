@@ -39,7 +39,13 @@ fi
 echo "==> gradle assembleRelease"
 cd "$MOBILE/android"
 chmod +x gradlew
-./gradlew assembleRelease --no-daemon
+# Keep native version in lockstep with NSR_VERSION / desktop.
+VERSION_CODE="$(python3 - <<PY
+v = "${VERSION}".split(".")
+print(int(v[0]) * 10000 + int(v[1]) * 100 + int(v[2]) if len(v) >= 3 else 310)
+PY
+)"
+./gradlew assembleRelease --no-daemon -PnsrVersionName="$VERSION" -PnsrVersionCode="$VERSION_CODE"
 APK_SRC=$(find app/build/outputs/apk/release -name '*.apk' | head -n1)
 
 if [[ -z "${APK_SRC:-}" || ! -f "$APK_SRC" ]]; then

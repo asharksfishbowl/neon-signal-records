@@ -7,7 +7,7 @@ cd "$ROOT"
 # shellcheck source=package-common.sh
 source "$ROOT/scripts/package-common.sh"
 
-VERSION="${NSR_VERSION:-0.1.0}"
+VERSION="${NSR_VERSION:-0.3.10}"
 DIST_DIR="$ROOT/dist"
 STAGE="$DIST_DIR/linux-stage"
 BUNDLE="NeonSignalRecords-${VERSION}-linux-x86_64"

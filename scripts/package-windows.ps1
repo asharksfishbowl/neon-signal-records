@@ -4,7 +4,7 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
 
-$Version = if ($env:NSR_VERSION) { $env:NSR_VERSION } else { "0.1.0" }
+$Version = if ($env:NSR_VERSION) { $env:NSR_VERSION } else { "0.3.10" }
 $DistDir = Join-Path $Root "dist"
 $Stage = Join-Path $DistDir "windows-stage"
 $Bundle = "NeonSignalRecords-$Version-windows-x64"

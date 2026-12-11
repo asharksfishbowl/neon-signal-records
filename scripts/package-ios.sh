@@ -61,12 +61,19 @@ cd "$MOBILE/ios/App"
 if [[ -f Podfile ]]; then
   pod install
 fi
+VERSION_CODE="$(python3 - <<PY
+v = "${VERSION}".split(".")
+print(int(v[0]) * 10000 + int(v[1]) * 100 + int(v[2]) if len(v) >= 3 else 310)
+PY
+)"
 xcodebuild \
   -workspace App.xcworkspace \
   -scheme App \
   -configuration Release \
   -sdk iphoneos \
   -derivedDataPath "$DERIVED" \
+  MARKETING_VERSION="$VERSION" \
+  CURRENT_PROJECT_VERSION="$VERSION_CODE" \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY="" \
