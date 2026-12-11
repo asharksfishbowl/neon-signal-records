@@ -3,6 +3,21 @@ import { Haptics, ImpactStyle } from "@capacitor/haptics";
 import { StatusBar, Style } from "@capacitor/status-bar";
 import { MobileEngine } from "./audio/engine";
 import {
+  connectMidi,
+  disconnectMidi,
+  isMidiSupported,
+  listMidiInputs,
+  midiConnectedName,
+  midiMapPads,
+  midiSelectedId,
+  midiStatus,
+  padCoordFromNote,
+  refreshMidiAccess,
+  selectMidiInput,
+  setMidiHandlers,
+  setMidiMapPads,
+} from "./audio/midiHub";
+import {
   disableSoundfont,
   enableSoundfont,
   soundfontReady,
@@ -137,7 +152,7 @@ function render() {
   root.innerHTML = `
     <header class="topbar">
       <div class="topbar-brand">
-        <p class="kicker">Mobile DAW · v0.3.5 · ${TAB_LABEL[tab]}</p>
+        <p class="kicker">Mobile DAW · v0.3.6 · ${TAB_LABEL[tab]}</p>
         <h1>Neon Signal Records</h1>
       </div>
       <button type="button" class="menu-toggle ${menuOpen ? "is-open" : ""}" data-act="menu-toggle" aria-label="${menuOpen ? "Close menu" : "Open menu"}" aria-expanded="${menuOpen}">
@@ -686,6 +701,10 @@ function renderLevels(): string {
 
 function renderSettings(): string {
   const sfOn = soundfontReady();
+  const midiOk = isMidiSupported();
+  const ports = listMidiInputs();
+  const connected = midiConnectedName();
+  const selected = midiSelectedId();
   return `<section class="panel">
     <h2>Settings</h2>
     <div class="editor-tools">
@@ -698,6 +717,42 @@ function renderSettings(): string {
         <input type="text" data-act="set-name" value="${escapeAttr(project.name)}" />
       </label>
       <div class="about-box">
+        <p class="kicker">MIDI Controller</p>
+        <p class="kicker">${midiOk ? "USB / Bluetooth MIDI via Web MIDI (same role as desktop midir)." : "Web MIDI is not available in this WebView — try Chrome on Android with USB-OTG, or a desktop browser."}</p>
+        <p>${escapeAttr(midiStatus())}</p>
+        <label class="field"><span>Input port</span>
+          <select data-act="midi-port" ${midiOk ? "" : "disabled"}>
+            ${
+              ports.length
+                ? ports
+                    .map((p) => {
+                      const n = p.name.toLowerCase();
+                      const hint =
+                        n.includes("mcu") || n.includes("hui")
+                          ? " (DAW control — skip)"
+                          : n.includes("midi") && !n.includes("thru")
+                            ? " ← keys/pads"
+                            : "";
+                      return `<option value="${escapeAttr(p.id)}" ${selected === p.id ? "selected" : ""}>${escapeAttr(p.name)}${hint}</option>`;
+                    })
+                    .join("")
+                : `<option value="">${midiOk ? "No MIDI inputs — plug in, then Refresh" : "Unavailable"}</option>`
+            }
+          </select>
+        </label>
+        <div class="row" style="gap:0.5rem;flex-wrap:wrap;margin-top:0.5rem">
+          <button type="button" class="btn btn-ghost" data-act="midi-refresh" ${midiOk ? "" : "disabled"}>Refresh</button>
+          ${
+            connected
+              ? `<button type="button" class="btn btn-ghost" data-act="midi-disconnect">Disconnect</button>`
+              : `<button type="button" class="btn btn-primary" data-act="midi-connect" ${midiOk && ports.length ? "" : "disabled"}>Connect</button>`
+          }
+        </div>
+        ${connected ? `<p class="kicker" style="margin-top:0.4rem">Connected: ${escapeAttr(connected)}</p>` : ""}
+        <label class="check" style="margin-top:0.6rem"><input type="checkbox" data-act="midi-pads" ${midiMapPads() ? "checked" : ""} ${midiOk ? "" : "disabled"} /> Map pad notes (36–99) to Session clips</label>
+        <p class="kicker">Notes play the armed track’s instrument · Record on (Piano) writes into empty clip steps · CC7 sets track volume.</p>
+      </div>
+      <div class="about-box">
         <p class="kicker">Real instruments (FluidR3 GM)</p>
         <p>${escapeAttr(soundfontStatus())}</p>
         <p class="kicker">Downloads ~142 MB once, then caches. Piano, strings, brass, reeds, and kits use GM voices when enabled — same SoundFont as desktop.</p>
@@ -708,8 +763,8 @@ function renderSettings(): string {
       </div>
       <div class="about-box">
         <p class="kicker">About</p>
-        <p>Neon Signal Records mobile v0.3.5 — Session, Arrangement (Arr Play), Generate with desktop theory banks + ${STYLES.length} styles, Piano guide, Virtual Push, Device rack, Levels, FluidR3 SoundFont, JSON export, WAV bounce.</p>
-        <p class="kicker">Desktop-only still: hardware MIDI ports, Push midir, Ableton-style clip record from controllers.</p>
+        <p>Neon Signal Records mobile v0.3.6 — Session, Arrangement (Arr Play), Generate, Piano guide, Virtual Push, Device rack, Levels, Web MIDI controllers, FluidR3 SoundFont, JSON export, WAV bounce.</p>
+        <p class="kicker">Desktop-only still: Push midir LED feedback / MCU surfaces beyond Web MIDI note+CC.</p>
       </div>
     </div>
   </section>`;
@@ -1159,25 +1214,13 @@ function bind() {
       pianoHeld = note;
       el.classList.add("is-held");
       await engine.ensure();
-      engine.playLiveNote(armed.instrument, note, armed.volume * armed.fxGain);
-      if (pianoRecord) {
-        const clip = selectedClip();
-        if (clip && selected) {
-          if (clip.poly.length) {
-            clip.notes = clip.poly.map((p) => p[0] ?? 0);
-            clip.poly = [];
-          }
-          while (clip.notes.length < 8) clip.notes.push(0);
-          const empty = clip.notes.findIndex((n) => n === 0);
-          if (empty >= 0) {
-            clip.notes[empty] = note;
-            clip.kind = "midi";
-            if (clip.name === "Empty") clip.name = "Clip";
-          }
-        }
-      }
+      engine.liveNoteOn(armed.instrument, note, 100, armed.volume * armed.fxGain);
+      recordNoteIntoClip(note);
     };
     const release = () => {
+      const note = Number(el.getAttribute("data-note"));
+      const armed = project.tracks.find((t) => t.armed) ?? project.tracks[selected?.track ?? 0];
+      if (armed) engine.liveNoteOff(armed.instrument, note);
       pianoHeld = null;
       el.classList.remove("is-held");
     };
@@ -1317,7 +1360,106 @@ function bind() {
     setStatus("Procedural synth active.");
     render();
   });
+
+  root.querySelector<HTMLElement>('[data-act="midi-refresh"]')?.addEventListener("click", async () => {
+    await tap();
+    await refreshMidiAccess();
+    setStatus(midiStatus());
+    render();
+  });
+  root.querySelector<HTMLSelectElement>('[data-act="midi-port"]')?.addEventListener("change", (ev) => {
+    selectMidiInput((ev.target as HTMLSelectElement).value || null);
+  });
+  root.querySelector<HTMLElement>('[data-act="midi-connect"]')?.addEventListener("click", async () => {
+    await tap();
+    await engine.ensure();
+    await refreshMidiAccess();
+    const ok = connectMidi();
+    setStatus(midiStatus(), !ok);
+    render();
+  });
+  root.querySelector<HTMLElement>('[data-act="midi-disconnect"]')?.addEventListener("click", async () => {
+    await tap();
+    disconnectMidi();
+    engine.allNotesOff();
+    setStatus(midiStatus());
+    render();
+  });
+  root.querySelector<HTMLInputElement>('[data-act="midi-pads"]')?.addEventListener("change", (ev) => {
+    setMidiMapPads((ev.target as HTMLInputElement).checked);
+  });
 }
+
+function armedTrack() {
+  return project.tracks.find((t) => t.armed) ?? project.tracks[selected?.track ?? 0];
+}
+
+function recordNoteIntoClip(note: number) {
+  if (!pianoRecord) return;
+  const clip = selectedClip();
+  if (!clip || !selected) return;
+  if (clip.poly.length) {
+    clip.notes = clip.poly.map((p) => p[0] ?? 0);
+    clip.poly = [];
+  }
+  while (clip.notes.length < 8) clip.notes.push(0);
+  const empty = clip.notes.findIndex((n) => n === 0);
+  if (empty >= 0) {
+    clip.notes[empty] = note;
+    clip.kind = "midi";
+    if (clip.name === "Empty") clip.name = "Clip";
+  }
+}
+
+setMidiHandlers({
+  onNoteOn: (note, velocity) => {
+    void (async () => {
+      await engine.ensure();
+      const track = armedTrack();
+      if (!track) return;
+      pianoHeld = note;
+      engine.liveNoteOn(track.instrument, note, velocity, track.volume * track.fxGain);
+      recordNoteIntoClip(note);
+      if (midiMapPads()) {
+        const coord = padCoordFromNote(note);
+        if (coord) {
+          const ti = coord.col % Math.max(1, project.tracks.length);
+          const si = coord.row % Math.max(1, project.scenes.length);
+          selected = { track: ti, scene: si };
+          engine.launchClip(ti, si);
+          if (!engine.isPlaying) void engine.play();
+          if (tab === "session" || tab === "push") render();
+        }
+      }
+      setStatus(`Note ${noteLabel(note)} vel ${velocity} → ${track.name}`);
+      if (tab === "piano") {
+        root.querySelectorAll<HTMLElement>("[data-note]").forEach((el) => {
+          el.classList.toggle("is-held", Number(el.getAttribute("data-note")) === note);
+        });
+      }
+    })();
+  },
+  onNoteOff: (note) => {
+    const track = armedTrack();
+    if (track) engine.liveNoteOff(track.instrument, note);
+    if (pianoHeld === note) pianoHeld = null;
+    if (tab === "piano") {
+      root.querySelectorAll<HTMLElement>("[data-note]").forEach((el) => {
+        if (Number(el.getAttribute("data-note")) === note) el.classList.remove("is-held");
+      });
+    }
+  },
+  onControlChange: (controller, value) => {
+    if (controller === 7) {
+      const track = armedTrack();
+      if (track) {
+        track.volume = value / 127;
+        setStatus(`${track.name} volume ${Math.round(track.volume * 100)}`);
+      }
+    }
+  },
+  onStatus: (msg, error) => setStatus(msg, !!error),
+});
 
 engine.setOnStep((step, beat) => {
   currentStep = step;

@@ -1,9 +1,9 @@
 {
   "name": "neon-signal-mobile",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "private": true,
   "type": "module",
-  "description": "Neon Signal Records mobile DAW — session, arrangement, generate (theory banks), SoundFont, piano, push, devices, levels",
+  "description": "Neon Signal Records mobile DAW — session, arrangement, generate, Web MIDI, SoundFont, piano, push, devices, levels",
   "scripts": {
     "dev": "vite",
     "build": "tsc -p tsconfig.json --noEmit && vite build",

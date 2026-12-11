@@ -10,10 +10,10 @@ Standalone **Android / iOS** session DAW (Capacitor + Web Audio). Mobile-friendl
 - **Virtual Push** — 8×8 pad grid
 - **Device rack** — gain / delay / reverb / pan / arm
 - **Levels** — volume / mute / solo
-- **Settings** — launch quantize, optional FluidR3 GM SoundFont (real instruments), about
+- **Settings** — Web MIDI controllers (USB/BT), FluidR3 GM SoundFont, launch quantize, about
 - Bounce WAV · export/import JSON · add track/scene
 
-Desktop still has hardware MIDI ports and Push midir. Mobile can enable the same FluidR3 SoundFont from Settings.
+MIDI controllers connect in Settings (Web MIDI). Pad notes 36–99 can map to Session clips. FluidR3 SoundFont is optional for real GM voices.
 
 ## Develop
 

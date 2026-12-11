@@ -6,7 +6,7 @@ import {
   type Project,
   type Track,
 } from "../project";
-import { sfPlayAt, soundfontReady } from "./soundfont";
+import { sfAllSoundsOff, sfNoteOff, sfNoteOn, sfPlayAt, soundfontReady } from "./soundfont";
 
 function midiToHz(note: number): number {
   return 440 * 2 ** ((note - 69) / 12);
@@ -210,6 +210,25 @@ export class MobileEngine {
   playLiveNote(kind: InstrumentKind, note: number, gain = 0.7) {
     if (!this.ctx || !this.master) return;
     this.playNote(kind, note, this.ctx.currentTime, gain, 0, 0, 0);
+  }
+
+  /** Sustained live note (MIDI controllers) — SoundFont when ready, else one-shot. */
+  liveNoteOn(kind: InstrumentKind, note: number, velocity = 100, gain = 0.7) {
+    if (!this.ctx || !this.master) return;
+    const vel = Math.max(1, Math.min(127, velocity));
+    if (this.preferSoundfont && soundfontReady()) {
+      const amp = Math.max(40, Math.min(120, Math.round((vel / 127) * gain * 140)));
+      if (sfNoteOn(kind, note, amp)) return;
+    }
+    this.playNote(kind, note, this.ctx.currentTime, gain * (vel / 127), 0, 0, 0);
+  }
+
+  liveNoteOff(kind: InstrumentKind, note: number) {
+    if (this.preferSoundfont && soundfontReady()) sfNoteOff(kind, note);
+  }
+
+  allNotesOff() {
+    sfAllSoundsOff();
   }
 
   private hitsForStep(clip: Clip, step: number): number[] {

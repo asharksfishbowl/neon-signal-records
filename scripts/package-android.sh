@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MOBILE="$ROOT/mobile"
-VERSION="${NSR_VERSION:-0.3.5}"
+VERSION="${NSR_VERSION:-0.3.6}"
 OUT_DIR="$ROOT/dist"
 OUT_APK="$OUT_DIR/NeonSignalRecords-${VERSION}-android.apk"
 

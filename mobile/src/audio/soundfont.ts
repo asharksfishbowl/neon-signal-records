@@ -268,3 +268,12 @@ export function sfPlay(kind: InstrumentKind, note: number, durSec: number, veloc
   window.setTimeout(() => sfNoteOff(kind, note), Math.max(40, durSec * 1000));
   return true;
 }
+
+export function sfAllSoundsOff() {
+  if (!synth || !ready) return;
+  try {
+    synth.midiAllSoundsOff();
+  } catch {
+    /* */
+  }
+}
