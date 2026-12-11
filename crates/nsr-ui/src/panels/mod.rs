@@ -1,4 +1,5 @@
 mod arrangement;
+#[allow(dead_code)] // kept for reference; instruments assign from Device Rack now
 mod browser;
 mod device_rack;
 mod dial;
@@ -21,14 +22,13 @@ mod transport;
 mod views;
 
 pub use arrangement::{draw_arrangement_view, ArrangementAction};
-// Browser panel removed — instruments assign from Device Rack; tracks from Session/Arrangement.
 pub use device_rack::draw_device_rack;
 pub use generate_song::apply_generate_song;
 pub use generate::{
-    apply_generate, apply_generate_band, auto_role_for_track, draw_generate_view,
-    draw_generate_window, GenerateAction, GenerateState,
+    apply_generate, apply_generate_band, auto_role_for_track, draw_generate_window,
+    GenerateAction, GenerateState,
 };
-pub use icons::{icon_button, icon_only_button, paint_icon, IconKind};
+pub use icons::{icon_button, IconKind};
 pub use levels::draw_levels;
 pub use midi_editor::draw_midi_editor;
 pub use midi_ports::MidiPortAction;

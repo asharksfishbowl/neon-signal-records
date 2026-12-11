@@ -17,6 +17,7 @@ pub fn dial(
 }
 
 /// Compact dial for mixer channel strips.
+#[allow(dead_code)]
 pub fn dial_compact(
     ui: &mut Ui,
     label: &str,

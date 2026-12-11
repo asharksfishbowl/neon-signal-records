@@ -10,8 +10,10 @@ pub enum AppView {
     Session,
     Arrangement,
     /// Legacy — Generate lives in a floating window now.
+    #[allow(dead_code)]
     Generate,
     /// Legacy — note guide lives on Session + Arrangement.
+    #[allow(dead_code)]
     Teach,
 }
 

@@ -75,23 +75,37 @@ cargo test --workspace
 cargo build -p nsr-app --bins
 ```
 
-## Package (macOS)
+## Downloads / packaging
 
-Build a drag-to-Applications DMG with FluidR3 + bass samples bundled:
+GitHub Releases ship installers for **macOS**, **Windows**, and **Linux**:
+
+https://github.com/asharksfishbowl/neon-signal-records/releases
+
+### Build locally
 
 ```bash
+# macOS → dist/NeonSignalRecords-0.1.0-macos.dmg (+ .app)
 ./scripts/package-macos.sh
-open dist/NeonSignalRecords-0.1.0-macos.dmg
+
+# Linux → dist/NeonSignalRecords-0.1.0-linux-x86_64.tar.gz
+./scripts/package-linux.sh
+
+# Windows (PowerShell) → dist/NeonSignalRecords-0.1.0-windows-x64.zip
+.\scripts\package-windows.ps1
 ```
 
-Output:
+FluidR3 (~148 MB) is downloaded into `assets/soundfonts/` during packaging if missing.
+Packaged apps resolve assets from the bundle (or `NSR_ASSETS_DIR`). macOS builds are
+ad-hoc codesigned; Apple Developer ID / notarization is not included yet.
 
-- `dist/Neon Signal Records.app` — local test bundle
-- `dist/NeonSignalRecords-0.1.0-macos.dmg` — redistribute this
+### Publish a release (CI)
 
-The app resolves assets from `Contents/Resources/assets/` (or `NSR_ASSETS_DIR`). FluidR3 (~148 MB) is downloaded into `assets/soundfonts/` during packaging if missing. Ad-hoc codesigned for local installs; Apple Developer ID / notarization is not included yet.
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
 
-Windows and Linux installers are planned next.
+Or run the **Release** workflow from the Actions tab (`workflow_dispatch`).
 
 ## CI
 

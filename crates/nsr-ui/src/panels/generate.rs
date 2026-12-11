@@ -393,6 +393,7 @@ pub struct GenerateAction {
     pub reshuffle: bool,
 }
 
+#[allow(dead_code)] // panel form; UI uses draw_generate_window
 pub fn draw_generate_view(
     ui: &mut Ui,
     project: &mut Project,

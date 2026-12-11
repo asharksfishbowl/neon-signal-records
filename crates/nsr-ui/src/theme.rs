@@ -8,6 +8,7 @@ pub const BRAND_PURPLE_EGUI: Color32 = Color32::from_rgb(0xb9, 0x67, 0xff);
 pub const NEON_CYAN: Color32 = Color32::from_rgb(0x00, 0xf0, 0xff);
 pub const NEON_MAGENTA: Color32 = Color32::from_rgb(0xff, 0x2b, 0xd6);
 pub const NEON_PINK: Color32 = Color32::from_rgb(0xff, 0x6e, 0xc7);
+#[allow(dead_code)]
 pub const NEON_BLUE: Color32 = Color32::from_rgb(0x4d, 0x7c, 0xff);
 pub const NEON_SUNSET: Color32 = Color32::from_rgb(0xff, 0x8a, 0x5c);
 
