@@ -11,6 +11,8 @@ export type InstrumentKind =
   | "sine"
   | "saw";
 
+export type FollowAction = "none" | "next" | "prev" | "stop";
+
 export type Clip = {
   id: string;
   name: string;
@@ -21,16 +23,22 @@ export type Clip = {
   poly: number[][];
   instrument: InstrumentKind;
   playing: boolean;
+  swing: number;
+  followAction: FollowAction;
 };
 
 export type Track = {
   id: string;
   name: string;
   volume: number;
+  pan: number;
   muted: boolean;
   solo: boolean;
   armed: boolean;
   instrument: InstrumentKind;
+  fxGain: number;
+  fxDelay: number;
+  fxReverb: number;
   clips: Clip[];
 };
 
@@ -40,12 +48,21 @@ export type Scene = {
   color: string;
 };
 
+export type ArrangementRegion = {
+  id: string;
+  sceneIndex: number;
+  startBar: number;
+  lengthBars: number;
+};
+
 export type Project = {
   name: string;
   tempoBpm: number;
   masterVolume: number;
+  launchQuantize: "none" | "beat" | "bar";
   scenes: Scene[];
   tracks: Track[];
+  arrangement: ArrangementRegion[];
 };
 
 let uid = 0;
@@ -54,7 +71,7 @@ function id(prefix: string): string {
   return `${prefix}-${uid}`;
 }
 
-function midiClip(
+export function midiClip(
   name: string,
   instrument: InstrumentKind,
   notes: number[],
@@ -72,6 +89,31 @@ function midiClip(
     poly,
     instrument,
     playing: false,
+    swing: 0,
+    followAction: "none",
+  };
+}
+
+function mkTrack(
+  name: string,
+  instrument: InstrumentKind,
+  armed: boolean,
+  volume: number,
+  clips: Clip[],
+): Track {
+  return {
+    id: id("track"),
+    name,
+    volume,
+    pan: 0,
+    muted: false,
+    solo: false,
+    armed,
+    instrument,
+    fxGain: 1,
+    fxDelay: 0,
+    fxReverb: 0,
+    clips,
   };
 }
 
@@ -83,106 +125,68 @@ export function createDemoProject(): Project {
     { id: id("scene"), name: "G — Breakdown", color: "#2de2e6" },
   ];
 
-  const piano: Track = {
-    id: id("track"),
-    name: "Piano",
-    volume: 0.85,
-    muted: false,
-    solo: false,
-    armed: true,
-    instrument: "bell",
-    clips: [
-      midiClip("Am Arp", "bell", [45, 48, 52, 57, 52, 48, 45, 52], "#b967ff", 8),
-      midiClip("F Arp", "bell", [41, 45, 48, 53, 48, 45, 41, 48], "#d47aff", 8),
-      midiClip("C Arp", "bell", [48, 52, 55, 60, 55, 52, 48, 55], "#ff8ad8", 8),
-      midiClip("G Arp", "bell", [43, 47, 50, 55, 50, 47, 43, 50], "#9a4de8", 8),
-    ],
-  };
+  const piano = mkTrack("Piano", "bell", true, 0.85, [
+    midiClip("Am Arp", "bell", [45, 48, 52, 57, 52, 48, 45, 52], "#b967ff", 8),
+    midiClip("F Arp", "bell", [41, 45, 48, 53, 48, 45, 41, 48], "#d47aff", 8),
+    midiClip("C Arp", "bell", [48, 52, 55, 60, 55, 52, 48, 55], "#ff8ad8", 8),
+    midiClip("G Arp", "bell", [43, 47, 50, 55, 50, 47, 43, 50], "#9a4de8", 8),
+  ]);
 
-  const pads: Track = {
-    id: id("track"),
-    name: "Pads",
-    volume: 0.55,
-    muted: false,
-    solo: false,
-    armed: false,
-    instrument: "pad",
-    clips: [
-      midiClip("Pad Am", "pad", [45], "#b967ff", 8, [[45, 52, 57], [45, 52, 57], [45, 52, 57], [45, 52, 57]]),
-      midiClip("Pad F", "pad", [41], "#9a4de8", 8, [[41, 48, 53], [41, 48, 53], [41, 48, 53], [41, 48, 53]]),
-      midiClip("Pad C", "pad", [48], "#c97aff", 8, [[48, 55, 60], [48, 55, 60], [48, 55, 60], [48, 55, 60]]),
-      midiClip("Pad G", "pad", [43], "#8855d0", 8, [[43, 50, 55], [43, 50, 55], [43, 50, 55], [43, 50, 55]]),
-    ],
-  };
+  const pads = mkTrack("Pads", "pad", false, 0.55, [
+    midiClip("Pad Am", "pad", [45], "#b967ff", 8, [[45, 52, 57], [45, 52, 57], [45, 52, 57], [45, 52, 57]]),
+    midiClip("Pad F", "pad", [41], "#9a4de8", 8, [[41, 48, 53], [41, 48, 53], [41, 48, 53], [41, 48, 53]]),
+    midiClip("Pad C", "pad", [48], "#c97aff", 8, [[48, 55, 60], [48, 55, 60], [48, 55, 60], [48, 55, 60]]),
+    midiClip("Pad G", "pad", [43], "#8855d0", 8, [[43, 50, 55], [43, 50, 55], [43, 50, 55], [43, 50, 55]]),
+  ]);
 
-  const lead: Track = {
-    id: id("track"),
-    name: "Lead",
-    volume: 0.7,
-    muted: false,
-    solo: false,
-    armed: false,
-    instrument: "lead",
-    clips: [
-      midiClip("Lead Am", "lead", [69, 72, 76, 72], "#ff6bc9", 4),
-      midiClip("Lead F", "lead", [72, 73, 77, 72], "#ff7ad0", 4),
-      midiClip("Lead C", "lead", [72, 76, 79, 84], "#ff8ad8", 4),
-      midiClip("Lead G", "lead", [71, 74, 79, 74], "#ff55b0", 4),
-    ],
-  };
+  const lead = mkTrack("Lead", "lead", false, 0.7, [
+    midiClip("Lead Am", "lead", [69, 72, 76, 72], "#ff6bc9", 4),
+    midiClip("Lead F", "lead", [72, 73, 77, 72], "#ff7ad0", 4),
+    midiClip("Lead C", "lead", [72, 76, 79, 84], "#ff8ad8", 4),
+    midiClip("Lead G", "lead", [71, 74, 79, 74], "#ff55b0", 4),
+  ]);
 
-  const bass: Track = {
-    id: id("track"),
-    name: "Bass",
-    volume: 0.9,
-    muted: false,
-    solo: false,
-    armed: false,
-    instrument: "bass",
-    clips: [
-      midiClip("Bass A", "bass", [33, 33, 40, 33], "#67b9ff", 4),
-      midiClip("Bass F", "bass", [29, 29, 36, 29], "#4d9ae8", 4),
-      midiClip("Bass C", "bass", [36, 36, 43, 36], "#55aaff", 4),
-      midiClip("Bass G", "bass", [31, 31, 38, 31], "#3d88d0", 4),
-    ],
-  };
+  const bass = mkTrack("Bass", "bass", false, 0.9, [
+    midiClip("Bass A", "bass", [33, 33, 40, 33], "#67b9ff", 4),
+    midiClip("Bass F", "bass", [29, 29, 36, 29], "#4d9ae8", 4),
+    midiClip("Bass C", "bass", [36, 36, 43, 36], "#55aaff", 4),
+    midiClip("Bass G", "bass", [31, 31, 38, 31], "#3d88d0", 4),
+  ]);
 
-  const drums: Track = {
-    id: id("track"),
-    name: "Drums",
-    volume: 0.8,
-    muted: false,
-    solo: false,
-    armed: false,
-    instrument: "kit",
-    clips: [
-      midiClip("Kick Soft", "kit", [36], "#ffb967", 4, [[36, 42], [42], [36, 42], [42]]),
-      midiClip(
-        "Kick Pulse",
-        "kit",
-        [36],
-        "#ffaa55",
-        8,
-        [[36, 42], [42], [36, 38, 42], [42], [36, 42], [42], [36, 38, 46], [42]],
-      ),
-      midiClip(
-        "Full Kit",
-        "kit",
-        [36],
-        "#e89a4d",
-        8,
-        [[36, 42, 49], [42], [38, 42], [42], [36, 42], [42, 45], [38, 46], [42]],
-      ),
-      midiClip("Half-time", "kit", [36], "#d08840", 4, [[36, 42], [], [38, 42], [46]]),
-    ],
-  };
+  const drums = mkTrack("Drums", "kit", false, 0.8, [
+    midiClip("Kick Soft", "kit", [36], "#ffb967", 4, [[36, 42], [42], [36, 42], [42]]),
+    midiClip(
+      "Kick Pulse",
+      "kit",
+      [36],
+      "#ffaa55",
+      8,
+      [[36, 42], [42], [36, 38, 42], [42], [36, 42], [42], [36, 38, 46], [42]],
+    ),
+    midiClip(
+      "Full Kit",
+      "kit",
+      [36],
+      "#e89a4d",
+      8,
+      [[36, 42, 49], [42], [38, 42], [42], [36, 42], [42, 45], [38, 46], [42]],
+    ),
+    midiClip("Half-time", "kit", [36], "#d08840", 4, [[36, 42], [], [38, 42], [46]]),
+  ]);
 
   return {
     name: "Neon Signal Demo",
     tempoBpm: 120,
     masterVolume: 0.75,
+    launchQuantize: "bar",
     scenes,
     tracks: [piano, pads, lead, bass, drums],
+    arrangement: scenes.map((s, i) => ({
+      id: id("arr"),
+      sceneIndex: i,
+      startBar: i * 2,
+      lengthBars: 2,
+    })),
   };
 }
 
@@ -192,23 +196,50 @@ export function emptyClip(instrument: InstrumentKind): Clip {
 
 export function addTrack(project: Project, name: string, instrument: InstrumentKind): void {
   const clips = project.scenes.map(() => emptyClip(instrument));
-  project.tracks.push({
-    id: id("track"),
-    name,
-    volume: 0.8,
-    muted: false,
-    solo: false,
-    armed: false,
-    instrument,
-    clips,
-  });
+  project.tracks.push(mkTrack(name, instrument, false, 0.8, clips));
 }
 
 export function addScene(project: Project, name: string): void {
+  const sceneIndex = project.scenes.length;
   project.scenes.push({ id: id("scene"), name, color: "#b967ff" });
   for (const track of project.tracks) {
     track.clips.push(emptyClip(track.instrument));
   }
+  const last = project.arrangement[project.arrangement.length - 1];
+  const startBar = last ? last.startBar + last.lengthBars : 0;
+  project.arrangement.push({
+    id: id("arr"),
+    sceneIndex,
+    startBar,
+    lengthBars: 2,
+  });
+}
+
+export function exportProjectJson(project: Project): string {
+  return JSON.stringify(project, null, 2);
+}
+
+export function importProjectJson(raw: string): Project {
+  const data = JSON.parse(raw) as Project;
+  if (!data.tracks || !data.scenes) throw new Error("Invalid project JSON");
+  data.launchQuantize ??= "bar";
+  data.arrangement ??= data.scenes.map((_, i) => ({
+    id: `arr-${i}`,
+    sceneIndex: i,
+    startBar: i * 2,
+    lengthBars: 2,
+  }));
+  for (const t of data.tracks) {
+    t.pan ??= 0;
+    t.fxGain ??= 1;
+    t.fxDelay ??= 0;
+    t.fxReverb ??= 0;
+    for (const c of t.clips) {
+      c.swing ??= 0;
+      c.followAction ??= "none";
+    }
+  }
+  return data;
 }
 
 export const INSTRUMENTS: { id: InstrumentKind; label: string }[] = [

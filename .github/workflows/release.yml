@@ -7,16 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to create/publish (e.g. v0.2.2)"
+        description: "Release tag to create/publish (e.g. v0.3.0)"
         required: true
-        default: "v0.2.2"
+        default: "v0.3.0"
 
 permissions:
   contents: write
 
 env:
   CARGO_TERM_COLOR: always
-  NSR_VERSION: "0.2.2"
+  NSR_VERSION: "0.3.0"
 
 jobs:
   build:
@@ -28,23 +28,23 @@ jobs:
         include:
           - name: macos
             os: macos-latest
-            artifact: NeonSignalRecords-0.2.2-macos.dmg
+            artifact: NeonSignalRecords-0.3.0-macos.dmg
             kind: desktop
           - name: windows
             os: windows-latest
-            artifact: NeonSignalRecords-0.2.2-windows-x64.zip
+            artifact: NeonSignalRecords-0.3.0-windows-x64.zip
             kind: desktop
           - name: linux
             os: ubuntu-latest
-            artifact: NeonSignalRecords-0.2.2-linux-x86_64.tar.gz
+            artifact: NeonSignalRecords-0.3.0-linux-x86_64.tar.gz
             kind: desktop
           - name: android
             os: ubuntu-latest
-            artifact: NeonSignalRecords-0.2.2-android.apk
+            artifact: NeonSignalRecords-0.3.0-android.apk
             kind: android
           - name: ios
             os: macos-latest
-            artifact: NeonSignalRecords-0.2.2-ios.zip
+            artifact: NeonSignalRecords-0.3.0-ios.zip
             kind: ios
 
     steps:
@@ -87,20 +87,20 @@ jobs:
         if: matrix.name == 'macos'
         run: |
           chmod +x scripts/package-macos.sh scripts/package-common.sh
-          NSR_VERSION=0.2.2 ./scripts/package-macos.sh
+          NSR_VERSION=0.3.0 ./scripts/package-macos.sh
 
       - name: Package Windows zip
         if: matrix.name == 'windows'
         shell: pwsh
         run: |
-          $env:NSR_VERSION = "0.2.2"
+          $env:NSR_VERSION = "0.3.0"
           .\scripts\package-windows.ps1
 
       - name: Package Linux tarball
         if: matrix.name == 'linux'
         run: |
           chmod +x scripts/package-linux.sh scripts/package-common.sh
-          NSR_VERSION=0.2.2 ./scripts/package-linux.sh
+          NSR_VERSION=0.3.0 ./scripts/package-linux.sh
 
       - name: Setup Node
         if: matrix.kind == 'android' || matrix.kind == 'ios'
@@ -129,7 +129,7 @@ jobs:
         run: |
           chmod +x scripts/package-android.sh scripts/package-common.sh
           echo "ANDROID_HOME=${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          NSR_VERSION=0.2.2 ./scripts/package-android.sh
+          NSR_VERSION=0.3.0 ./scripts/package-android.sh
 
       - name: Setup CocoaPods
         if: matrix.kind == 'ios'
@@ -141,7 +141,7 @@ jobs:
         if: matrix.kind == 'ios'
         run: |
           chmod +x scripts/package-ios.sh scripts/package-common.sh
-          NSR_VERSION=0.2.2 ./scripts/package-ios.sh
+          NSR_VERSION=0.3.0 ./scripts/package-ios.sh
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -199,15 +199,15 @@ jobs:
             ### Desktop DAW
             | Platform | File |
             |----------|------|
-            | macOS | `NeonSignalRecords-0.2.2-macos.dmg` |
-            | Windows x64 | `NeonSignalRecords-0.2.2-windows-x64.zip` |
-            | Linux x86_64 | `NeonSignalRecords-0.2.2-linux-x86_64.tar.gz` |
+            | macOS | `NeonSignalRecords-0.3.0-macos.dmg` |
+            | Windows x64 | `NeonSignalRecords-0.3.0-windows-x64.zip` |
+            | Linux x86_64 | `NeonSignalRecords-0.3.0-linux-x86_64.tar.gz` |
 
             ### Mobile session DAW
             | Platform | File |
             |----------|------|
-            | Android | `NeonSignalRecords-0.2.2-android.apk` |
-            | iOS | `NeonSignalRecords-0.2.2-ios.zip` |
+            | Android | `NeonSignalRecords-0.3.0-android.apk` |
+            | iOS | `NeonSignalRecords-0.3.0-ios.zip` |
 
             Mobile includes Session grid, transport, clip step editor, levels, and WAV bounce —
             **no desktop install required**. Desktop still has SoundFont / hardware MIDI / Push.

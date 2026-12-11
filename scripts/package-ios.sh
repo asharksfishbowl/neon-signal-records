@@ -5,7 +5,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MOBILE="$ROOT/mobile"
-VERSION="${NSR_VERSION:-0.2.2}"
+VERSION="${NSR_VERSION:-0.3.0}"
 OUT_DIR="$ROOT/dist"
 OUT_ZIP="$OUT_DIR/NeonSignalRecords-${VERSION}-ios.zip"
 DERIVED="$ROOT/target/ios-derived"
@@ -39,7 +39,7 @@ Neon Signal Records ${VERSION} — iOS (build on macOS)
 5. Select your Team under Signing & Capabilities
 6. Run on a device / Archive for distribution
 
-This app is a standalone player for the Am→F→C→G demo. No desktop DAW required.
+Standalone mobile DAW (Session, Arrangement, Generate, Piano, Push, Devices, Levels). No desktop install required.
 EOF
   (
     cd "$STAGE"

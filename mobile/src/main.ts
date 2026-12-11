@@ -3,11 +3,20 @@ import { Haptics, ImpactStyle } from "@capacitor/haptics";
 import { StatusBar, Style } from "@capacitor/status-bar";
 import { MobileEngine } from "./audio/engine";
 import {
+  GENERATE_PRESETS,
+  applyPreset,
+  applyRandomInKey,
+  type ScaleKind,
+} from "./generate";
+import {
   INSTRUMENTS,
   addScene,
   addTrack,
   createDemoProject,
+  exportProjectJson,
+  importProjectJson,
   type Clip,
+  type FollowAction,
   type InstrumentKind,
   type Project,
 } from "./project";
@@ -16,20 +25,52 @@ const root = document.querySelector<HTMLDivElement>("#app")!;
 let project: Project = createDemoProject();
 const engine = new MobileEngine(project);
 
-type TabId = "session" | "editor" | "levels";
+type TabId =
+  | "session"
+  | "arrangement"
+  | "editor"
+  | "generate"
+  | "piano"
+  | "push"
+  | "devices"
+  | "levels"
+  | "settings";
 
 let tab: TabId = "session";
 let selected: { track: number; scene: number } | null = { track: 0, scene: 0 };
 let currentStep = 0;
-let statusMsg = "Launch clips, hit Play — full session DAW on your phone.";
+let statusMsg = "Neon Signal mobile DAW — same session workflow, phone-first.";
 let statusError = false;
 let menuOpen = false;
+let genPreset = "amfcg";
+let genScale: ScaleKind = "naturalMinor";
+let genKey = 45; // A2
+let pianoOctave = 4;
+let settingsQuantize = project.launchQuantize;
 
 const TAB_LABEL: Record<TabId, string> = {
   session: "Session",
+  arrangement: "Arrangement",
   editor: "Clip",
+  generate: "Generate",
+  piano: "Piano",
+  push: "Push",
+  devices: "Devices",
   levels: "Levels",
+  settings: "Settings",
 };
+
+const NAV_ITEMS: { id: TabId; label: string; group: string }[] = [
+  { id: "session", label: "Session", group: "Views" },
+  { id: "arrangement", label: "Arrangement", group: "Views" },
+  { id: "editor", label: "Clip editor", group: "Views" },
+  { id: "generate", label: "Generate", group: "Views" },
+  { id: "piano", label: "Piano guide", group: "Play" },
+  { id: "push", label: "Virtual Push", group: "Play" },
+  { id: "devices", label: "Device rack", group: "Mix" },
+  { id: "levels", label: "Levels", group: "Mix" },
+  { id: "settings", label: "Settings", group: "Mix" },
+];
 
 async function tap() {
   try {
@@ -49,53 +90,56 @@ function setStatus(msg: string, error = false) {
   statusError = error;
 }
 
+function escapeAttr(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+}
+
+function shortSceneName(name: string): string {
+  return name.split(/[—-]/)[0]?.trim() || name;
+}
+
+function closeMenu() {
+  menuOpen = false;
+}
+
 function render() {
-  const clip = selectedClip();
   document.body.classList.toggle("menu-open", menuOpen);
+  settingsQuantize = project.launchQuantize;
   root.innerHTML = `
     <header class="topbar">
       <div class="topbar-brand">
-        <p class="kicker">Mobile DAW · v0.2.2 · ${TAB_LABEL[tab]}</p>
+        <p class="kicker">Mobile DAW · v0.3.0 · ${TAB_LABEL[tab]}</p>
         <h1>Neon Signal Records</h1>
       </div>
-      <button
-        type="button"
-        class="menu-toggle ${menuOpen ? "is-open" : ""}"
-        data-act="menu-toggle"
-        aria-label="${menuOpen ? "Close menu" : "Open menu"}"
-        aria-expanded="${menuOpen}"
-        aria-controls="app-drawer"
-      >
+      <button type="button" class="menu-toggle ${menuOpen ? "is-open" : ""}" data-act="menu-toggle" aria-label="${menuOpen ? "Close menu" : "Open menu"}" aria-expanded="${menuOpen}">
         <span></span><span></span><span></span>
       </button>
     </header>
 
     <button type="button" class="menu-backdrop ${menuOpen ? "is-open" : ""}" data-act="menu-close" aria-label="Close menu"></button>
-    <aside id="app-drawer" class="drawer ${menuOpen ? "is-open" : ""}" aria-hidden="${!menuOpen}">
+    <aside class="drawer drawer-full ${menuOpen ? "is-open" : ""}" aria-hidden="${!menuOpen}">
       <div class="drawer-head">
         <div>
           <p class="kicker">Menu</p>
-          <strong>${project.name}</strong>
+          <strong>${escapeAttr(project.name)}</strong>
         </div>
-        <button type="button" class="btn btn-ghost" data-act="menu-close" aria-label="Close">Close</button>
+        <button type="button" class="btn btn-ghost" data-act="menu-close">Close</button>
       </div>
-      <nav class="drawer-nav" aria-label="Views">
-        <button type="button" class="btn ${tab === "session" ? "btn-primary" : "btn-ghost"}" data-tab="session">Session</button>
-        <button type="button" class="btn ${tab === "editor" ? "btn-primary" : "btn-ghost"}" data-tab="editor">Clip editor</button>
-        <button type="button" class="btn ${tab === "levels" ? "btn-primary" : "btn-ghost"}" data-tab="levels">Levels</button>
-      </nav>
+      ${renderDrawerNav()}
       <div class="drawer-section">
         <h2>Project</h2>
         <button type="button" class="btn btn-ghost" data-act="add-track">Add track</button>
         <button type="button" class="btn btn-ghost" data-act="add-scene">Add scene</button>
         <button type="button" class="btn btn-ghost" data-act="bounce">Bounce WAV</button>
+        <button type="button" class="btn btn-ghost" data-act="export-json">Export JSON</button>
+        <button type="button" class="btn btn-ghost" data-act="import-json">Import JSON</button>
         <button type="button" class="btn btn-ghost" data-act="reset-demo">Reset demo</button>
       </div>
-      <p class="drawer-note">Session, clip edit, levels, and bounce run on your phone. Desktop still has SoundFonts and hardware MIDI.</p>
+      <p class="drawer-note">Session, Arrangement, Generate, Piano, Push, Devices, Levels, and Settings — mobile-friendly versions of the desktop DAW. Hardware MIDI / Push / FluidR3 still desktop-only.</p>
     </aside>
 
     <div class="transport-bar">
-      <div class="transport">
+      <div class="transport transport-3">
         <button type="button" class="btn ${engine.isPlaying ? "btn-ghost is-on" : "btn-primary"}" data-act="play">${engine.isPlaying ? "Pause" : "Play"}</button>
         <button type="button" class="btn btn-ghost" data-act="stop">Stop</button>
         <button type="button" class="btn btn-ghost" data-act="scene-launch">Launch scene</button>
@@ -109,62 +153,97 @@ function render() {
 
     <main class="main">
       ${tab === "session" ? renderSession() : ""}
-      ${tab === "editor" ? renderEditor(clip) : ""}
+      ${tab === "arrangement" ? renderArrangement() : ""}
+      ${tab === "editor" ? renderEditor(selectedClip()) : ""}
+      ${tab === "generate" ? renderGenerate() : ""}
+      ${tab === "piano" ? renderPiano() : ""}
+      ${tab === "push" ? renderPush() : ""}
+      ${tab === "devices" ? renderDevices() : ""}
       ${tab === "levels" ? renderLevels() : ""}
+      ${tab === "settings" ? renderSettings() : ""}
     </main>
+    <input type="file" accept="application/json,.json" data-act="import-file" hidden />
   `;
-
   bind();
 }
 
-function shortSceneName(name: string): string {
-  // "Am — Intro" → "Am"
-  const part = name.split(/[—-]/)[0]?.trim();
-  return part || name;
-}
-
-function shortClipName(name: string): string {
-  return name.replace(/\s+/g, " ").trim();
+function renderDrawerNav(): string {
+  const groups = [...new Set(NAV_ITEMS.map((n) => n.group))];
+  return groups
+    .map((g) => {
+      const items = NAV_ITEMS.filter((n) => n.group === g)
+        .map(
+          (n) =>
+            `<button type="button" class="btn ${tab === n.id ? "btn-primary" : "btn-ghost"}" data-tab="${n.id}">${n.label}</button>`,
+        )
+        .join("");
+      return `<div class="drawer-section"><h2>${g}</h2><nav class="drawer-nav">${items}</nav></div>`;
+    })
+    .join("");
 }
 
 function renderSession(): string {
   const sceneCount = Math.max(1, project.scenes.length);
-  const head = `
-    <div class="session-row" style="--scene-count:${sceneCount}">
-      <div class="track-label"><strong>Trk</strong></div>
-      ${project.scenes
-        .map(
-          (s, si) =>
-            `<button type="button" class="scene-head" data-launch-scene="${si}" title="${escapeAttr(s.name)}"><span class="scene-short">${escapeAttr(shortSceneName(s.name))}</span><span class="scene-full">${escapeAttr(s.name)}</span></button>`,
-        )
-        .join("")}
-    </div>`;
+  const head = `<div class="session-row" style="--scene-count:${sceneCount}">
+    <div class="track-label"><strong>Trk</strong></div>
+    ${project.scenes
+      .map(
+        (s, si) =>
+          `<button type="button" class="scene-head" data-launch-scene="${si}" title="${escapeAttr(s.name)}"><span class="scene-short">${escapeAttr(shortSceneName(s.name))}</span><span class="scene-full">${escapeAttr(s.name)}</span></button>`,
+      )
+      .join("")}
+  </div>`;
 
   const rows = project.tracks
     .map((track, ti) => {
       const cells = track.clips
         .map((clip, si) => {
-          const selectedCls =
-            selected?.track === ti && selected?.scene === si ? "is-selected" : "";
-          const playingCls = clip.playing ? "is-playing" : "";
-          const emptyCls = clip.kind === "empty" ? "is-empty" : "";
+          const sel = selected?.track === ti && selected?.scene === si ? "is-selected" : "";
+          const play = clip.playing ? "is-playing" : "";
+          const empty = clip.kind === "empty" ? "is-empty" : "";
           const steps = clip.kind === "empty" ? "·" : String(clip.notes.length || clip.poly.length);
-          return `<button type="button" class="clip-cell ${playingCls} ${selectedCls} ${emptyCls}" style="--clip:${clip.color}" data-clip="${ti}:${si}" title="${escapeAttr(clip.name)}">
-            <strong>${escapeAttr(shortClipName(clip.name))}</strong>
-            <span>${steps}</span>
+          return `<button type="button" class="clip-cell ${play} ${sel} ${empty}" style="--clip:${clip.color}" data-clip="${ti}:${si}" title="${escapeAttr(clip.name)}">
+            <strong>${escapeAttr(clip.name)}</strong><span>${steps}</span>
           </button>`;
         })
         .join("");
       return `<div class="session-row" style="--scene-count:${sceneCount}">
-        <div class="track-label" title="${escapeAttr(track.name)}"><strong>${escapeAttr(track.name)}</strong></div>
+        <div class="track-label" title="${escapeAttr(track.name)}"><strong>${escapeAttr(track.name)}</strong>${track.armed ? '<div class="meta">ARM</div>' : ""}</div>
         ${cells}
       </div>`;
     })
     .join("");
 
-  return `<section class="panel session-panel">
-    <h2>Session</h2>
-    <div class="session-fit"><div class="session-grid">${head}${rows}</div></div>
+  return `<section class="panel session-panel"><h2>Session</h2><div class="session-fit"><div class="session-grid">${head}${rows}</div></div></section>`;
+}
+
+function renderArrangement(): string {
+  const totalBars = Math.max(
+    8,
+    ...project.arrangement.map((r) => r.startBar + r.lengthBars),
+    1,
+  );
+  const regions = project.arrangement
+    .map((r, i) => {
+      const scene = project.scenes[r.sceneIndex];
+      const left = (r.startBar / totalBars) * 100;
+      const width = (r.lengthBars / totalBars) * 100;
+      return `<button type="button" class="arr-block" style="left:${left}%;width:${width}%;--clip:${scene?.color ?? "#b967ff"}" data-arr="${i}" title="${escapeAttr(scene?.name ?? "")}">
+        <strong>${escapeAttr(shortSceneName(scene?.name ?? `S${r.sceneIndex}`))}</strong>
+        <span>${r.lengthBars} bars</span>
+      </button>`;
+    })
+    .join("");
+
+  return `<section class="panel">
+    <h2>Arrangement</h2>
+    <p class="kicker">Timeline of scene regions (tap to launch)</p>
+    <div class="arr-ruler">${Array.from({ length: totalBars }, (_, i) => `<span>${i + 1}</span>`).join("")}</div>
+    <div class="arr-lane">${regions}</div>
+    <div class="editor-tools row">
+      <button type="button" class="btn btn-ghost" data-act="arr-add">Append scene block</button>
+      <button type="button" class="btn btn-ghost" data-act="arr-rebuild">Rebuild from scenes</button>
+    </div>
   </section>`;
 }
 
@@ -173,27 +252,34 @@ function renderEditor(clip: Clip | null): string {
     return `<section class="panel"><h2>Clip editor</h2><p class="status">Select a clip in Session.</p></section>`;
   }
   const track = project.tracks[selected.track]!;
+  const stepCount = Math.max(8, clip.poly.length || clip.notes.length || 8);
   const steps = clip.poly.length
-    ? clip.poly.map((p) => (p[0] ?? 0))
-    : clip.notes.length
-      ? clip.notes
-      : Array(8).fill(0);
-  while (steps.length < 8) steps.push(0);
+    ? clip.poly.map((p) => p[0] ?? 0)
+    : [...clip.notes];
+  while (steps.length < stepCount) steps.push(0);
 
   return `<section class="panel">
-    <h2>Clip · ${track.name} / ${project.scenes[selected.scene]?.name ?? ""}</h2>
-    <div class="editor-tools" style="margin-top:0">
+    <h2>Clip · ${escapeAttr(track.name)} / ${escapeAttr(project.scenes[selected.scene]?.name ?? "")}</h2>
+    <div class="editor-tools">
       <input type="text" data-act="clip-name" value="${escapeAttr(clip.name)}" aria-label="Clip name" />
       <select data-act="clip-inst" aria-label="Instrument">
         ${INSTRUMENTS.map((i) => `<option value="${i.id}" ${clip.instrument === i.id ? "selected" : ""}>${i.label}</option>`).join("")}
       </select>
+      <label class="field"><span>Follow</span>
+        <select data-act="clip-follow">
+          ${(["none", "next", "prev", "stop"] as FollowAction[]).map((f) => `<option value="${f}" ${clip.followAction === f ? "selected" : ""}>${f}</option>`).join("")}
+        </select>
+      </label>
+      <label class="field"><span>Swing ${Math.round(clip.swing)}</span>
+        <input type="range" min="0" max="70" value="${clip.swing}" data-act="clip-swing" />
+      </label>
     </div>
-    <p class="kicker" style="margin:0.75rem 0 0.4rem">Steps · tap to cycle note</p>
-    <div class="editor-steps">
+    <p class="kicker" style="margin:0.75rem 0 0.4rem">Steps · tap to cycle</p>
+    <div class="editor-steps" style="--steps:${stepCount}">
       ${steps
-        .slice(0, 8)
+        .slice(0, stepCount)
         .map((n, i) => {
-          const now = engine.isPlaying && currentStep % 8 === i ? "is-now" : "";
+          const now = engine.isPlaying && currentStep % stepCount === i ? "is-now" : "";
           return `<button type="button" class="step ${n ? "is-on" : ""} ${now}" data-step="${i}">${n || "·"}</button>`;
         })
         .join("")}
@@ -201,6 +287,95 @@ function renderEditor(clip: Clip | null): string {
     <div class="editor-tools row">
       <button type="button" class="btn btn-ghost" data-act="clear-clip">Clear</button>
       <button type="button" class="btn btn-primary" data-act="launch-selected">Launch clip</button>
+    </div>
+  </section>`;
+}
+
+function renderGenerate(): string {
+  return `<section class="panel">
+    <h2>Generate</h2>
+    <p class="kicker">Same idea as desktop Generate — presets &amp; random-in-key</p>
+    <div class="editor-tools">
+      <label class="field"><span>Preset</span>
+        <select data-act="gen-preset">
+          ${GENERATE_PRESETS.map((p) => `<option value="${p.id}" ${genPreset === p.id ? "selected" : ""}>${p.label}</option>`).join("")}
+        </select>
+      </label>
+      <button type="button" class="btn btn-primary" data-act="gen-apply-preset">Apply preset</button>
+      <label class="field"><span>Scale</span>
+        <select data-act="gen-scale">
+          ${(["naturalMinor", "major", "dorian", "mixolydian"] as ScaleKind[]).map((s) => `<option value="${s}" ${genScale === s ? "selected" : ""}>${s}</option>`).join("")}
+        </select>
+      </label>
+      <label class="field"><span>Key root MIDI (${genKey})</span>
+        <input type="range" min="36" max="60" value="${genKey}" data-act="gen-key" />
+      </label>
+      <button type="button" class="btn btn-ghost" data-act="gen-random">Random band in key</button>
+    </div>
+  </section>`;
+}
+
+function renderPiano(): string {
+  const start = 12 * pianoOctave;
+  const notes = Array.from({ length: 24 }, (_, i) => start + i);
+  const whites = [0, 2, 4, 5, 7, 9, 11];
+  return `<section class="panel">
+    <h2>Piano guide</h2>
+    <div class="editor-tools row">
+      <button type="button" class="btn btn-ghost" data-act="piano-oct-down">Oct −</button>
+      <button type="button" class="btn btn-ghost" data-act="piano-oct-up">Oct +</button>
+    </div>
+    <div class="piano">
+      ${notes
+        .map((n) => {
+          const pc = n % 12;
+          const black = ![0, 2, 4, 5, 7, 9, 11].includes(pc);
+          return `<button type="button" class="piano-key ${black ? "is-black" : "is-white"}" data-note="${n}">${black ? "" : ["C", "D", "E", "F", "G", "A", "B"][whites.indexOf(pc)] ?? ""}</button>`;
+        })
+        .join("")}
+    </div>
+    <p class="kicker">Tap keys to play armed track instrument · records into selected clip when empty step available</p>
+  </section>`;
+}
+
+function renderPush(): string {
+  const pads = Array.from({ length: 64 }, (_, i) => {
+    const row = Math.floor(i / 8);
+    const col = i % 8;
+    const track = col % Math.max(1, project.tracks.length);
+    const scene = row % Math.max(1, project.scenes.length);
+    const clip = project.tracks[track]?.clips[scene];
+    return `<button type="button" class="push-pad ${clip?.playing ? "is-on" : ""}" style="--clip:${clip?.color ?? "#444"}" data-push="${track}:${scene}" title="${escapeAttr(clip?.name ?? "")}"></button>`;
+  }).join("");
+  return `<section class="panel">
+    <h2>Virtual Push</h2>
+    <p class="kicker">8×8 pads · row→scene · col→track</p>
+    <div class="push-grid">${pads}</div>
+  </section>`;
+}
+
+function renderDevices(): string {
+  const track = selected ? project.tracks[selected.track] : project.tracks[0];
+  if (!track) return `<section class="panel"><h2>Devices</h2><p class="status">No track</p></section>`;
+  const ti = selected?.track ?? 0;
+  return `<section class="panel">
+    <h2>Device rack · ${escapeAttr(track.name)}</h2>
+    <div class="editor-tools">
+      <label class="field"><span>Track</span>
+        <select data-act="dev-track">
+          ${project.tracks.map((t, i) => `<option value="${i}" ${i === ti ? "selected" : ""}>${escapeAttr(t.name)}</option>`).join("")}
+        </select>
+      </label>
+      <label class="field"><span>Instrument</span>
+        <select data-act="dev-inst">
+          ${INSTRUMENTS.map((i) => `<option value="${i.id}" ${track.instrument === i.id ? "selected" : ""}>${i.label}</option>`).join("")}
+        </select>
+      </label>
+      <label class="field"><span>Gain ${Math.round(track.fxGain * 100)}</span><input type="range" min="0" max="150" value="${Math.round(track.fxGain * 100)}" data-fx="gain" /></label>
+      <label class="field"><span>Delay ${Math.round(track.fxDelay * 100)}</span><input type="range" min="0" max="100" value="${Math.round(track.fxDelay * 100)}" data-fx="delay" /></label>
+      <label class="field"><span>Reverb ${Math.round(track.fxReverb * 100)}</span><input type="range" min="0" max="100" value="${Math.round(track.fxReverb * 100)}" data-fx="reverb" /></label>
+      <label class="field"><span>Pan ${Math.round(track.pan * 100)}</span><input type="range" min="-100" max="100" value="${Math.round(track.pan * 100)}" data-fx="pan" /></label>
+      <button type="button" class="btn ${track.armed ? "btn-primary" : "btn-ghost"}" data-act="toggle-arm">Arm for piano input</button>
     </div>
   </section>`;
 }
@@ -213,13 +388,13 @@ function renderLevels(): string {
         .map(
           (t, i) => `<div class="level-row">
           <div class="level-row-top">
-            <strong>${t.name}</strong>
+            <strong>${escapeAttr(t.name)}</strong>
             <div class="level-actions">
               <button type="button" class="chip ${t.muted ? "is-on" : ""}" data-mute="${i}">Mute</button>
               <button type="button" class="chip ${t.solo ? "is-on" : ""}" data-solo="${i}">Solo</button>
             </div>
           </div>
-          <input type="range" min="0" max="100" value="${Math.round(t.volume * 100)}" data-vol="${i}" aria-label="${t.name} volume" />
+          <input type="range" min="0" max="100" value="${Math.round(t.volume * 100)}" data-vol="${i}" aria-label="${escapeAttr(t.name)} volume" />
         </div>`,
         )
         .join("")}
@@ -227,12 +402,25 @@ function renderLevels(): string {
   </section>`;
 }
 
-function escapeAttr(s: string): string {
-  return s.replace(/"/g, "&quot;");
-}
-
-function closeMenu() {
-  menuOpen = false;
+function renderSettings(): string {
+  return `<section class="panel">
+    <h2>Settings</h2>
+    <div class="editor-tools">
+      <label class="field"><span>Launch quantize</span>
+        <select data-act="set-quantize">
+          ${(["none", "beat", "bar"] as const).map((q) => `<option value="${q}" ${settingsQuantize === q ? "selected" : ""}>${q}</option>`).join("")}
+        </select>
+      </label>
+      <label class="field"><span>Project name</span>
+        <input type="text" data-act="set-name" value="${escapeAttr(project.name)}" />
+      </label>
+      <div class="about-box">
+        <p class="kicker">About</p>
+        <p>Neon Signal Records mobile v0.3.0 — Session, Arrangement, Generate, Piano, Virtual Push, Device rack, Levels, Settings, JSON export, WAV bounce.</p>
+        <p class="kicker">Desktop-only still: FluidR3 SoundFont engine, hardware MIDI ports, Push midir, Ableton-style clip record from controllers.</p>
+      </div>
+    </div>
+  </section>`;
 }
 
 function bind() {
@@ -243,7 +431,6 @@ function bind() {
       render();
     });
   });
-
   root.querySelectorAll<HTMLElement>('[data-act="menu-close"]').forEach((el) => {
     el.addEventListener("click", async () => {
       await tap();
@@ -251,7 +438,6 @@ function bind() {
       render();
     });
   });
-
   root.querySelectorAll<HTMLElement>("[data-tab]").forEach((el) => {
     el.addEventListener("click", async () => {
       await tap();
@@ -268,12 +454,9 @@ function bind() {
         engine.stop();
         setStatus("Stopped.");
       } else {
-        // If nothing launched, launch scene 0
-        if (!project.tracks.some((t) => t.clips.some((c) => c.playing))) {
-          engine.launchScene(0);
-        }
+        if (!project.tracks.some((t) => t.clips.some((c) => c.playing))) engine.launchScene(0);
         await engine.play();
-        setStatus("Playing session…");
+        setStatus("Playing…");
       }
       render();
     } catch (e) {
@@ -293,10 +476,8 @@ function bind() {
     await tap();
     const si = selected?.scene ?? 0;
     engine.launchScene(si);
-    setStatus(`Launched scene: ${project.scenes[si]?.name ?? si}`);
-    if (!engine.isPlaying) {
-      await engine.play();
-    }
+    setStatus(`Launched: ${project.scenes[si]?.name ?? si}`);
+    if (!engine.isPlaying) await engine.play();
     render();
   });
 
@@ -317,7 +498,7 @@ function bind() {
         a.download = "neon-signal-bounce.wav";
         a.click();
         URL.revokeObjectURL(url);
-        setStatus("Bounce ready — WAV downloaded/shared.");
+        setStatus("Bounce ready.");
         render();
       } catch (e) {
         setStatus(e instanceof Error ? e.message : "Bounce failed", true);
@@ -327,13 +508,11 @@ function bind() {
   });
 
   root.querySelector<HTMLInputElement>('[data-act="tempo"]')?.addEventListener("input", (ev) => {
-    const v = Number((ev.target as HTMLInputElement).value);
-    project.tempoBpm = v;
+    project.tempoBpm = Number((ev.target as HTMLInputElement).value);
     engine.setProject(project);
     const label = root.querySelector("#tempo-val");
-    if (label) label.textContent = String(v);
+    if (label) label.textContent = String(project.tempoBpm);
   });
-
   root.querySelector<HTMLInputElement>('[data-act="master"]')?.addEventListener("input", (ev) => {
     project.masterVolume = Number((ev.target as HTMLInputElement).value) / 100;
     engine.setProject(project);
@@ -345,8 +524,8 @@ function bind() {
       const si = Number(el.getAttribute("data-launch-scene"));
       selected = { track: selected?.track ?? 0, scene: si };
       engine.launchScene(si);
-      setStatus(`Scene launched: ${project.scenes[si]?.name}`);
       if (!engine.isPlaying) await engine.play();
+      setStatus(`Scene: ${project.scenes[si]?.name}`);
       render();
     });
   });
@@ -362,30 +541,42 @@ function bind() {
     });
   });
 
+  root.querySelectorAll<HTMLElement>("[data-arr]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      const i = Number(el.getAttribute("data-arr"));
+      const region = project.arrangement[i];
+      if (!region) return;
+      selected = { track: selected?.track ?? 0, scene: region.sceneIndex };
+      engine.launchScene(region.sceneIndex);
+      if (!engine.isPlaying) await engine.play();
+      setStatus(`Arrangement → ${project.scenes[region.sceneIndex]?.name}`);
+      render();
+    });
+  });
+
   root.querySelectorAll<HTMLElement>('[data-act="add-track"]').forEach((el) => {
     el.addEventListener("click", async () => {
       await tap();
       addTrack(project, `Track ${project.tracks.length + 1}`, "sine");
       engine.setProject(project);
-      setStatus("Track added.");
       closeMenu();
       tab = "session";
+      setStatus("Track added.");
       render();
     });
   });
-
   root.querySelectorAll<HTMLElement>('[data-act="add-scene"]').forEach((el) => {
     el.addEventListener("click", async () => {
       await tap();
       addScene(project, `Scene ${project.scenes.length + 1}`);
       engine.setProject(project);
-      setStatus("Scene added.");
       closeMenu();
       tab = "session";
+      setStatus("Scene added.");
       render();
     });
   });
-
   root.querySelectorAll<HTMLElement>('[data-act="reset-demo"]').forEach((el) => {
     el.addEventListener("click", async () => {
       await tap();
@@ -393,20 +584,57 @@ function bind() {
       project = createDemoProject();
       engine.setProject(project);
       selected = { track: 0, scene: 0 };
-      setStatus("Demo project restored.");
       closeMenu();
       tab = "session";
+      setStatus("Demo restored.");
       render();
     });
+  });
+
+  root.querySelectorAll<HTMLElement>('[data-act="export-json"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      const blob = new Blob([exportProjectJson(project)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${project.name.replace(/\s+/g, "-").toLowerCase()}.nsr.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      closeMenu();
+      setStatus("Project JSON exported.");
+      render();
+    });
+  });
+  root.querySelectorAll<HTMLElement>('[data-act="import-json"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      root.querySelector<HTMLInputElement>('[data-act="import-file"]')?.click();
+    });
+  });
+  root.querySelector<HTMLInputElement>('[data-act="import-file"]')?.addEventListener("change", async (ev) => {
+    const file = (ev.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      project = importProjectJson(text);
+      engine.setProject(project);
+      selected = { track: 0, scene: 0 };
+      closeMenu();
+      setStatus(`Imported ${project.name}`);
+      render();
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : "Import failed", true);
+      render();
+    }
   });
 
   root.querySelectorAll<HTMLElement>("[data-step]").forEach((el) => {
     el.addEventListener("click", async () => {
       await tap();
       const clip = selectedClip();
-      if (!clip || !selected) return;
+      if (!clip) return;
       const i = Number(el.getAttribute("data-step"));
-      // Prefer mono notes editor; clear poly when editing
       if (clip.poly.length) {
         clip.notes = clip.poly.map((p) => p[0] ?? 0);
         clip.poly = [];
@@ -417,7 +645,6 @@ function bind() {
       const idx = scale.indexOf(cur);
       clip.notes[i] = scale[(idx + 1) % scale.length] ?? 0;
       clip.kind = clip.notes.some((n) => n > 0) ? "midi" : "empty";
-      if (clip.kind === "midi" && clip.name === "Empty") clip.name = "Clip";
       render();
     });
   });
@@ -426,7 +653,6 @@ function bind() {
     const clip = selectedClip();
     if (clip) clip.name = (ev.target as HTMLInputElement).value || clip.name;
   });
-
   root.querySelector<HTMLSelectElement>('[data-act="clip-inst"]')?.addEventListener("change", (ev) => {
     const clip = selectedClip();
     const track = selected ? project.tracks[selected.track] : null;
@@ -434,7 +660,14 @@ function bind() {
     if (clip) clip.instrument = val;
     if (track) track.instrument = val;
   });
-
+  root.querySelector<HTMLSelectElement>('[data-act="clip-follow"]')?.addEventListener("change", (ev) => {
+    const clip = selectedClip();
+    if (clip) clip.followAction = (ev.target as HTMLSelectElement).value as FollowAction;
+  });
+  root.querySelector<HTMLInputElement>('[data-act="clip-swing"]')?.addEventListener("input", (ev) => {
+    const clip = selectedClip();
+    if (clip) clip.swing = Number((ev.target as HTMLInputElement).value);
+  });
   root.querySelector<HTMLElement>('[data-act="clear-clip"]')?.addEventListener("click", async () => {
     await tap();
     const clip = selectedClip();
@@ -446,13 +679,118 @@ function bind() {
     clip.playing = false;
     render();
   });
-
   root.querySelector<HTMLElement>('[data-act="launch-selected"]')?.addEventListener("click", async () => {
     await tap();
     if (!selected) return;
     engine.launchClip(selected.track, selected.scene);
     if (!engine.isPlaying) await engine.play();
     setStatus("Clip launched.");
+    render();
+  });
+
+  root.querySelector<HTMLSelectElement>('[data-act="gen-preset"]')?.addEventListener("change", (ev) => {
+    genPreset = (ev.target as HTMLSelectElement).value;
+  });
+  root.querySelector<HTMLSelectElement>('[data-act="gen-scale"]')?.addEventListener("change", (ev) => {
+    genScale = (ev.target as HTMLSelectElement).value as ScaleKind;
+  });
+  root.querySelector<HTMLInputElement>('[data-act="gen-key"]')?.addEventListener("input", (ev) => {
+    genKey = Number((ev.target as HTMLInputElement).value);
+    render();
+  });
+  root.querySelector<HTMLElement>('[data-act="gen-apply-preset"]')?.addEventListener("click", async () => {
+    await tap();
+    applyPreset(project, genPreset);
+    engine.setProject(project);
+    selected = { track: 0, scene: 0 };
+    setStatus(`Applied preset ${genPreset}`);
+    tab = "session";
+    render();
+  });
+  root.querySelector<HTMLElement>('[data-act="gen-random"]')?.addEventListener("click", async () => {
+    await tap();
+    applyRandomInKey(project, genKey, genScale, 4);
+    engine.setProject(project);
+    selected = { track: 0, scene: 0 };
+    setStatus("Random band generated");
+    tab = "session";
+    render();
+  });
+
+  root.querySelector<HTMLElement>('[data-act="piano-oct-down"]')?.addEventListener("click", async () => {
+    await tap();
+    pianoOctave = Math.max(1, pianoOctave - 1);
+    render();
+  });
+  root.querySelector<HTMLElement>('[data-act="piano-oct-up"]')?.addEventListener("click", async () => {
+    await tap();
+    pianoOctave = Math.min(6, pianoOctave + 1);
+    render();
+  });
+  root.querySelectorAll<HTMLElement>("[data-note]").forEach((el) => {
+    el.addEventListener("pointerdown", async () => {
+      await tap();
+      const note = Number(el.getAttribute("data-note"));
+      const armed = project.tracks.find((t) => t.armed) ?? project.tracks[selected?.track ?? 0];
+      if (!armed) return;
+      await engine.ensure();
+      engine.playLiveNote(armed.instrument, note, armed.volume * armed.fxGain);
+      const clip = selectedClip();
+      if (clip && selected) {
+        if (clip.poly.length) {
+          clip.notes = clip.poly.map((p) => p[0] ?? 0);
+          clip.poly = [];
+        }
+        while (clip.notes.length < 8) clip.notes.push(0);
+        const empty = clip.notes.findIndex((n) => n === 0);
+        if (empty >= 0) {
+          clip.notes[empty] = note;
+          clip.kind = "midi";
+          if (clip.name === "Empty") clip.name = "Clip";
+        }
+      }
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-push]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      const [ti, si] = (el.getAttribute("data-push") ?? "0:0").split(":").map(Number);
+      selected = { track: ti, scene: si };
+      engine.launchClip(ti, si);
+      if (!engine.isPlaying) await engine.play();
+      render();
+    });
+  });
+
+  root.querySelector<HTMLSelectElement>('[data-act="dev-track"]')?.addEventListener("change", (ev) => {
+    const ti = Number((ev.target as HTMLSelectElement).value);
+    selected = { track: ti, scene: selected?.scene ?? 0 };
+    render();
+  });
+  root.querySelector<HTMLSelectElement>('[data-act="dev-inst"]')?.addEventListener("change", (ev) => {
+    const track = selected ? project.tracks[selected.track] : project.tracks[0];
+    if (track) track.instrument = (ev.target as HTMLSelectElement).value as InstrumentKind;
+  });
+  root.querySelectorAll<HTMLInputElement>("[data-fx]").forEach((el) => {
+    el.addEventListener("input", () => {
+      const track = selected ? project.tracks[selected.track] : project.tracks[0];
+      if (!track) return;
+      const kind = el.getAttribute("data-fx");
+      const v = Number(el.value);
+      if (kind === "gain") track.fxGain = v / 100;
+      if (kind === "delay") track.fxDelay = v / 100;
+      if (kind === "reverb") track.fxReverb = v / 100;
+      if (kind === "pan") track.pan = v / 100;
+      engine.setProject(project);
+    });
+  });
+  root.querySelector<HTMLElement>('[data-act="toggle-arm"]')?.addEventListener("click", async () => {
+    await tap();
+    const ti = selected?.track ?? 0;
+    project.tracks.forEach((t, i) => {
+      t.armed = i === ti ? !t.armed : false;
+    });
     render();
   });
 
@@ -464,7 +802,6 @@ function bind() {
       engine.setProject(project);
     });
   });
-
   root.querySelectorAll<HTMLElement>("[data-mute]").forEach((el) => {
     el.addEventListener("click", async () => {
       await tap();
@@ -474,7 +811,6 @@ function bind() {
       render();
     });
   });
-
   root.querySelectorAll<HTMLElement>("[data-solo]").forEach((el) => {
     el.addEventListener("click", async () => {
       await tap();
@@ -484,15 +820,46 @@ function bind() {
       render();
     });
   });
+
+  root.querySelector<HTMLElement>('[data-act="arr-add"]')?.addEventListener("click", async () => {
+    await tap();
+    const last = project.arrangement[project.arrangement.length - 1];
+    const sceneIndex = selected?.scene ?? 0;
+    project.arrangement.push({
+      id: `arr-${Date.now()}`,
+      sceneIndex,
+      startBar: last ? last.startBar + last.lengthBars : 0,
+      lengthBars: 2,
+    });
+    render();
+  });
+  root.querySelector<HTMLElement>('[data-act="arr-rebuild"]')?.addEventListener("click", async () => {
+    await tap();
+    project.arrangement = project.scenes.map((_, i) => ({
+      id: `arr-${i}-${Date.now()}`,
+      sceneIndex: i,
+      startBar: i * 2,
+      lengthBars: 2,
+    }));
+    setStatus("Arrangement rebuilt from scenes.");
+    render();
+  });
+
+  root.querySelector<HTMLSelectElement>('[data-act="set-quantize"]')?.addEventListener("change", (ev) => {
+    project.launchQuantize = (ev.target as HTMLSelectElement).value as Project["launchQuantize"];
+  });
+  root.querySelector<HTMLInputElement>('[data-act="set-name"]')?.addEventListener("change", (ev) => {
+    project.name = (ev.target as HTMLInputElement).value || project.name;
+  });
 }
 
 engine.setOnStep((step) => {
   currentStep = step;
-  // Light update of step highlight without full re-render when on editor
   if (tab === "editor") {
     root.querySelectorAll<HTMLElement>("[data-step]").forEach((el) => {
       const i = Number(el.getAttribute("data-step"));
-      el.classList.toggle("is-now", step % 8 === i);
+      const count = root.querySelectorAll("[data-step]").length || 8;
+      el.classList.toggle("is-now", step % count === i);
     });
   }
 });

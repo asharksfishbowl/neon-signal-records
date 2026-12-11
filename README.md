@@ -91,12 +91,12 @@ https://github.com/asharksfishbowl/neon-signal-records/releases
 ./scripts/package-linux.sh          # → dist/NeonSignalRecords-*-linux-x86_64.tar.gz
 .\scripts\package-windows.ps1       # → dist/NeonSignalRecords-*-windows-x64.zip
 
-# Mobile (standalone player)
+# Mobile DAW (Session / Arrangement / Generate / Piano / Push / Devices / Levels)
 ./scripts/package-android.sh        # → dist/NeonSignalRecords-*-android.apk
 ./scripts/package-ios.sh            # → dist/NeonSignalRecords-*-ios.zip (Xcode on macOS)
 ```
 
-See [`mobile/README.md`](mobile/README.md) for the Capacitor player.
+See [`mobile/README.md`](mobile/README.md) for the Capacitor mobile DAW.
 
 FluidR3 (~148 MB) is downloaded into `assets/soundfonts/` during desktop packaging if missing.
 Packaged desktop apps resolve assets from the bundle (or `NSR_ASSETS_DIR`). macOS desktop

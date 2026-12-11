@@ -100,11 +100,43 @@ export class MobileEngine {
       if (!clip) continue;
       const len = Math.max(1, Math.floor(clip.lengthBeats * 4)); // steps at 16th
       const local = ((globalStep % len) + len) % len;
+      // Swing: delay odd 16ths
+      let when = time;
+      if (clip.swing > 0 && local % 2 === 1) {
+        const secondsPerBeat = 60 / this.project.tempoBpm;
+        when += (clip.swing / 100) * secondsPerBeat * 0.125;
+      }
       const hits = this.hitsForStep(clip, local);
+      const vol = track.volume * (track.fxGain ?? 1);
       for (const note of hits) {
-        if (note > 0) this.playNote(track.instrument, note, time, track.volume);
+        if (note > 0) this.playNote(track.instrument, note, when, vol, track.pan, track.fxDelay, track.fxReverb);
+      }
+      // Follow action at end of clip loop
+      if (local === len - 1 && clip.followAction !== "none") {
+        this.applyFollow(track, clip);
       }
     }
+  }
+
+  private applyFollow(track: Track, clip: Clip) {
+    const idx = track.clips.indexOf(clip);
+    if (idx < 0) return;
+    if (clip.followAction === "stop") {
+      clip.playing = false;
+      return;
+    }
+    let next = idx;
+    if (clip.followAction === "next") next = (idx + 1) % track.clips.length;
+    if (clip.followAction === "prev") next = (idx - 1 + track.clips.length) % track.clips.length;
+    for (const c of track.clips) c.playing = false;
+    const n = track.clips[next];
+    if (n && n.kind === "midi") n.playing = true;
+  }
+
+  /** Immediate one-shot for piano / live input. */
+  playLiveNote(kind: InstrumentKind, note: number, gain = 0.7) {
+    if (!this.ctx || !this.master) return;
+    this.playNote(kind, note, this.ctx.currentTime, gain, 0, 0, 0);
   }
 
   private hitsForStep(clip: Clip, step: number): number[] {
@@ -117,16 +149,26 @@ export class MobileEngine {
     return n ? [n] : [];
   }
 
-  private playNote(kind: InstrumentKind, note: number, time: number, trackVol: number) {
+  private playNote(
+    kind: InstrumentKind,
+    note: number,
+    time: number,
+    trackVol: number,
+    pan = 0,
+    delayAmt = 0,
+    reverbAmt = 0,
+  ) {
     if (!this.ctx || !this.master) return;
     const gain = trackVol * this.project.masterVolume;
     if (kind === "kit") {
-      this.playDrum(note, time, gain);
+      this.playDrum(note, time, gain, pan);
       return;
     }
     const freq = midiToHz(note);
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
+    const panner = this.ctx.createStereoPanner();
+    panner.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), time);
     osc.type = this.waveFor(kind);
     osc.frequency.setValueAtTime(freq, time);
     const dur = kind === "pad" ? 0.9 : kind === "bass" ? 0.28 : kind === "bell" ? 0.35 : 0.22;
@@ -142,7 +184,30 @@ export class MobileEngine {
     } else {
       osc.connect(g);
     }
-    g.connect(this.master);
+    g.connect(panner);
+    panner.connect(this.master);
+    if (delayAmt > 0.02) {
+      const delay = this.ctx.createDelay(0.5);
+      const dg = this.ctx.createGain();
+      delay.delayTime.value = 0.22;
+      dg.gain.value = Math.min(0.55, delayAmt * 0.45);
+      panner.connect(delay);
+      delay.connect(dg);
+      dg.connect(this.master);
+    }
+    if (reverbAmt > 0.02) {
+      // Lightweight "reverb": short feedback delay chain
+      const d1 = this.ctx.createDelay(0.4);
+      const d2 = this.ctx.createDelay(0.4);
+      const rg = this.ctx.createGain();
+      d1.delayTime.value = 0.08;
+      d2.delayTime.value = 0.13;
+      rg.gain.value = Math.min(0.4, reverbAmt * 0.35);
+      panner.connect(d1);
+      d1.connect(d2);
+      d2.connect(rg);
+      rg.connect(this.master);
+    }
     osc.start(time);
     osc.stop(time + dur + 0.05);
   }
@@ -163,8 +228,11 @@ export class MobileEngine {
     }
   }
 
-  private playDrum(note: number, time: number, gain: number) {
+  private playDrum(note: number, time: number, gain: number, pan = 0) {
     if (!this.ctx || !this.master) return;
+    const panner = this.ctx.createStereoPanner();
+    panner.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), time);
+    panner.connect(this.master);
     // GM-ish: 36 kick, 38 snare, 42 closed hat, 46 open hat, 49 crash, 45 low tom
     if (note === 36) {
       const osc = this.ctx.createOscillator();
@@ -175,7 +243,7 @@ export class MobileEngine {
       g.gain.setValueAtTime(gain * 0.9, time);
       g.gain.exponentialRampToValueAtTime(0.0001, time + 0.2);
       osc.connect(g);
-      g.connect(this.master);
+      g.connect(panner);
       osc.start(time);
       osc.stop(time + 0.22);
     } else if (note === 38 || note === 40) {
@@ -193,7 +261,7 @@ export class MobileEngine {
       g.gain.exponentialRampToValueAtTime(0.0001, time + 0.12);
       src.connect(filter);
       filter.connect(g);
-      g.connect(this.master);
+      g.connect(panner);
       src.start(time);
       src.stop(time + 0.12);
     } else if (note === 42 || note === 44 || note === 46) {
@@ -211,7 +279,7 @@ export class MobileEngine {
       g.gain.exponentialRampToValueAtTime(0.0001, time + (note === 46 ? 0.25 : 0.05));
       src.connect(filter);
       filter.connect(g);
-      g.connect(this.master);
+      g.connect(panner);
       src.start(time);
       src.stop(time + (note === 46 ? 0.25 : 0.05));
     } else if (note === 49 || note === 51) {
@@ -222,7 +290,7 @@ export class MobileEngine {
       g.gain.setValueAtTime(gain * 0.3, time);
       g.gain.exponentialRampToValueAtTime(0.0001, time + 0.8);
       osc.connect(g);
-      g.connect(this.master);
+      g.connect(panner);
       osc.start(time);
       osc.stop(time + 0.85);
     } else {
@@ -235,7 +303,7 @@ export class MobileEngine {
       g.gain.setValueAtTime(gain * 0.45, time);
       g.gain.exponentialRampToValueAtTime(0.0001, time + 0.18);
       osc.connect(g);
-      g.connect(this.master);
+      g.connect(panner);
       osc.start(time);
       osc.stop(time + 0.2);
     }
