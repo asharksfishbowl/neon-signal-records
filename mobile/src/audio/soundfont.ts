@@ -4,6 +4,7 @@
  */
 
 import { Synthesizer, waitForReady } from "js-synthesizer";
+import type { ISequencer } from "js-synthesizer";
 import type { InstrumentKind } from "../project";
 
 /** Packaged with the app (desktop does the same). Remote is last-resort only. */
@@ -39,11 +40,47 @@ export const GM_PROGRAM: Record<InstrumentKind, number> = {
 
 let synth: Synthesizer | null = null;
 let node: AudioNode | null = null;
+/** FluidSynth MIDI sequencer — sample-accurate vs setTimeout (fixes off-beat drums). */
+let sequencer: ISequencer | null = null;
+let seqClientId = -1;
 let loading: Promise<boolean> | null = null;
 let ready = false;
 let status = "Loading real instruments…";
 let scriptLoaded = false;
 let userDisabled = false;
+
+/** Fallback queue drained against AudioContext clock (sub-5ms). */
+type QueuedEv = { when: number; run: () => void };
+const audioQueue: QueuedEv[] = [];
+let queueRaf = 0;
+let queueCtx: AudioContext | null = null;
+
+function drainAudioQueue() {
+  queueRaf = 0;
+  if (!queueCtx) return;
+  const now = queueCtx.currentTime;
+  // Fire anything due within 4ms — keeps drums on the grid.
+  while (audioQueue.length && audioQueue[0]!.when <= now + 0.004) {
+    const ev = audioQueue.shift()!;
+    try {
+      ev.run();
+    } catch {
+      /* */
+    }
+  }
+  if (audioQueue.length) {
+    queueRaf = window.setTimeout(drainAudioQueue, 4);
+  }
+}
+
+function enqueueAudio(ctx: AudioContext, when: number, run: () => void) {
+  queueCtx = ctx;
+  const item = { when, run };
+  let i = audioQueue.findIndex((e) => e.when > when);
+  if (i < 0) audioQueue.push(item);
+  else audioQueue.splice(i, 0, item);
+  if (!queueRaf) queueRaf = window.setTimeout(drainAudioQueue, 4);
+}
 
 try {
   userDisabled = localStorage.getItem(PREF_KEY) === "off";
@@ -223,6 +260,16 @@ export async function enableSoundfont(
       s.midiSetChannelType(9, true);
       synth = s;
       node = audioNode;
+      // Sample-accurate MIDI scheduling (desktop FluidSynth path).
+      try {
+        const seq = await Synthesizer.createSequencer();
+        seqClientId = await seq.registerSynthesizer(s);
+        seq.setTimeScale(1000); // 1 tick = 1 ms
+        sequencer = seq;
+      } catch {
+        sequencer = null;
+        seqClientId = -1;
+      }
       ready = true;
       setSoundfontPreferred(true);
       status = "Real instruments · FluidR3 GM (desktop voices)";
@@ -266,6 +313,19 @@ export function disableSoundfont() {
     synth?.midiAllSoundsOff();
   } catch {
     /* */
+  }
+  try {
+    sequencer?.removeAllEvents();
+    sequencer?.close();
+  } catch {
+    /* */
+  }
+  sequencer = null;
+  seqClientId = -1;
+  audioQueue.length = 0;
+  if (queueRaf) {
+    window.clearTimeout(queueRaf);
+    queueRaf = 0;
   }
   try {
     node?.disconnect();
@@ -337,7 +397,11 @@ export function sfNoteOff(kind: InstrumentKind, note: number) {
   synth.midiNoteOff(ch, note);
 }
 
-/** Schedule a note relative to AudioContext time (best-effort via timers). */
+/**
+ * Schedule a note relative to AudioContext time.
+ * Prefers FluidSynth sequencer (sample-accurate); falls back to a clock-drained queue.
+ * Avoids setTimeout(delay) which made kits feel off-beat / video-gamey.
+ */
 export function sfPlayAt(
   ctx: AudioContext,
   kind: InstrumentKind,
@@ -348,18 +412,50 @@ export function sfPlayAt(
 ) {
   if (!synth || !ready) return false;
   const ch = channelFor(kind);
-  const delayMs = Math.max(0, (when - ctx.currentTime) * 1000);
-  window.setTimeout(() => {
-    if (!sfNoteOn(kind, note, velocity)) return;
-    const offMs = Math.max(50, durSec * 1000);
+  const vel = Math.max(1, Math.min(127, velocity));
+  const durMs = Math.max(40, durSec * 1000);
+  const delaySec = Math.max(0, when - ctx.currentTime);
+
+  // Program change immediately so the scheduled note uses the right patch.
+  if (kind !== "kit" && kind !== "hit") {
+    try {
+      synth.midiProgramChange(ch, GM_PROGRAM[kind] ?? 0);
+    } catch {
+      /* */
+    }
+  }
+
+  if (sequencer) {
+    try {
+      const tick = Math.max(0, Math.round(delaySec * 1000));
+      // Combined note event with duration — fires inside FluidSynth render.
+      sequencer.sendEventAt(
+        { type: "note", channel: ch, key: note, vel, duration: Math.round(durMs) },
+        tick,
+        false,
+      );
+      return true;
+    } catch {
+      /* fall through to queue */
+    }
+  }
+
+  // Clock-aligned queue (much tighter than setTimeout(delayMs)).
+  enqueueAudio(ctx, when, () => {
+    if (!synth || !ready) return;
     clearPendingOff(ch, note);
-    const tid = window.setTimeout(() => {
-      pendingOff.delete(noteKey(ch, note));
+    try {
+      synth.midiNoteOff(ch, note);
+    } catch {
+      /* */
+    }
+    synth.midiNoteOn(ch, note, vel);
+    const offAt = when + durSec;
+    enqueueAudio(ctx, offAt, () => {
       if (!synth || !ready) return;
       synth.midiNoteOff(ch, note);
-    }, offMs);
-    pendingOff.set(noteKey(ch, note), tid);
-  }, delayMs);
+    });
+  });
   return true;
 }
 

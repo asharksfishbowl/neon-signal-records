@@ -161,17 +161,20 @@ export class MobileEngine {
       if (!clip) continue;
       const len = Math.max(1, Math.floor(clip.lengthBeats * 4)); // steps at 16th
       const local = ((globalStep % len) + len) % len;
-      // MPC swing: unit 1 = 16ths, unit 2 = 8ths (desktop swing_unit)
+      // Desktop sequencer swing: 50 = straight; >50 delays the 2nd half of each pair.
+      // unit 1 = 16th pairs, unit 2 = 8th pairs (swing_unit).
       let when = time;
-      const swingPct = clip.swing ?? 0;
-      const swingUnit = clip.swingUnit ?? 1;
+      const swingPct = clip.swing ?? 50;
+      const swingUnit = Math.max(1, clip.swingUnit ?? 1);
       if (swingPct > 50) {
         const secondsPerBeat = 60 / this.project.tempoBpm;
-        const pair = swingUnit === 2 ? 4 : 2; // steps in a swung pair
-        if (local % pair === pair / 2) {
-          const pairDur = secondsPerBeat * (swingUnit === 2 ? 0.5 : 0.25);
-          const delay = ((swingPct - 50) / 50) * (pairDur * 0.5);
-          when += delay;
+        const u = swingUnit; // steps per swing unit
+        const pair = 2 * u;
+        const within = local % pair;
+        if (within >= u) {
+          const pairDur = secondsPerBeat * (u === 2 ? 0.5 : 0.25);
+          const sw = Math.min(0.75, Math.max(0.5, swingPct / 100));
+          when += (sw - 0.5) * pairDur;
         }
       }
       const hits = this.hitsForStep(clip, local);

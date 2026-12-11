@@ -22,6 +22,7 @@ import {
   swingFor,
   type MelodyShape,
 } from "./generateVoicing";
+import { drumLevelForEnergy, renderDrums } from "./generateGrooves";
 
 export type ScaleKind =
   | "naturalMinor"
@@ -540,117 +541,6 @@ function arpNotes(chord: number[], pattern: ArpPattern, steps: number, rand: () 
   });
 }
 
-function drumFamily(family: GrooveFamily): GrooveFamily {
-  if (family === "trance") return "techno";
-  if (family === "metal") return "rock";
-  if (family === "ska") return "rock";
-  if (family === "blues") return "jazz";
-  if (family === "bossa" || family === "cumbia") return "clave";
-  if (family === "afrobeat" || family === "highlife") return "clave";
-  if (family === "maqsum" || family === "bhangra" || family === "aksak7" || family === "taiko" || family === "powwow")
-    return "triplet";
-  if (family === "polka" || family === "country") return "march";
-  return family;
-}
-
-function drumPattern(family: GrooveFamily, steps: number, sceneIdx: number): number[][] {
-  const kick = 36;
-  const snare = 38;
-  const hat = 42;
-  const open = 46;
-  const crash = 49;
-  const empty = (): number[][] => Array.from({ length: steps }, () => []);
-  const grid = empty();
-  const fam = drumFamily(family);
-
-  const set = (i: number, notes: number[]) => {
-    grid[i % steps] = notes;
-  };
-
-  if (fam === "fourOnFloor" || fam === "disco" || fam === "techno") {
-    for (let i = 0; i < steps; i++) {
-      const hits: number[] = [];
-      if (i % 4 === 0) hits.push(kick);
-      if (i % 2 === 1) hits.push(hat);
-      if (i % 8 === 4) hits.push(snare);
-      if (fam === "disco" && i % 8 === 0) hits.push(open);
-      grid[i] = hits;
-    }
-  } else if (fam === "boomBap") {
-    for (let i = 0; i < steps; i++) {
-      const hits: number[] = [];
-      if (i === 0 || i === 9) hits.push(kick);
-      if (i === 4 || i === 12) hits.push(snare);
-      if (i % 2 === 0) hits.push(hat);
-      grid[i] = hits;
-    }
-  } else if (fam === "trap") {
-    for (let i = 0; i < steps; i++) {
-      const hits: number[] = [];
-      if (i === 0 || i === 7 || i === 10) hits.push(kick);
-      if (i === 4 || i === 12) hits.push(snare);
-      if (i % 2 === 0) hits.push(hat);
-      grid[i] = hits;
-    }
-  } else if (fam === "rock" || fam === "march") {
-    for (let i = 0; i < steps; i++) {
-      const hits: number[] = [];
-      if (i % 8 === 0 || i % 8 === 3) hits.push(kick);
-      if (i % 8 === 4) hits.push(snare);
-      if (i % 2 === 0) hits.push(hat);
-      if (sceneIdx === 0 && i === 0) hits.push(crash);
-      grid[i] = hits;
-    }
-  } else if (fam === "oneDrop") {
-    for (let i = 0; i < steps; i++) {
-      const hits: number[] = [];
-      if (i === 4 || i === 12) hits.push(kick, snare);
-      if (i % 2 === 1) hits.push(hat);
-      grid[i] = hits;
-    }
-  } else if (fam === "clave" || fam === "samba") {
-    const clave = sceneIdx % 2 === 0 ? [0, 3, 6, 10, 12] : [2, 4, 7, 10, 13];
-    for (let i = 0; i < steps; i++) {
-      const hits: number[] = [];
-      if (clave.includes(i % 16)) hits.push(kick);
-      if (i % 2 === 0) hits.push(hat);
-      if (i % 8 === 4) hits.push(snare);
-      grid[i] = hits;
-    }
-  } else if (fam === "breakbeat") {
-    for (let i = 0; i < steps; i++) {
-      const hits: number[] = [];
-      if ([0, 3, 6, 10].includes(i % 16)) hits.push(kick);
-      if ([4, 11, 13].includes(i % 16)) hits.push(snare);
-      if (i % 2 === 0) hits.push(hat);
-      grid[i] = hits;
-    }
-  } else if (fam === "funk" || fam === "jazz") {
-    for (let i = 0; i < steps; i++) {
-      const hits: number[] = [];
-      if (i === 0 || i === 10) hits.push(kick);
-      if (i === 4 || i === 12) hits.push(snare);
-      if (i % 2 === 1) hits.push(hat);
-      if (fam === "jazz" && i % 8 === 7) hits.push(open);
-      grid[i] = hits;
-    }
-  } else if (fam === "waltz" || fam === "triplet") {
-    for (let i = 0; i < steps; i++) {
-      const hits: number[] = [];
-      if (i % 6 === 0) hits.push(kick);
-      if (i % 6 === 3) hits.push(snare);
-      if (i % 2 === 0) hits.push(hat);
-      grid[i] = hits;
-    }
-  } else {
-    for (let i = 0; i < steps; i++) {
-      if (i % 8 === 0) set(i, [kick]);
-      else if (i % 4 === 2) set(i, [hat]);
-    }
-  }
-  return grid;
-}
-
 function ensureScenes(project: Project, count: number, names: string[]) {
   while (project.scenes.length < count) {
     const i = project.scenes.length;
@@ -719,12 +609,13 @@ export function roleInstrument(role: TrackRole, genre: Genre, styleLabel = ""): 
     default:
       switch (genre) {
         case "edm":
-        case "synthwave":
           return "lead";
+        case "synthwave":
+          // Warm pad lead reads less video-game than raw saw.
+          return "pad";
         case "trap":
-          return "bell";
         case "hiphop":
-          return "bell";
+          return "epiano";
         case "jazz":
           return "reed";
         case "blues":
@@ -741,7 +632,7 @@ export function roleInstrument(role: TrackRole, genre: Genre, styleLabel = ""): 
         case "bossa":
           return "flute";
         case "afro":
-          return "perc";
+          return "reed";
         case "ambient":
           return "strings";
         case "country":
@@ -812,28 +703,33 @@ function fillRoleFromTheory(
   const lengthBeats = bars * 4;
 
   if (role === "drums") {
-    const poly: number[][] = [];
-    const velocities: number[] = [];
-    const holds: number[] = [];
-    for (let b = 0; b < bars; b++) {
-      const bar = drumPattern(style.family, STEPS_PER_BAR, sceneIdx + b);
-      for (let s = 0; s < STEPS_PER_BAR; s++) {
-        const hits = bar[s] ?? [];
-        poly.push(hits);
-        const strong = s % 4 === 0;
-        velocities.push(hits.length ? (strong ? 110 : s % 2 === 0 ? 84 : 62) : 0);
-        holds.push(1);
-      }
-    }
+    const level = drumLevelForEnergy(energy, genre);
+    const part = renderDrums(
+      style.family,
+      bars,
+      level,
+      energy >= 3 && sceneIdx === 0,
+      energy >= 3,
+      state.wildness,
+      theoryRng,
+    );
+    // Kits stay nearer to straight — heavy swing on 16th hats reads “off-beat / video game”.
+    // Blues/jazz/boom-bap still get pocket swing; four-on-floor stays almost straight.
+    const kitSwing =
+      style.family === "jazz" || style.family === "blues" || style.family === "boomBap"
+        ? swing
+        : style.family === "funk" || style.family === "oneDrop"
+          ? Math.min(swing, 56)
+          : Math.min(swing, 52);
     return {
       name: `${label} Kit`,
       notes: [36],
-      poly,
-      velocities,
-      holds,
+      poly: part.steps,
+      velocities: part.vels,
+      holds: part.holds,
       lengthBeats,
       instrument: isOrchestral(genre) ? "perc" : "kit",
-      swing,
+      swing: kitSwing,
       swingUnit,
     };
   }
@@ -1112,16 +1008,7 @@ export function applyGenerateSong(project: Project, state: GenerateState) {
         (s.seed ^ (ti + 3) * 0x85ebca6b ^ i * 9176) >>> 0,
       );
     });
-    // Soften intro/outro drums to hats only
-    scenes.forEach((clip, i) => {
-      if (role === "drums" && sections[i]!.energy <= 1) {
-        clip.poly = clip.poly.map((hits, step) => {
-          if (step % 8 === 0) return [42];
-          if (step % 2 === 0) return [42];
-          return [];
-        });
-      }
-    });
+    // Intro/outro energy 1 → renderDrums Light (hats + downbeat kick) — no extra mangling.
     writeTrackScenes(track, scenes);
   });
 

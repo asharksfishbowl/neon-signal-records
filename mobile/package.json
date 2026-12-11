@@ -1,6 +1,6 @@
 {
   "name": "neon-signal-mobile",
-  "version": "0.3.9",
+  "version": "0.3.10",
   "private": true,
   "type": "module",
   "description": "Neon Signal Records mobile DAW — session, arrangement, generate (desktop voicing), Web MIDI, packaged FluidR3, piano, push, devices, levels",
