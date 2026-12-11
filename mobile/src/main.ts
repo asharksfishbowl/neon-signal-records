@@ -126,7 +126,7 @@ function render() {
         <button type="button" class="btn btn-ghost" data-act="menu-close">Close</button>
       </div>
       ${renderDrawerNav()}
-      <div class="drawer-section">
+      <div class="drawer-section project-actions">
         <h2>Project</h2>
         <button type="button" class="btn btn-ghost" data-act="add-track">Add track</button>
         <button type="button" class="btn btn-ghost" data-act="add-scene">Add scene</button>

@@ -199,6 +199,25 @@ body {
     var(--bg);
 }
 
+.drawer.drawer-full .drawer-nav {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.drawer.drawer-full .drawer-section:last-of-type .btn,
+.drawer.drawer-full > .drawer-section:nth-of-type(n + 4) {
+  /* project actions stay full-bleed list */
+}
+
+.drawer.drawer-full > .drawer-section.project-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.drawer.drawer-full > .drawer-section.project-actions h2 {
+  grid-column: 1 / -1;
+}
+
 .drawer.drawer-full.is-open {
   transform: translateY(0);
 }
