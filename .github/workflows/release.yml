@@ -7,20 +7,57 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to create/publish (e.g. v0.3.4)"
+        description: "Release tag to create/publish (e.g. v0.3.10)"
         required: true
-        default: "v0.3.4"
+        default: "v0.3.10"
 
 permissions:
   contents: write
 
 env:
   CARGO_TERM_COLOR: always
-  NSR_VERSION: "0.3.4"
 
 jobs:
+  version:
+    name: Resolve version (mac Info.plist)
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.tag.outputs.name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read product version from macOS Info.plist
+        id: v
+        run: |
+          V=$(python3 - <<'PY'
+          import re
+          text = open("packaging/macos/Info.plist", encoding="utf-8").read()
+          m = re.search(
+              r"CFBundleShortVersionString</key>\s*<string>([^<]+)</string>",
+              text,
+          )
+          if not m:
+              raise SystemExit("missing CFBundleShortVersionString")
+          print(m.group(1).strip())
+          PY
+          )
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "Product version: $V"
+
+      - name: Resolve tag
+        id: tag
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "name=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     name: ${{ matrix.name }}
+    needs: version
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -28,24 +65,27 @@ jobs:
         include:
           - name: macos
             os: macos-latest
-            artifact: NeonSignalRecords-0.3.4-macos.dmg
             kind: desktop
+            suffix: macos.dmg
           - name: windows
             os: windows-latest
-            artifact: NeonSignalRecords-0.3.4-windows-x64.zip
             kind: desktop
+            suffix: windows-x64.zip
           - name: linux
             os: ubuntu-latest
-            artifact: NeonSignalRecords-0.3.4-linux-x86_64.tar.gz
             kind: desktop
+            suffix: linux-x86_64.tar.gz
           - name: android
             os: ubuntu-latest
-            artifact: NeonSignalRecords-0.3.4-android.apk
             kind: android
+            suffix: android.apk
           - name: ios
             os: macos-latest
-            artifact: NeonSignalRecords-0.3.4-ios.zip
             kind: ios
+            suffix: ios.zip
+
+    env:
+      NSR_VERSION: ${{ needs.version.outputs.version }}
 
     steps:
       - name: Checkout
@@ -87,20 +127,19 @@ jobs:
         if: matrix.name == 'macos'
         run: |
           chmod +x scripts/package-macos.sh scripts/package-common.sh
-          NSR_VERSION=0.3.4 ./scripts/package-macos.sh
+          ./scripts/package-macos.sh
 
       - name: Package Windows zip
         if: matrix.name == 'windows'
         shell: pwsh
         run: |
-          $env:NSR_VERSION = "0.3.4"
           .\scripts\package-windows.ps1
 
       - name: Package Linux tarball
         if: matrix.name == 'linux'
         run: |
           chmod +x scripts/package-linux.sh scripts/package-common.sh
-          NSR_VERSION=0.3.4 ./scripts/package-linux.sh
+          ./scripts/package-linux.sh
 
       - name: Setup Node
         if: matrix.kind == 'android' || matrix.kind == 'ios'
@@ -129,7 +168,7 @@ jobs:
         run: |
           chmod +x scripts/package-android.sh scripts/package-common.sh
           echo "ANDROID_HOME=${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          NSR_VERSION=0.3.4 ./scripts/package-android.sh
+          ./scripts/package-android.sh
 
       - name: Setup CocoaPods
         if: matrix.kind == 'ios'
@@ -138,22 +177,22 @@ jobs:
           pod --version
 
       - name: Package iOS zip
-        if: matrix.kind == 'ios'
+        if: matrix.name == 'ios'
         run: |
           chmod +x scripts/package-ios.sh scripts/package-common.sh
-          NSR_VERSION=0.3.4 ./scripts/package-ios.sh
+          ./scripts/package-ios.sh
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
-          path: dist/${{ matrix.artifact }}
+          path: dist/NeonSignalRecords-${{ env.NSR_VERSION }}-${{ matrix.suffix }}
           if-no-files-found: error
 
   publish:
     name: Publish GitHub Release
-    needs: build
-    if: ${{ always() && !cancelled() && (needs.build.result == 'success' || needs.build.result == 'failure') }}
+    needs: [version, build]
+    if: ${{ always() && !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -172,20 +211,11 @@ jobs:
           ls -lah dist
           test -n "$(ls -A dist 2>/dev/null)" || { echo "no release assets produced"; exit 1; }
 
-      - name: Resolve tag
-        id: tag
-        run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            echo "name=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "name=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Create / update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.tag.outputs.name }}
-          name: Neon Signal Records ${{ steps.tag.outputs.name }}
+          tag_name: ${{ needs.version.outputs.tag }}
+          name: Neon Signal Records ${{ needs.version.outputs.tag }}
           draft: false
           generate_release_notes: true
           files: |
@@ -194,22 +224,24 @@ jobs:
             dist/*.tar.gz
             dist/*.apk
           body: |
-            **Neon Signal Records** builds for redistribution.
+            **Neon Signal Records ${{ needs.version.outputs.version }}** builds for redistribution.
+
+            Version comes from macOS `packaging/macos/Info.plist`.
 
             ### Desktop DAW
             | Platform | File |
             |----------|------|
-            | macOS | `NeonSignalRecords-0.3.4-macos.dmg` |
-            | Windows x64 | `NeonSignalRecords-0.3.4-windows-x64.zip` |
-            | Linux x86_64 | `NeonSignalRecords-0.3.4-linux-x86_64.tar.gz` |
+            | macOS | `NeonSignalRecords-${{ needs.version.outputs.version }}-macos.dmg` |
+            | Windows x64 | `NeonSignalRecords-${{ needs.version.outputs.version }}-windows-x64.zip` |
+            | Linux x86_64 | `NeonSignalRecords-${{ needs.version.outputs.version }}-linux-x86_64.tar.gz` |
 
             ### Mobile session DAW
             | Platform | File |
             |----------|------|
-            | Android | `NeonSignalRecords-0.3.4-android.apk` |
-            | iOS | `NeonSignalRecords-0.3.4-ios.zip` |
+            | Android | `NeonSignalRecords-${{ needs.version.outputs.version }}-android.apk` |
+            | iOS | `NeonSignalRecords-${{ needs.version.outputs.version }}-ios.zip` |
 
-            Mobile includes Session grid, transport, clip step editor, levels, and WAV bounce —
+            Mobile includes Session, Arrangement, Generate (Random band / Random song), Piano, Push, Devices, Levels —
             **no desktop install required**. Desktop still has SoundFont / hardware MIDI / Push.
             iOS zip is unsigned / Xcode-oriented until Apple signing is configured.
             Desktop packages bundle FluidR3 GM + FreePats bass samples.
