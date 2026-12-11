@@ -4,7 +4,9 @@ mod device_rack;
 mod dial;
 mod generate;
 mod generate_grooves;
+mod generate_song;
 mod generate_styles;
+mod generate_theory;
 mod icons;
 mod levels;
 mod midi_editor;
@@ -21,6 +23,7 @@ mod views;
 pub use arrangement::{draw_arrangement_view, ArrangementAction};
 // Browser panel removed — instruments assign from Device Rack; tracks from Session/Arrangement.
 pub use device_rack::draw_device_rack;
+pub use generate_song::apply_generate_song;
 pub use generate::{
     apply_generate, apply_generate_band, auto_role_for_track, draw_generate_view,
     draw_generate_window, GenerateAction, GenerateState,
@@ -33,7 +36,8 @@ pub use note_guide::draw_note_guide;
 pub use panel_chrome::collapsible_panel_header;
 pub use piano_overlay::{
     clamp_piano_low, clip_step_at, draw_piano_overlay, ensure_note_visible,
-    glow_from_clip_notes, note_glow_off, note_glow_on, tick_note_glow, PIANO_DEFAULT_LOW,
+    glow_from_clip_notes, next_from_clip_notes, note_glow_off, note_glow_on, tick_note_glow,
+    PianoGuide, PIANO_DEFAULT_LOW,
 };
 pub use push_pads::{draw_virtual_push, pad_glow_on, tick_pad_glow};
 pub use session::{draw_session_view, SessionAction, SessionLaunch};

@@ -45,10 +45,12 @@ impl TrackFxRack {
             self.bypassed.clear();
             self.loaded_names.clear();
             for slot in slots {
-                if self.host.load(&slot.name).is_ok() {
-                    self.bypassed.push(slot.bypassed);
-                    self.loaded_names.push(slot.name.clone());
+                // Unknown plugins become a 0 dB passthrough so slot indices stay aligned.
+                if self.host.load(&slot.name).is_err() {
+                    let _ = self.host.load("NSR Gain");
                 }
+                self.bypassed.push(slot.bypassed);
+                self.loaded_names.push(slot.name.clone());
             }
         } else {
             self.bypassed.clear();
@@ -64,6 +66,13 @@ impl TrackFxRack {
                 }
             }
         }
+    }
+
+    /// Gain reduction (dB) per slot, in rack order.
+    pub fn meters(&self) -> Vec<f32> {
+        (0..self.host.len())
+            .map(|i| self.host.get(i).map(|p| p.meter()).unwrap_or(0.0))
+            .collect()
     }
 
     /// Process a mono frame (single sample) through the rack.
@@ -112,6 +121,10 @@ impl TrackFxBank {
                 rack.sync_slots(self.sample_rate, slots);
             }
         }
+    }
+
+    pub fn meters(&self, track: usize) -> Vec<f32> {
+        self.racks.get(track).map(|r| r.meters()).unwrap_or_default()
     }
 
     pub fn process_tracks(&mut self, samples: &mut [f32]) {

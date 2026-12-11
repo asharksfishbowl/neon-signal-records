@@ -6,7 +6,7 @@ use std::path::Path;
 
 use nsr_core::{ClipKind, InstrumentKind, Project};
 
-use crate::{FxSlotSync, Mixer, SessionSequencer, TrackFxBank, TransportClock};
+use crate::{ClipFeel, FxSlotSync, Mixer, SessionSequencer, TrackFxBank, TransportClock};
 
 /// One clip to feed into the offline sequencer.
 #[derive(Debug, Clone)]
@@ -19,6 +19,7 @@ pub struct RenderLaunch {
     pub gain: f32,
     pub drum_program: u8,
     pub sf_program: u8,
+    pub feel: ClipFeel,
 }
 
 /// Collect non-empty clip launches for a scene index.
@@ -44,6 +45,7 @@ pub fn launches_for_scene(project: &Project, scene: usize) -> Vec<RenderLaunch> 
             gain: preset.map(|p| p.gain).unwrap_or(0.35),
             drum_program: preset.map(|p| p.drum_program).unwrap_or(0),
             sf_program: preset.map(|p| p.sf_program).unwrap_or(0),
+            feel: ClipFeel::from_clip(clip, None),
         });
     }
     out
@@ -117,6 +119,10 @@ pub fn render_progression(
                 launch.gain,
                 launch.drum_program,
                 launch.sf_program,
+                ClipFeel {
+                    anchor_beat: Some(clock.beat_position),
+                    ..launch.feel.clone()
+                },
             );
         }
 
@@ -129,17 +135,18 @@ pub fn render_progression(
             scratch.fill(0.0);
             sequencer.process_tracks(clock.beat_position, &mut scratch, &mut sampled, &mut bass);
             bass.mix_into(&mut scratch);
+            let sf_return = sampled.process_tracks(&mut scratch);
             // Device Rack FX per track (before mixer), matching the realtime callback.
             track_fx.process_tracks(&mut scratch);
-            let (l, _r) = mixer.mix_mono(&mut scratch);
-            let sf = sampled.process_mono();
+            let (l, r) = mixer.mix_with_return(&scratch, sf_return);
+            let mono = (l + r) * 0.5;
 
             // Short edge fades so scene cuts aren't clicks.
             let into = clock.beat_position - scene_start;
             let left = scene_end - clock.beat_position;
             let fade_in = (into / fade_beats).clamp(0.0, 1.0) as f32;
             let fade_out = (left / fade_beats).clamp(0.0, 1.0) as f32;
-            pcm.push((l + sf) * fade_in * fade_out);
+            pcm.push(mono * fade_in * fade_out);
         }
     }
 

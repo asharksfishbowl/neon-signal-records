@@ -151,6 +151,13 @@ impl ScaleKind {
         }
     }
 
+    pub(crate) fn is_minor(self) -> bool {
+        matches!(
+            self,
+            Self::Minor | Self::Dorian | Self::Phrygian | Self::HarmonicMinor
+        )
+    }
+
     fn diatonic_qualities(self) -> [Quality; 7] {
         match self {
             Self::Major | Self::Lydian => [
@@ -338,6 +345,8 @@ pub struct GenerateState {
     pub style: GenerateStyle,
     /// Filter text for the style dropdown.
     pub style_filter: String,
+    /// Random song also picks a random style and key.
+    pub song_surprise: bool,
 }
 
 impl Default for GenerateState {
@@ -360,6 +369,7 @@ impl Default for GenerateState {
             role: TrackRole::Melody,
             style: GenerateStyle::default(),
             style_filter: String::new(),
+            song_surprise: true,
         }
     }
 }
@@ -378,6 +388,8 @@ pub struct GenerateAction {
     pub apply: bool,
     /// Generate every track with auto roles (band arrangement).
     pub apply_all: bool,
+    /// Generate a whole song (sections + arrangement) across all tracks.
+    pub apply_song: bool,
     pub reshuffle: bool,
 }
 
@@ -569,6 +581,7 @@ pub fn draw_generate_view(
             state.seed = fresh_seed();
             action.apply_all = true;
         }
+        random_song_button(ui, state, &mut action);
     });
 
     ui.add_space(8.0);
@@ -581,6 +594,22 @@ pub fn draw_generate_view(
     );
 
     action
+}
+
+fn random_song_button(ui: &mut Ui, state: &mut GenerateState, action: &mut GenerateAction) {
+    if icon_button(ui, IconKind::Generate, "Random song", NEON_MAGENTA)
+        .on_hover_text(
+            "Write a whole song: intro, verses, choruses, bridge and outro as scenes, \
+             laid out on the Arrangement with grooves, swing and dynamics. \
+             Overwrites the first scenes and the arrangement.",
+        )
+        .clicked()
+    {
+        state.seed = fresh_seed();
+        action.apply_song = true;
+    }
+    ui.checkbox(&mut state.song_surprise, "Surprise")
+        .on_hover_text("Random song also picks a random style and key");
 }
 
 fn draw_role_style_row(ui: &mut Ui, state: &mut GenerateState) {
@@ -831,6 +860,7 @@ pub fn draw_generate_window(
                     state.seed = fresh_seed();
                     action.apply_all = true;
                 }
+                random_song_button(ui, state, &mut action);
             });
 
             ui.collapsing("Voicing & rhythm", |ui| {
@@ -1252,7 +1282,7 @@ pub fn auto_role_for_track(project: &Project, track: usize) -> TrackRole {
     }
 }
 
-fn prefer_drum_kit(project: &Project, style: GenerateStyle) -> Option<InstrumentId> {
+pub(crate) fn prefer_drum_kit(project: &Project, style: GenerateStyle) -> Option<InstrumentId> {
     let want = style.kit();
     project
         .instruments
@@ -1527,7 +1557,9 @@ fn apply_generate_with_role(
                     &mut seed,
                     wild,
                 );
+                let vels = super::generate_theory::drum_velocities(&steps, seed);
                 *clip = nsr_core::Clip::midi_poly(label, instrument, steps, color);
+                clip.velocities = vels;
             } else {
                 let root = spec.resolve_root(state.root, state.scale, octave_base);
                 let mut quality = spec.quality;
@@ -1566,9 +1598,20 @@ fn apply_generate_with_role(
                     }
                     TrackRole::Drums => unreachable!(),
                 };
+                let steps_per_bar =
+                    ((state.steps_per_chord as f32) * 4.0 / state.length_beats.max(1.0)).round() as usize;
+                let vels = super::generate_theory::accent_velocities(&notes, steps_per_bar.max(1), seed);
                 *clip = nsr_core::Clip::midi(label, instrument, notes, color);
+                clip.velocities = vels;
             }
             clip.length_beats = state.length_beats;
+            // Swing only lines up when the clip is a 16th-note grid.
+            let sixteenths = (state.steps_per_chord as f32 / state.length_beats.max(0.25) - 4.0).abs() < 0.01;
+            if sixteenths {
+                let (swing, unit) = super::generate_theory::swing_for(state.style);
+                clip.swing = swing;
+                clip.swing_unit = unit;
+            }
         }
     }
 

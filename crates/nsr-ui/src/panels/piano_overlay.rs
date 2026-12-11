@@ -69,6 +69,11 @@ pub fn ensure_note_visible(piano_low: &mut u8, note: u8) {
     *piano_low = clamp_piano_low(target);
 }
 
+/// Gold "notes to play" color for the guide track.
+const GUIDE_GOLD: Color32 = Color32::from_rgb(0xff, 0xc4, 0x3d);
+/// Shown when your held key matches a guide note.
+const HIT_GREEN: Color32 = Color32::from_rgb(0x6b, 0xff, 0x9a);
+
 /// Result of drawing the neon piano for one frame.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PianoOverlayResult {
@@ -76,12 +81,78 @@ pub struct PianoOverlayResult {
     pub held: Option<u8>,
     /// Octave shift requested from UI buttons (−1 / +1).
     pub octave_delta: i8,
+    /// New guide choice from the "Show" menu: `Some(None)` = follow the track
+    /// you're playing, `Some(Some(i))` = always show track `i`.
+    pub guide_pick: Option<Option<usize>>,
 }
 
-/// Draw a full 88-key interactive piano. `piano_low` marks the computer-keyboard focus window.
+/// Which track's notes the keyboard teaches, and what they are right now.
+pub struct PianoGuide<'a> {
+    /// Guide-track notes sounding now (0..1, decays after release).
+    pub glow: &'a [f32; 128],
+    /// Guide-track notes coming up on the next step.
+    pub next: &'a [bool; 128],
+    /// Track names for the "Show" menu.
+    pub track_names: &'a [String],
+    /// `None` = follow the track you're playing.
+    pub pinned: Option<usize>,
+}
+
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    Color32::from_rgb(lerp(a.r(), b.r(), t), lerp(a.g(), b.g(), t), lerp(a.b(), b.b(), t))
+}
+
+/// Key fill: guide notes tint gold underneath, your own playing glows on top.
+fn key_fill(base: Color32, note: u8, live: f32, guide: f32) -> Color32 {
+    let mut c = base;
+    if guide > 0.02 {
+        c = mix(c, GUIDE_GOLD, guide * 0.8);
+    }
+    if live > 0.02 {
+        let lit = if guide > 0.3 { HIT_GREEN } else { glow_color(note, live) };
+        c = mix(c, lit, live);
+    }
+    c
+}
+
+/// Halo around a key: green when you hit a guide note, gold for the guide, neon for you.
+fn key_halo(painter: &egui::Painter, rect: Rect, note: u8, live: f32, guide: f32, grow: f32) {
+    let (strength, color) = if live > 0.12 && guide > 0.3 {
+        (1.0, HIT_GREEN)
+    } else if live > 0.12 {
+        (live, glow_color(note, live))
+    } else if guide > 0.12 {
+        (guide, GUIDE_GOLD)
+    } else {
+        return;
+    };
+    let halo = rect.expand(grow + strength * 3.0);
+    let c = Color32::from_rgba_unmultiplied(
+        color.r(),
+        color.g(),
+        color.b(),
+        (35.0 + strength * 115.0) as u8,
+    );
+    painter.rect_stroke(halo, 3.0, egui::Stroke::new(1.2_f32 + strength * 1.5, c));
+}
+
+/// Small gold marker on keys the guide track plays next.
+fn next_marker(painter: &egui::Painter, rect: Rect) {
+    let r = (rect.width() * 0.22).clamp(1.5, 3.5);
+    painter.circle_filled(
+        Pos2::new(rect.center().x, rect.top() + r + 3.0),
+        r,
+        Color32::from_rgba_unmultiplied(GUIDE_GOLD.r(), GUIDE_GOLD.g(), GUIDE_GOLD.b(), 200),
+    );
+}
+
+/// Draw a full 88-key interactive piano. `glow` is what you're playing;
+/// `guide` lights the chosen track's notes in gold so you can play along.
+/// `piano_low` marks the computer-keyboard focus window.
 pub fn draw_piano_overlay(
     ui: &mut Ui,
     glow: &[f32; 128],
+    guide: &PianoGuide<'_>,
     piano_low: u8,
     track_name: &str,
 ) -> PianoOverlayResult {
@@ -97,9 +168,39 @@ pub fn draw_piano_overlay(
                 .strong()
                 .color(NEON_MAGENTA),
         );
+        let follow_label = "Follow playing track".to_string();
+        let shown = guide
+            .pinned
+            .and_then(|i| guide.track_names.get(i).cloned())
+            .unwrap_or_else(|| follow_label.clone());
+        ui.label(RichText::new("Show").small().color(GUIDE_GOLD));
+        egui::ComboBox::from_id_salt("piano_guide_track")
+            .selected_text(RichText::new(shown).small())
+            .width(150.0)
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(guide.pinned.is_none(), follow_label)
+                    .clicked()
+                {
+                    result.guide_pick = Some(None);
+                }
+                for (i, name) in guide.track_names.iter().enumerate() {
+                    if ui
+                        .selectable_label(guide.pinned == Some(i), format!("{}. {name}", i + 1))
+                        .clicked()
+                    {
+                        result.guide_pick = Some(Some(i));
+                    }
+                }
+            })
+            .response
+            .on_hover_text(
+                "Which track's notes light up in gold. Pin another track to learn its part \
+                 while you play on yours — green means you hit the note.",
+            );
         ui.label(
             RichText::new(format!(
-                "{track_name} · 88 keys A0–C8 · computer A–K → C{focus_oct} · Z/X octave"
+                "you play: {track_name} · computer A–K → C{focus_oct} · Z/X octave"
             ))
             .small()
             .weak(),
@@ -192,34 +293,24 @@ pub fn draw_piano_overlay(
 
     for &(note, rect) in &white_rects {
         let g = glow.get(note as usize).copied().unwrap_or(0.0);
+        let gg = guide.glow.get(note as usize).copied().unwrap_or(0.0);
         let in_focus = note >= focus_c && note <= focus_hi;
         let base = if in_focus {
             Color32::from_rgb(0xf2, 0xee, 0xff)
         } else {
             Color32::from_rgb(0xd0, 0xc8, 0xdc)
         };
-        let fill = if g > 0.02 {
-            let lit = glow_color(note, g);
-            Color32::from_rgb(
-                lerp(base.r(), lit.r(), g),
-                lerp(base.g(), lit.g(), g),
-                lerp(base.b(), lit.b(), g),
-            )
-        } else {
-            base
-        };
-        painter.rect_filled(rect, 1.5, fill);
+        painter.rect_filled(rect, 1.5, key_fill(base, note, g, gg));
         painter.rect_stroke(
             rect,
             1.5,
             egui::Stroke::new(1.0_f32, Color32::from_rgb(0x40, 0x30, 0x55)),
         );
-        if g > 0.12 {
-            let halo = rect.expand(1.5 + g * 3.0);
-            let mut c = glow_color(note, g);
-            c = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (30.0 + g * 110.0) as u8);
-            painter.rect_stroke(halo, 3.0, egui::Stroke::new(1.2_f32 + g * 1.5, c));
+        key_halo(&painter, rect, note, g, gg, 1.5);
+        if guide.next.get(note as usize).copied().unwrap_or(false) {
+            next_marker(&painter, rect);
         }
+        let g = g.max(gg);
         // Label every white key (C's include octave).
         let oct = (note as i32 / 12) - 1;
         let label = if note % 12 == 0 {
@@ -268,34 +359,24 @@ pub fn draw_piano_overlay(
 
     for &(note, rect) in &black_rects {
         let g = glow.get(note as usize).copied().unwrap_or(0.0);
+        let gg = guide.glow.get(note as usize).copied().unwrap_or(0.0);
         let in_focus = note >= focus_c && note <= focus_hi;
         let dark = if in_focus {
             Color32::from_rgb(0x1a, 0x12, 0x28)
         } else {
             Color32::from_rgb(0x12, 0x0c, 0x1c)
         };
-        let fill = if g > 0.02 {
-            let lit = glow_color(note, g);
-            Color32::from_rgb(
-                lerp(dark.r(), lit.r(), g),
-                lerp(dark.g(), lit.g(), g),
-                lerp(dark.b(), lit.b(), g),
-            )
-        } else {
-            dark
-        };
-        painter.rect_filled(rect, 1.5, fill);
+        painter.rect_filled(rect, 1.5, key_fill(dark, note, g, gg));
         painter.rect_stroke(
             rect,
             1.5,
             egui::Stroke::new(1.0_f32, Color32::from_rgb(0x30, 0x20, 0x40)),
         );
-        if g > 0.12 {
-            let halo = rect.expand(1.0 + g * 2.5);
-            let mut c = glow_color(note, g);
-            c = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (40.0 + g * 120.0) as u8);
-            painter.rect_stroke(halo, 2.0, egui::Stroke::new(1.2_f32 + g, c));
+        key_halo(&painter, rect, note, g, gg, 1.0);
+        if guide.next.get(note as usize).copied().unwrap_or(false) {
+            next_marker(&painter, rect);
         }
+        let g = g.max(gg);
         // Label every black key when there's room.
         if rect.width() >= 5.5 {
             let label_color = if g > 0.25 {
@@ -369,6 +450,37 @@ pub fn clip_step_at(beat_position: f64, length_beats: f32, step_count: usize) ->
     let len = length_beats as f64;
     let local = beat_position.rem_euclid(len);
     Some(((local / len) * step_count as f64).floor() as usize % step_count)
+}
+
+/// Mark the notes each clip plays on the step after the current one.
+pub fn next_from_clip_notes(
+    next: &mut [bool; 128],
+    beat_position: f64,
+    clips: impl Iterator<Item = (f32, Vec<u8>, Vec<Vec<u8>>)>,
+) {
+    for (length_beats, notes, poly) in clips {
+        let Some(step) = clip_step_at(beat_position, length_beats, notes.len()) else {
+            continue;
+        };
+        let n = notes.len();
+        // Skip rests so the marker shows the next note you actually need.
+        for ahead in 1..n {
+            let s = (step + ahead) % n;
+            let main = notes.get(s).copied().unwrap_or(0);
+            let extra = poly.get(s).map(|p| p.as_slice()).unwrap_or(&[]);
+            if main == 0 && extra.iter().all(|&x| x == 0) {
+                continue;
+            }
+            for &note in std::iter::once(&main).chain(extra.iter()) {
+                if note != 0 {
+                    if let Some(slot) = next.get_mut(note as usize) {
+                        *slot = true;
+                    }
+                }
+            }
+            break;
+        }
+    }
 }
 
 pub fn glow_from_clip_notes(

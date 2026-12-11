@@ -296,6 +296,11 @@ pub enum Genre {
     Country,
     World,
     Classical,
+    Baroque,
+    Romantic,
+    Impressionist,
+    Minimalist,
+    Cinematic,
 }
 
 impl Genre {
@@ -320,6 +325,11 @@ impl Genre {
             Genre::Country => "Country",
             Genre::World => "World",
             Genre::Classical => "Classical",
+            Genre::Baroque => "Baroque",
+            Genre::Romantic => "Romantic",
+            Genre::Impressionist => "Impressionist",
+            Genre::Minimalist => "Minimalist",
+            Genre::Cinematic => "Cinematic",
         }
     }
 
@@ -333,7 +343,24 @@ impl Genre {
             Genre::Rock | Genre::Pop | Genre::Jazz | Genre::Bossa | Genre::Classical => 0.35,
             Genre::Reggae => 0.4,
             Genre::Blues | Genre::Country => 0.15,
+            Genre::Baroque | Genre::Minimalist => 0.45,
+            Genre::Romantic => 0.6,
+            Genre::Impressionist => 0.3,
+            Genre::Cinematic => 0.75,
         }
+    }
+
+    /// Concert-music genres: orchestral instruments, textures, dynamics and forms.
+    pub fn is_orchestral(self) -> bool {
+        matches!(
+            self,
+            Genre::Classical
+                | Genre::Baroque
+                | Genre::Romantic
+                | Genre::Impressionist
+                | Genre::Minimalist
+                | Genre::Cinematic
+        )
     }
 }
 
@@ -356,7 +383,22 @@ pub fn genre_for(style: GenerateStyle) -> Genre {
         return Genre::Pop;
     }
     if has("Baroque") {
+        return Genre::Baroque;
+    }
+    if has("Sonata") || has("Scherzo") || has("Rondo") {
         return Genre::Classical;
+    }
+    if has("Nocturne") || has("Romantic") {
+        return Genre::Romantic;
+    }
+    if has("Impressionist") {
+        return Genre::Impressionist;
+    }
+    if has("Minimalist") {
+        return Genre::Minimalist;
+    }
+    if has("Orchestral") || has("Film Score") || has("Cinematic") {
+        return Genre::Cinematic;
     }
     if has("Bachata") || has("Merengue") || has("Tango") || has("Reggaeton") || has("Soca") {
         return Genre::Latin;
@@ -390,7 +432,10 @@ pub fn genre_for(style: GenerateStyle) -> Genre {
         GrooveFamily::Bossa | GrooveFamily::Samba => Genre::Bossa,
         GrooveFamily::Afrobeat | GrooveFamily::Highlife => Genre::Afro,
         GrooveFamily::Ambient => Genre::Ambient,
-        GrooveFamily::March | GrooveFamily::Waltz => Genre::Classical,
+        GrooveFamily::March | GrooveFamily::Waltz if label == "March" || label == "Waltz" => {
+            Genre::Classical
+        }
+        GrooveFamily::March | GrooveFamily::Waltz => Genre::World,
         GrooveFamily::Maqsum
         | GrooveFamily::Bhangra
         | GrooveFamily::Aksak7
@@ -641,6 +686,66 @@ fn banks(genre: Genre) -> (&'static [&'static str], &'static [&'static str]) {
             ],
             &["i iv V i", "i bVI iiø V", "i iv bVII bIII bVI iiø V i"],
         ),
+        // Circle-of-fifths sequences, Pachelbel's ground and the lament bass.
+        Genre::Baroque => (
+            &[
+                "I IV V I",
+                "I V vi iii IV I IV V",
+                "I IV viio iii vi ii V I",
+                "I vi IV V",
+                "I V vi IV ii V I I",
+            ],
+            &[
+                "i iv V i",
+                "i iv bVII bIII bVI iiø V i",
+                "i bVII bVI V",
+                "i v bVI bIII iv i iv V",
+            ],
+        ),
+        // Borrowed iv, Neapolitan bII, chromatic mediants.
+        Genre::Romantic => (
+            &[
+                "I vi IV V7",
+                "I iii IV iv",
+                "I bVI IV V7",
+                "I vi ii V7",
+                "I III7 vi IV",
+            ],
+            &[
+                "i iv V7 i",
+                "i bVI iv V7",
+                "i bII V7 i",
+                "i bVI bIII V7",
+                "i iv bVI V7",
+            ],
+        ),
+        // Planing extended chords, Lydian II, Dorian IV.
+        Genre::Impressionist => (
+            &[
+                "Imaj7 IImaj7",
+                "Imaj9 IVmaj9",
+                "Iadd9 IImaj7 Iadd9 IImaj7",
+                "Imaj7 bVIImaj7 IVmaj7 Imaj7",
+                "vi9 IVmaj7 Imaj7 V7sus4",
+            ],
+            &["i9 IV9", "i9 bVIImaj7 bVImaj7 bVIImaj7", "i9 i9 IV7 IV7"],
+        ),
+        // Slow harmonic rhythm so the ostinato does the work.
+        Genre::Minimalist => (
+            &["I V vi IV", "Isus2 Isus2 IVmaj7 IVmaj7", "vi IV I V", "I I IV IV"],
+            &["i bVI bIII bVII", "i i bVI bVII", "i bVII bVI bVII"],
+        ),
+        // Epic film harmony: modal mixture and minor-key loops.
+        Genre::Cinematic => (
+            &["I V vi IV", "I bVI bVII I", "IV I V vi", "I iii IV iv"],
+            &[
+                "i bVI bIII bVII",
+                "i bVI bVII i",
+                "i iv bVI V",
+                "i bVI iv bVII",
+                "i bIII bVII iv",
+            ],
+        ),
     }
 }
 
@@ -650,6 +755,14 @@ fn bridge_bank(genre: Genre, minor: bool) -> &'static [&'static str] {
         (Genre::Jazz, false) => &["III7 III7 VI7 VI7 II7 II7 V7 V7", "iv7 bVII7 Imaj7 Imaj7"],
         (Genre::Jazz, true) => &["bVImaj7 bVImaj7 iiø V7b9", "iv7 iv7 bVII7 bIIImaj7"],
         (Genre::Blues, _) => &["IV7 IV7 I7 I7 V7 V7 I7 I7"],
+        // Development: secondary dominants and sequences that wander from home.
+        (
+            Genre::Classical | Genre::Baroque | Genre::Romantic,
+            false,
+        ) => &["vi ii V I", "iii vi ii V", "I7 IV iv I", "IV ii V vi"],
+        (Genre::Classical | Genre::Baroque | Genre::Romantic, true) => {
+            &["bVI iv V i", "iv bVII bIII bVI", "bII V i i", "iv V i bVI"]
+        }
         (_, false) => &["vi IV I V", "IV V vi vi", "ii V I vi", "bVI bVII I I", "iv iv I I"],
         (_, true) => &["bVI bVII i i", "iv v bVI bVII", "bIII bVII iv V", "bVI iv V V"],
     }
@@ -677,6 +790,8 @@ pub fn tonic_chord(genre: Genre, minor: bool) -> Chord {
         (Genre::Blues, false) => Q::Dom7,
         (Genre::Jazz | Genre::RnB | Genre::Bossa | Genre::HipHop, false) => Q::Maj7,
         (Genre::Jazz | Genre::RnB | Genre::Bossa | Genre::HipHop, true) => Q::Min7,
+        (Genre::Impressionist, false) => Q::Maj7,
+        (Genre::Impressionist, true) => Q::Min9,
         (_, true) => Q::Min,
         (_, false) => Q::Maj,
     };
@@ -752,6 +867,11 @@ fn is_legato(genre: Genre) -> bool {
             | Genre::Edm
             | Genre::Synthwave
             | Genre::Classical
+            | Genre::Baroque
+            | Genre::Romantic
+            | Genre::Impressionist
+            | Genre::Minimalist
+            | Genre::Cinematic
             | Genre::Jazz
             | Genre::Country
             | Genre::Rock
@@ -780,6 +900,11 @@ fn key_scale(genre: Genre, minor: bool) -> &'static [u8] {
             &[0, 3, 5, 7, 10]
         }
         (Genre::World, true) => &[0, 1, 4, 5, 7, 8, 10],
+        // Lydian (raised 4th) and Dorian colour.
+        (Genre::Impressionist, false) => &[0, 2, 4, 6, 7, 9, 11],
+        (Genre::Impressionist, true) => &[0, 2, 3, 5, 7, 9, 10],
+        // Harmonic minor: the raised 7th is the leading tone.
+        (Genre::Baroque | Genre::Classical | Genre::Romantic, true) => &[0, 2, 3, 5, 7, 8, 11],
         (_, false) => &[0, 2, 4, 5, 7, 9, 11],
         (Genre::Funk | Genre::RnB | Genre::Jazz, true) => &[0, 2, 3, 5, 7, 9, 10],
         (_, true) => &[0, 2, 3, 5, 7, 8, 10],
@@ -871,8 +996,10 @@ pub fn render_melody(
     };
     let density_adj: i32 = match genre {
         Genre::HipHop | Genre::Funk | Genre::Afro | Genre::Latin | Genre::Jazz => 1,
-        Genre::Ambient | Genre::Classical => -2,
-        Genre::Trap => -1,
+        Genre::Ambient | Genre::Classical | Genre::Impressionist | Genre::Cinematic => -2,
+        Genre::Trap | Genre::Romantic => -1,
+        Genre::Minimalist => -3,
+        Genre::Baroque => 1,
         _ => 0,
     };
     let density = (base_density as i32 + density_adj).clamp(2, 14) as usize;
@@ -1078,7 +1205,12 @@ fn comp_pattern(genre: Genre, energy: u8, bar: usize, rng: &mut Rng) -> Vec<(usi
         Genre::Country => vec![(4, 2), (12, 2)],
         Genre::HipHop => vec![(0, 6), (10, 6)],
         Genre::World => vec![(0, 4), (6, 2), (8, 4), (12, 4)],
-        Genre::Classical => Vec::new(),
+        Genre::Classical
+        | Genre::Baroque
+        | Genre::Romantic
+        | Genre::Impressionist
+        | Genre::Minimalist
+        | Genre::Cinematic => Vec::new(),
     }
 }
 
@@ -1090,6 +1222,9 @@ pub fn render_harmony(
     energy: u8,
     rng: &mut Rng,
 ) -> PolyPart {
+    if genre.is_orchestral() {
+        return render_texture(prog, key, Texture::Alberti, energy, rng);
+    }
     let bars = prog.len().max(1);
     let mut part = PolyPart::silent(bars * STEPS_PER_BAR);
     let (lo, hi) = match genre {
@@ -1146,6 +1281,7 @@ enum B {
     Seventh,
     FifthBelow,
     Approach,
+    Pedal,
 }
 
 /// Idiomatic bass lines: walking (jazz), boogie (blues), tumbao (latin),
@@ -1182,6 +1318,7 @@ pub fn render_bass(prog: &[Chord], key: u8, genre: Genre, energy: u8, rng: &mut 
                 Sixth => root + 9,
                 Seventh => seventh,
                 FifthBelow => root.saturating_sub(5),
+                Pedal => 36 + key % 12 - if key % 12 > 9 { 12 } else { 0 },
                 Approach => {
                     if next_root == root {
                         root + 7
@@ -1244,6 +1381,23 @@ pub fn render_bass(prog: &[Chord], key: u8, genre: Genre, energy: u8, rng: &mut 
             Genre::Ambient => vec![(0, Root, 16)],
             Genre::World => vec![(0, Root, 4), (6, Fifth, 2), (8, Root, 4), (12, Fifth, 4)],
             Genre::Classical => vec![(0, Root, 8), (8, Fifth, 8)],
+            // Basso continuo: steady walking eighths.
+            Genre::Baroque => vec![
+                (0, Root, 2),
+                (2, Fifth, 2),
+                (4, Octave, 2),
+                (6, Fifth, 2),
+                (8, Third, 2),
+                (10, Fifth, 2),
+                (12, Root, 2),
+                (14, Approach, 2),
+            ],
+            Genre::Romantic if energy >= 3 => vec![(0, Root, 8), (8, Fifth, 8)],
+            Genre::Romantic | Genre::Minimalist => vec![(0, Root, 16)],
+            // Pedal point: the tonic sustains under changing harmony.
+            Genre::Impressionist => vec![(0, Pedal, 16)],
+            Genre::Cinematic if energy >= 3 => (0..8).map(|i| (i * 2, if i == 4 { Octave } else { Root }, 2)).collect(),
+            Genre::Cinematic => vec![(0, Root, 16)],
         };
         for (s, b, hold) in pat {
             let strong = s % 8 == 0;
@@ -1448,6 +1602,288 @@ pub fn drum_velocities(steps: &[Vec<u8>], seed: u32) -> Vec<u8> {
         .collect()
 }
 
+// ─────────────────────── Concert-music toolkit ───────────────────────
+
+/// Accompaniment texture: how a chord is spread out in time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Texture {
+    /// Low–high–middle–high eighths (Mozart, Haydn).
+    Alberti,
+    /// Bach Prelude in C: bass, then a rising figure repeated per half bar.
+    BrokenChord,
+    /// Wide left-hand arpeggio over two octaves (Chopin nocturnes).
+    Nocturne,
+    /// Chord notes played bottom-to-top like a harp strum.
+    Rolled,
+    ArpUp,
+    ArpUpDown,
+    /// Repeating galloping string figure (film scores).
+    Ostinato,
+    /// Fast repeated chords (string tremolo).
+    Tremolo,
+    /// Block chords moving together (hymn / Bach chorale).
+    Chorale,
+    /// Long held chords (legato strings).
+    Sustain,
+}
+
+impl Texture {
+    pub fn label(self) -> &'static str {
+        match self {
+            Texture::Alberti => "Alberti bass",
+            Texture::BrokenChord => "broken-chord arpeggio",
+            Texture::Nocturne => "nocturne arpeggio",
+            Texture::Rolled => "rolled chords (arpeggiando)",
+            Texture::ArpUp => "ascending arpeggio",
+            Texture::ArpUpDown => "up-and-down arpeggio",
+            Texture::Ostinato => "galloping ostinato",
+            Texture::Tremolo => "string tremolo",
+            Texture::Chorale => "chorale texture",
+            Texture::Sustain => "sustained strings (legato)",
+        }
+    }
+}
+
+/// (main textures, contrasting textures) for a concert genre.
+pub fn textures_for(genre: Genre) -> (&'static [Texture], &'static [Texture]) {
+    use Texture::*;
+    match genre {
+        Genre::Baroque => (&[BrokenChord, ArpUp], &[Chorale]),
+        Genre::Classical => (&[Alberti], &[ArpUpDown, Chorale]),
+        Genre::Romantic => (&[Nocturne], &[Rolled, Tremolo]),
+        Genre::Impressionist => (&[Rolled, ArpUpDown], &[Sustain, Rolled]),
+        Genre::Minimalist => (&[ArpUpDown, ArpUp], &[ArpUp, Ostinato]),
+        Genre::Cinematic => (&[Ostinato], &[Tremolo, Sustain]),
+        _ => (&[Sustain], &[Sustain]),
+    }
+}
+
+/// Render an accompaniment texture across the progression (one chord per bar).
+pub fn render_texture(prog: &[Chord], key: u8, texture: Texture, energy: u8, rng: &mut Rng) -> PolyPart {
+    let bars = prog.len().max(1);
+    let mut part = PolyPart::silent(bars * STEPS_PER_BAR);
+    let mut prev: Vec<u8> = Vec::new();
+    for (bar, chord) in prog.iter().enumerate() {
+        let v = voice_lead(chord, key, &prev, 52, 76);
+        if v.is_empty() {
+            continue;
+        }
+        prev = v.clone();
+        let mut bass = 36 + chord.root_pc(key);
+        if bass > 47 {
+            bass -= 12;
+        }
+        let top = v.get(3).copied().unwrap_or(v[0] + 12);
+        let base = bar * STEPS_PER_BAR;
+        let put = |part: &mut PolyPart, step: usize, notes: Vec<u8>, hold: usize, vel: i32, rng: &mut Rng| {
+            let idx = base + step;
+            if step < STEPS_PER_BAR {
+                part.steps[idx] = notes;
+                part.holds[idx] = hold.clamp(1, 64) as u8;
+                part.vels[idx] = humanize(rng, vel, 4);
+            }
+        };
+        match texture {
+            Texture::Alberti => {
+                let (low, mid, high) = (v[0], v[v.len() / 2], *v.last().unwrap());
+                for (i, n) in [low, high, mid, high, low, high, mid, high].iter().enumerate() {
+                    put(&mut part, i * 2, vec![*n], 2, if i % 4 == 0 { 92 } else { 76 }, rng);
+                }
+            }
+            Texture::BrokenChord => {
+                let n = [bass, v[0], v[1.min(v.len() - 1)], v[2.min(v.len() - 1)], top];
+                for half in 0..2 {
+                    for (i, &(idx, hold)) in [(0, 8), (1, 7), (2, 1), (3, 1), (4, 1), (2, 1), (3, 1), (4, 1)]
+                        .iter()
+                        .enumerate()
+                    {
+                        let vel = if i == 0 { 90 } else { 74 };
+                        put(&mut part, half * 8 + i, vec![n[idx]], hold, vel, rng);
+                    }
+                }
+            }
+            Texture::Nocturne => {
+                let t = chord.third_interval();
+                let notes = [bass, bass + 7, bass + 12, bass + 12 + t, bass + 19, bass + 12 + t, bass + 12, bass + 7];
+                for (i, n) in notes.iter().enumerate() {
+                    put(&mut part, i * 2, vec![*n], 4, if i == 0 { 90 } else { 72 }, rng);
+                }
+            }
+            Texture::Rolled => {
+                let mut notes = vec![bass];
+                notes.extend(v.iter().copied());
+                let rolls: &[usize] = if energy >= 2 { &[0, 8] } else { &[0] };
+                for &start in rolls {
+                    let len = if rolls.len() == 2 { 8 } else { 16 };
+                    for (j, n) in notes.iter().enumerate() {
+                        let s = start + j;
+                        put(&mut part, s, vec![*n], len - j, 80 - j as i32 * 2, rng);
+                    }
+                }
+            }
+            Texture::ArpUp | Texture::ArpUpDown => {
+                let mut up: Vec<u8> = v.clone();
+                up.push(v[0] + 12);
+                let cycle: Vec<u8> = if texture == Texture::ArpUp {
+                    up
+                } else {
+                    let mut c = up.clone();
+                    c.extend(up.iter().rev().skip(1).take(up.len().saturating_sub(2)));
+                    c
+                };
+                let step = if energy >= 3 || texture == Texture::ArpUp { 1 } else { 2 };
+                for (i, s) in (0..STEPS_PER_BAR).step_by(step).enumerate() {
+                    let vel = if s % 4 == 0 { 86 } else { 70 };
+                    put(&mut part, s, vec![cycle[i % cycle.len()]], step + 1, vel, rng);
+                }
+            }
+            Texture::Ostinato => {
+                let low = 48 + chord.root_pc(key);
+                let dyad = vec![low, low + 7];
+                let steps: &[usize] = if energy >= 3 {
+                    &[0, 2, 3, 4, 6, 7, 8, 10, 11, 12, 14, 15]
+                } else {
+                    &[0, 4, 8, 12]
+                };
+                for &s in steps {
+                    let vel = if s % 4 == 0 { 96 } else { 74 };
+                    put(&mut part, s, dyad.clone(), 1, vel, rng);
+                }
+            }
+            Texture::Tremolo => {
+                for s in 0..STEPS_PER_BAR {
+                    put(&mut part, s, v.clone(), 1, if s % 4 == 0 { 78 } else { 66 }, rng);
+                }
+            }
+            Texture::Chorale => {
+                let mut notes = vec![bass + 12];
+                notes.extend(v.iter().copied().filter(|&n| n > bass + 14));
+                put(&mut part, 0, notes.clone(), 8, 88, rng);
+                put(&mut part, 8, notes, 8, 80, rng);
+            }
+            Texture::Sustain => put(&mut part, 0, v.clone(), 16, 80, rng),
+        }
+    }
+    part
+}
+
+/// Dynamic markings from pianissimo to fortissimo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Dynamic {
+    Pp,
+    P,
+    Mp,
+    Mf,
+    F,
+    Ff,
+}
+
+impl Dynamic {
+    pub fn label(self) -> &'static str {
+        match self {
+            Dynamic::Pp => "pp",
+            Dynamic::P => "p",
+            Dynamic::Mp => "mp",
+            Dynamic::Mf => "mf",
+            Dynamic::F => "f",
+            Dynamic::Ff => "ff",
+        }
+    }
+
+    fn velocity(self) -> f32 {
+        match self {
+            Dynamic::Pp => 42.0,
+            Dynamic::P => 56.0,
+            Dynamic::Mp => 70.0,
+            Dynamic::Mf => 86.0,
+            Dynamic::F => 102.0,
+            Dynamic::Ff => 118.0,
+        }
+    }
+}
+
+/// "mf", "p cresc. → f" or "f dim. → pp".
+pub fn dynamics_label(start: Dynamic, end: Dynamic) -> String {
+    match start.cmp(&end) {
+        std::cmp::Ordering::Equal => start.label().to_string(),
+        std::cmp::Ordering::Less => format!("{} cresc. → {}", start.label(), end.label()),
+        std::cmp::Ordering::Greater => format!("{} dim. → {}", start.label(), end.label()),
+    }
+}
+
+/// Scale velocities to a dynamic level, ramping start → end across the clip
+/// (crescendo / decrescendo). Accents inside the part are kept relative.
+pub fn apply_dynamics(vels: &mut [u8], start: Dynamic, end: Dynamic) {
+    let n = vels.len().max(1) as f32;
+    let (a, b) = (start.velocity(), end.velocity());
+    for (i, v) in vels.iter_mut().enumerate() {
+        if *v == 0 {
+            continue;
+        }
+        let level = a + (b - a) * (i as f32 / n);
+        *v = ((*v as f32) * level / 96.0).round().clamp(1.0, 127.0) as u8;
+    }
+}
+
+/// Timpani part. Baroque/Classical drums are tuned to tonic and dominant only
+/// (as in Haydn and Mozart); later styles follow the chord root. `roll`
+/// writes a 16th-note roll over the last two bars to drive a crescendo.
+pub fn render_timpani(prog: &[Chord], key: u8, genre: Genre, energy: u8, roll: bool, rng: &mut Rng) -> PolyPart {
+    let bars = prog.len().max(1);
+    let mut part = PolyPart::silent(bars * STEPS_PER_BAR);
+    let drum = |pc: u8| 41 + (pc + 12 - 5) % 12;
+    let (tonic_pc, dom_pc) = (key % 12, (key + 7) % 12);
+    for (bar, chord) in prog.iter().enumerate() {
+        let root = chord.root_pc(key);
+        let pcs = chord.core_pcs(key);
+        let note = if matches!(genre, Genre::Baroque | Genre::Classical) {
+            if root == dom_pc || (!pcs.contains(&tonic_pc) && pcs.contains(&dom_pc)) {
+                Some(drum(dom_pc))
+            } else if pcs.contains(&tonic_pc) {
+                Some(drum(tonic_pc))
+            } else {
+                None
+            }
+        } else {
+            Some(drum(root))
+        };
+        let Some(note) = note else { continue };
+        let fifth = drum((root + 7) % 12);
+        let base = bar * STEPS_PER_BAR;
+        let hits: Vec<(usize, u8)> = if roll && bar + 2 >= bars {
+            (0..STEPS_PER_BAR).map(|s| (s, note)).collect()
+        } else {
+            match energy {
+                0..=2 => vec![(0, note)],
+                3 => vec![(0, note), (8, note)],
+                _ => vec![(0, note), (4, note), (8, fifth), (12, note), (14, note)],
+            }
+        };
+        for (s, n) in hits {
+            part.steps[base + s] = vec![n];
+            part.holds[base + s] = if roll { 1 } else { 4 };
+            part.vels[base + s] = humanize(rng, if s % 8 == 0 { 104 } else { 86 }, 5);
+        }
+    }
+    part
+}
+
+/// Name the cadence formed by the last two chords, for teaching labels.
+pub fn cadence_name(prog: &[Chord], minor: bool) -> Option<&'static str> {
+    let (pen, last) = match prog {
+        [.., a, b] => (a, b),
+        _ => return None,
+    };
+    let vi = if minor { 8 } else { 9 };
+    match (pen.offset, last.offset) {
+        (7, 0) => Some("perfect cadence (V–I)"),
+        (5, 0) => Some("plagal cadence (IV–I)"),
+        (7, x) if x == vi => Some("deceptive cadence (V–vi)"),
+        (_, 7) => Some("half cadence (ends on V)"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1492,6 +1928,11 @@ mod tests {
             Genre::Country,
             Genre::World,
             Genre::Classical,
+            Genre::Baroque,
+            Genre::Romantic,
+            Genre::Impressionist,
+            Genre::Minimalist,
+            Genre::Cinematic,
         ] {
             let (maj, min) = banks(g);
             for text in maj.iter().chain(min.iter()) {
@@ -1540,6 +1981,45 @@ mod tests {
                 assert!(chord.core_pcs(0).contains(&(n % 12)), "bar {bar} starts on {n}");
             }
         }
+    }
+
+    #[test]
+    fn textures_fill_every_bar() {
+        let prog = parse_progression("I IV V I");
+        for t in [
+            Texture::Alberti,
+            Texture::BrokenChord,
+            Texture::Nocturne,
+            Texture::Rolled,
+            Texture::ArpUp,
+            Texture::ArpUpDown,
+            Texture::Ostinato,
+            Texture::Tremolo,
+            Texture::Chorale,
+            Texture::Sustain,
+        ] {
+            let p = render_texture(&prog, 0, t, 3, &mut Rng::new(5));
+            for bar in 0..4 {
+                assert!(!p.steps[bar * 16].is_empty(), "{t:?} bar {bar} has no downbeat");
+            }
+        }
+    }
+
+    #[test]
+    fn crescendo_ramps_velocity() {
+        let mut v = vec![90u8; 64];
+        apply_dynamics(&mut v, Dynamic::P, Dynamic::Ff);
+        assert!(v[0] < 60 && v[63] > 105, "{} → {}", v[0], v[63]);
+    }
+
+    #[test]
+    fn classical_timpani_only_tonic_and_dominant() {
+        let prog = parse_progression("I IV V I vi ii V I");
+        let p = render_timpani(&prog, 0, Genre::Classical, 3, false, &mut Rng::new(1));
+        for n in p.steps.iter().flatten() {
+            assert!(*n % 12 == 0 || *n % 12 == 7, "timpani on {n}");
+        }
+        assert_eq!(cadence_name(&prog, false), Some("perfect cadence (V–I)"));
     }
 
     #[test]

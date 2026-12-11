@@ -31,6 +31,70 @@ fn resolve_sf_program(kind: InstrumentKind, sf_program: u8) -> u8 {
     }
 }
 
+/// Groove for a launched clip: per-step dynamics, note lengths, swing, and
+/// where step 0 falls on the timeline.
+#[derive(Debug, Clone, Default)]
+pub struct ClipFeel {
+    /// Per-step velocity 1–127 (missing / 0 = 100).
+    pub velocities: Vec<u8>,
+    /// Per-step gate length in steps (missing / 0 = 1). Rests inside a gate sustain.
+    pub holds: Vec<u8>,
+    /// Swing percent for odd steps (50 = straight, 66 ≈ triplet; 0 = straight).
+    pub swing: f32,
+    /// Steps per swung unit: 1 = 16ths, 2 = 8ths (0 treated as 1).
+    pub swing_unit: u8,
+    /// Beat where the clip's step 0 sits (arrangement regions). None = global grid.
+    pub anchor_beat: Option<f64>,
+}
+
+impl ClipFeel {
+    /// Feel stored on a session clip, optionally anchored to a timeline beat.
+    pub fn from_clip(clip: &nsr_core::Clip, anchor_beat: Option<f64>) -> Self {
+        Self {
+            velocities: clip.velocities.clone(),
+            holds: clip.holds.clone(),
+            swing: clip.swing,
+            swing_unit: clip.swing_unit,
+            anchor_beat,
+        }
+    }
+
+    fn velocity_scale(&self, step: usize) -> f32 {
+        match self.velocities.get(step).copied() {
+            Some(v) if v > 0 => v.min(127) as f32 / 100.0,
+            _ => 1.0,
+        }
+    }
+
+    fn hold(&self, step: usize) -> u32 {
+        self.holds.get(step).copied().unwrap_or(1).max(1) as u32
+    }
+
+    /// Step index at `local` beats into the clip. Within each pair of swing units,
+    /// the second unit starts late (at `swing`% of the pair) and is compressed.
+    pub fn step_at(&self, local: f64, len: f64, n: usize) -> usize {
+        let d = len / n as f64;
+        let pos = local / d;
+        let sw = if self.swing > 0.0 {
+            (self.swing as f64 / 100.0).clamp(0.5, 0.75)
+        } else {
+            0.5
+        };
+        let u = self.swing_unit.max(1) as f64;
+        let pair_len = 2.0 * u;
+        let pair = (pos / pair_len).floor();
+        let within = pos - pair * pair_len;
+        let split = pair_len * sw;
+        let offset = if within < split {
+            (within / split * u).floor()
+        } else {
+            u + ((within - split) / (pair_len - split) * u).floor()
+        };
+        let step = (pair * pair_len + offset.min(pair_len - 1.0)) as usize;
+        step.min(n - 1)
+    }
+}
+
 /// A launched clip pattern playing on one track.
 #[derive(Debug)]
 pub struct TrackClipPlayer {
@@ -62,6 +126,11 @@ pub struct TrackClipPlayer {
     sf_drum_notes: Vec<u8>,
     /// Active sampled-bass notes this step.
     bass_notes: Vec<u8>,
+    pub feel: ClipFeel,
+    /// Velocity scale for the step being triggered.
+    step_vel: f32,
+    /// Steps left before the current notes are released on a rest.
+    gate_left: u32,
 }
 
 impl TrackClipPlayer {
@@ -88,6 +157,9 @@ impl TrackClipPlayer {
             sf_melodic_notes: Vec::new(),
             sf_drum_notes: Vec::new(),
             bass_notes: Vec::new(),
+            feel: ClipFeel::default(),
+            step_vel: 1.0,
+            gate_left: 0,
         }
     }
 
@@ -100,7 +172,10 @@ impl TrackClipPlayer {
         gain: f32,
         drum_program: u8,
         sf_program: u8,
+        feel: ClipFeel,
     ) {
+        self.feel = feel;
+        self.gate_left = 0;
         self.notes = notes;
         self.poly = poly;
         self.length_beats = length_beats.max(0.25);
@@ -171,7 +246,7 @@ impl TrackClipPlayer {
         if hits.is_empty() || !bass.is_ready() {
             return;
         }
-        let vel = (self.gain.max(0.4) * 1.05).clamp(0.25, 1.0);
+        let vel = (self.gain.max(0.4) * 1.05 * self.step_vel).clamp(0.08, 1.0);
         let art = BassArticulation::from_sf_program(self.sf_program);
         for &note in hits {
             bass.note_on(track, note, vel, art);
@@ -185,7 +260,7 @@ impl TrackClipPlayer {
             return;
         }
         // Shared velocity curve — preset gain nudges, fader (CC7) owns loudness.
-        let mut vel = (self.gain.max(0.35) * 1.15).clamp(0.22, 1.0);
+        let mut vel = (self.gain.max(0.35) * 1.15 * self.step_vel).clamp(0.06, 1.0);
         match self.kind {
             InstrumentKind::DrumKit => {
                 sampled.set_drum_program(self.drum_program);
@@ -213,6 +288,13 @@ impl TrackClipPlayer {
     }
 
     fn trigger_step(&mut self, note: u8) {
+        let base_gain = self.gain;
+        self.gain = (base_gain * self.step_vel).clamp(0.0, 1.0);
+        self.trigger_step_inner(note);
+        self.gain = base_gain;
+    }
+
+    fn trigger_step_inner(&mut self, note: u8) {
         match self.kind {
             InstrumentKind::SineSynth | InstrumentKind::MelodicSf => {
                 self.voice_saw.note_off();
@@ -301,13 +383,21 @@ impl TrackClipPlayer {
         }
 
         let len = self.length_beats as f64;
-        let local = beat_position.rem_euclid(len);
+        let origin = self.feel.anchor_beat.unwrap_or(0.0);
+        let local = (beat_position - origin).rem_euclid(len);
         let n = self.notes.len();
-        let step = ((local / len) * n as f64).floor() as usize % n;
+        let step = self.feel.step_at(local, len, n);
 
         if step != self.step {
             self.step = step;
             let hits = self.hits_at(step);
+            if hits.is_empty() && self.gate_left > 1 {
+                // Inside a held note: let it ring through this rest.
+                self.gate_left -= 1;
+                return self.render_voices(sampled, bass);
+            }
+            self.gate_left = if hits.is_empty() { 0 } else { self.feel.hold(step) };
+            self.step_vel = self.feel.velocity_scale(step);
             let prog = resolve_sf_program(self.kind, self.sf_program);
             let use_real_bass = bass.is_ready()
                 && (matches!(self.kind, InstrumentKind::ElectricBass)
@@ -327,6 +417,10 @@ impl TrackClipPlayer {
             }
         }
 
+        self.render_voices(sampled, bass)
+    }
+
+    fn render_voices(&mut self, sampled: &SampledPiano, bass: &SampledBass) -> f32 {
         match self.kind {
             InstrumentKind::SineSynth => self.voice_sine.process(),
             InstrumentKind::SawSynth => self.voice_saw.process(),
@@ -411,6 +505,7 @@ impl SessionSequencer {
         gain: f32,
         drum_program: u8,
         sf_program: u8,
+        feel: ClipFeel,
     ) {
         if let Some(t) = self.tracks.get_mut(track) {
             t.launch(
@@ -421,6 +516,7 @@ impl SessionSequencer {
                 gain,
                 drum_program,
                 sf_program,
+                feel,
             );
         }
     }
@@ -476,6 +572,7 @@ mod tests {
             0.4,
             0,
             0,
+            ClipFeel::default(),
         );
         assert!(seq.tracks[0].active);
         let mut buf = [0.0f32; 1];
@@ -503,10 +600,67 @@ mod tests {
             0.5,
             0,
             0,
+            ClipFeel::default(),
         );
         seq.stop_track(0, &mut sf, &mut bass);
         let mut buf = [0.0f32; 1];
         seq.process_tracks(0.1, &mut buf, &mut sf, &mut bass);
         assert_eq!(buf[0], 0.0);
+    }
+
+    #[test]
+    fn swing_delays_odd_steps() {
+        let straight = ClipFeel::default();
+        let swung = ClipFeel {
+            swing: 66.0,
+            ..ClipFeel::default()
+        };
+        // 16 steps over 4 beats: step 1 starts at 0.25 straight, ~0.33 swung.
+        assert_eq!(straight.step_at(0.26, 4.0, 16), 1);
+        assert_eq!(swung.step_at(0.26, 4.0, 16), 0);
+        assert_eq!(swung.step_at(0.34, 4.0, 16), 1);
+        assert_eq!(swung.step_at(0.5, 4.0, 16), 2);
+        // 8th swing: step 2 (the "and") moves from 0.5 to ~0.66 beats.
+        let shuffle = ClipFeel {
+            swing: 66.0,
+            swing_unit: 2,
+            ..ClipFeel::default()
+        };
+        assert_eq!(shuffle.step_at(0.55, 4.0, 16), 1);
+        assert_eq!(shuffle.step_at(0.67, 4.0, 16), 2);
+        assert_eq!(shuffle.step_at(1.0, 4.0, 16), 4);
+        assert_eq!(straight.step_at(3.99, 4.0, 16), 15);
+    }
+
+    #[test]
+    fn hold_sustains_through_rests() {
+        let mut seq = SessionSequencer::new(1, 48_000.0);
+        let mut sf = SampledPiano::try_load(48_000.0);
+        let mut bass = SampledBass::try_load(48_000.0);
+        seq.launch_track(
+            0,
+            vec![60, 0, 0, 0],
+            Vec::new(),
+            4.0,
+            InstrumentKind::SineSynth,
+            0.5,
+            0,
+            0,
+            ClipFeel {
+                holds: vec![4],
+                ..ClipFeel::default()
+            },
+        );
+        let mut buf = [0.0f32; 1];
+        let mut late = 0.0f32;
+        let sr = 48_000.0f64;
+        for i in 0..(sr as usize * 2) {
+            let beat = i as f64 * 2.0 / sr;
+            seq.process_tracks(beat, &mut buf, &mut sf, &mut bass);
+            if beat > 2.5 && beat < 3.5 {
+                late += buf[0].abs();
+            }
+        }
+        assert!(late > 1.0, "held note should still sound on step 3, got {late}");
     }
 }

@@ -9,17 +9,17 @@
 use super::generate_styles::{GenerateStyle, GrooveFamily};
 
 /// GM percussion (FluidR3 / channel 10).
-const KICK: u8 = 36;
-const RIM: u8 = 37;
-const SNARE: u8 = 38;
-const CLAP: u8 = 39;
-const TOM_L: u8 = 45;
-const TOM_M: u8 = 47;
-const TOM_H: u8 = 50;
-const HAT_C: u8 = 42;
-const HAT_O: u8 = 46;
-const CRASH: u8 = 49;
-const RIDE: u8 = 51;
+pub(crate) const KICK: u8 = 36;
+pub(crate) const RIM: u8 = 37;
+pub(crate) const SNARE: u8 = 38;
+pub(crate) const CLAP: u8 = 39;
+pub(crate) const TOM_L: u8 = 45;
+pub(crate) const TOM_M: u8 = 47;
+pub(crate) const TOM_H: u8 = 50;
+pub(crate) const HAT_C: u8 = 42;
+pub(crate) const HAT_O: u8 = 46;
+pub(crate) const CRASH: u8 = 49;
+pub(crate) const RIDE: u8 = 51;
 const RIDE_BELL: u8 = 53;
 const CONGA_H: u8 = 62;
 const CONGA_L: u8 = 64;

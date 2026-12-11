@@ -260,7 +260,17 @@ pub static STYLES: &[StyleInfo] = &[
     StyleInfo { label: "Fife & Drum Blues", region: "Americas Roots", bpm: 100.0, family: GrooveFamily::Blues, kit: "Room Kit" },
     StyleInfo { label: "Norteño", region: "Americas Roots", bpm: 120.0, family: GrooveFamily::Polka, kit: "Power Kit" },
     StyleInfo { label: "Huayno", region: "Americas Roots", bpm: 100.0, family: GrooveFamily::Polka, kit: "Room Kit" },
-    // ——— Classical / march ———
-    StyleInfo { label: "March", region: "Classical & March", bpm: 120.0, family: GrooveFamily::March, kit: "Power Kit" },
-    StyleInfo { label: "Baroque Pulse", region: "Classical & March", bpm: 80.0, family: GrooveFamily::Ambient, kit: "Room Kit" },
+    // ——— Classical & orchestral ———
+    StyleInfo { label: "March", region: "Classical & Orchestral", bpm: 120.0, family: GrooveFamily::March, kit: "Power Kit" },
+    StyleInfo { label: "Baroque Pulse", region: "Classical & Orchestral", bpm: 80.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
+    StyleInfo { label: "Baroque Prelude", region: "Classical & Orchestral", bpm: 72.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
+    StyleInfo { label: "Classical Sonata", region: "Classical & Orchestral", bpm: 126.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
+    StyleInfo { label: "Classical Rondo", region: "Classical & Orchestral", bpm: 112.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
+    StyleInfo { label: "Pizzicato Scherzo", region: "Classical & Orchestral", bpm: 138.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
+    StyleInfo { label: "Romantic Nocturne", region: "Classical & Orchestral", bpm: 62.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
+    StyleInfo { label: "Romantic Symphony", region: "Classical & Orchestral", bpm: 96.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
+    StyleInfo { label: "Impressionist", region: "Classical & Orchestral", bpm: 68.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
+    StyleInfo { label: "Minimalist Pulse", region: "Classical & Orchestral", bpm: 120.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
+    StyleInfo { label: "Epic Orchestral", region: "Classical & Orchestral", bpm: 100.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
+    StyleInfo { label: "Film Score Adagio", region: "Classical & Orchestral", bpm: 64.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
 ];

@@ -2,7 +2,10 @@ use nsr_core::{PluginDescriptor, PluginSlot};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{DspPlugin, GainPlugin, SimpleChorus, SimpleDelay, SimpleReverb, SoftClip};
+use crate::{
+    catalog, Compressor, DspPlugin, EqThree, GainPlugin, Limiter, SimpleChorus, SimpleDelay,
+    SimpleReverb, SoftClip, SvFilter,
+};
 
 #[derive(Debug, Error)]
 pub enum PluginHostError {
@@ -64,26 +67,29 @@ impl PluginHost {
     }
 
     pub fn available(&self) -> Vec<&'static str> {
-        vec![
-            "NSR Gain",
-            "NSR Soft Clip",
-            "NSR Delay",
-            "NSR Reverb",
-            "NSR Chorus",
-        ]
+        catalog().iter().map(|p| p.name).collect()
     }
 
     pub fn load(&mut self, name: &str) -> Result<usize, PluginHostError> {
-        let plugin: Box<dyn DspPlugin> = match name {
-            "NSR Gain" => Box::new(GainPlugin::new()),
-            "NSR Soft Clip" => Box::new(SoftClip::new()),
-            "NSR Delay" => Box::new(SimpleDelay::new(self.sample_rate)),
-            "NSR Reverb" => Box::new(SimpleReverb::new(self.sample_rate)),
-            "NSR Chorus" => Box::new(SimpleChorus::new(self.sample_rate)),
-            other => return Err(PluginHostError::Unknown(other.into())),
-        };
+        let plugin = Self::create(name, self.sample_rate)?;
         self.instances.push(plugin);
         Ok(self.instances.len() - 1)
+    }
+
+    /// Instantiate a built-in plugin by engine name.
+    pub fn create(name: &str, sample_rate: f32) -> Result<Box<dyn DspPlugin>, PluginHostError> {
+        Ok(match name {
+            "NSR Gain" => Box::new(GainPlugin::new()),
+            "NSR Soft Clip" => Box::new(SoftClip::new()),
+            "NSR Delay" => Box::new(SimpleDelay::new(sample_rate)),
+            "NSR Reverb" => Box::new(SimpleReverb::new(sample_rate)),
+            "NSR Chorus" => Box::new(SimpleChorus::new(sample_rate)),
+            "NSR Compressor" => Box::new(Compressor::new(sample_rate)),
+            "NSR Limiter" => Box::new(Limiter::new(sample_rate)),
+            "NSR EQ Three" => Box::new(EqThree::new(sample_rate)),
+            "NSR Filter" => Box::new(SvFilter::new(sample_rate)),
+            other => return Err(PluginHostError::Unknown(other.into())),
+        })
     }
 
     pub fn load_generated(&mut self, gen: &GeneratedPlugin) -> Result<usize, PluginHostError> {
@@ -98,6 +104,10 @@ impl PluginHost {
 
     pub fn get_mut(&mut self, index: usize) -> Option<&mut Box<dyn DspPlugin>> {
         self.instances.get_mut(index)
+    }
+
+    pub fn get(&self, index: usize) -> Option<&dyn DspPlugin> {
+        self.instances.get(index).map(|p| p.as_ref())
     }
 
     pub fn process_chain(&mut self, buffer: &mut [f32]) {

@@ -82,6 +82,12 @@ impl Mixer {
 
     /// Mix mono channel samples into a stereo frame with pan + soft limiting.
     pub fn mix_mono(&mut self, channel_samples: &[f32]) -> (f32, f32) {
+        self.mix_with_return(channel_samples, (0.0, 0.0))
+    }
+
+    /// Like [`Self::mix_mono`], plus a stereo return (e.g. the SoundFont reverb)
+    /// summed pre-master so it shares master gain and limiting with the tracks.
+    pub fn mix_with_return(&mut self, channel_samples: &[f32], ret: (f32, f32)) -> (f32, f32) {
         self.ensure_channels(channel_samples.len());
         let mut left = 0.0f32;
         let mut right = 0.0f32;
@@ -95,14 +101,9 @@ impl Mixer {
             let g = self.channel_gains.get(i).copied().unwrap_or(0.8);
             let pan = self.channel_pans.get(i).copied().unwrap_or(0.0);
             let (gl, gr) = Self::pan_gains(pan);
-            // Light per-track ceiling only when a channel is slamming — keeps quiet
-            // parts loud instead of tanh-squashing everything early.
-            let raw = s * g;
-            let wet = if raw.abs() > 0.85 {
-                raw.tanh()
-            } else {
-                raw
-            };
+            // Per-track safety ceiling: linear below the knee, so faders stay
+            // proportional and one loud track can't change another's level.
+            let wet = soft_knee(s * g, 0.85, 1.2);
             left += wet * gl;
             right += wet * gr;
             if let Some(p) = self.channel_peaks.get_mut(i) {
@@ -110,21 +111,11 @@ impl Mixer {
                 *p = (*p * 0.9995).max(level);
             }
         }
-        let driven_l = left * self.master_gain * 1.12;
-        let driven_r = right * self.master_gain * 1.12;
-        let out_l = (driven_l.tanh() * 0.97).clamp(-1.0, 1.0);
-        let out_r = (driven_r.tanh() * 0.97).clamp(-1.0, 1.0);
-        self.master_peak = (self.master_peak * 0.9995).max(out_l.abs().max(out_r.abs()));
-        (out_l, out_r)
-    }
-
-    /// Sum a CC7-levelled mono aux (SoundFont) into an already-limited stereo bus.
-    pub fn sum_aux(&mut self, left: f32, right: f32, mono: f32, pan: f32) -> (f32, f32) {
-        let (gl, gr) = Self::pan_gains(pan);
-        // SF aux sits alongside the stem mix — slight extra presence.
-        let wet = (mono * self.master_gain * 1.2).tanh() * 0.97;
-        let out_l = (left + wet * gl).clamp(-1.0, 1.0);
-        let out_r = (right + wet * gr).clamp(-1.0, 1.0);
+        left += ret.0;
+        right += ret.1;
+        // Master: linear up to −3 dBFS, then a soft knee into a 0.98 ceiling.
+        let out_l = soft_knee(left * self.master_gain, 0.7, 0.98);
+        let out_r = soft_knee(right * self.master_gain, 0.7, 0.98);
         self.master_peak = (self.master_peak * 0.9995).max(out_l.abs().max(out_r.abs()));
         (out_l, out_r)
     }
@@ -175,5 +166,43 @@ impl Mixer {
             self.master_peak = 0.0;
         }
         MeterLevels { tracks, master }
+    }
+}
+
+/// Unity gain below `knee`, then a smooth tanh shoulder approaching `ceiling`.
+/// Continuous in value and slope at the knee (no level jump when it engages).
+pub fn soft_knee(x: f32, knee: f32, ceiling: f32) -> f32 {
+    let a = x.abs();
+    if a <= knee {
+        return x;
+    }
+    let room = (ceiling - knee).max(1e-4);
+    let y = knee + room * ((a - knee) / room).tanh();
+    y.copysign(x)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn soft_knee_is_continuous_and_bounded() {
+        assert_eq!(soft_knee(0.5, 0.7, 0.98), 0.5);
+        let below = soft_knee(0.7, 0.7, 0.98);
+        let above = soft_knee(0.7001, 0.7, 0.98);
+        assert!((above - below).abs() < 1e-3);
+        assert!(soft_knee(10.0, 0.7, 0.98) <= 0.98);
+        assert!(soft_knee(-10.0, 0.7, 0.98) >= -0.98);
+    }
+
+    #[test]
+    fn one_track_level_does_not_move_another() {
+        let mut m = Mixer::new(2);
+        m.set_channel_level(0, 0.8, false);
+        m.set_channel_level(1, 0.8, false);
+        let (a, _) = m.mix_mono(&[0.2, 0.0]);
+        m.set_channel_level(1, 0.2, false);
+        let (b, _) = m.mix_mono(&[0.2, 0.0]);
+        assert!((a - b).abs() < 1e-6);
     }
 }

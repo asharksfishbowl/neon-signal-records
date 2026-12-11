@@ -75,6 +75,18 @@ pub struct Clip {
     /// When true, playback rate tracks project tempo / warp_bpm.
     #[serde(default)]
     pub warp_enabled: bool,
+    /// Per-step velocity (1–127). Missing or 0 = 100. Index-aligned with `notes`.
+    #[serde(default)]
+    pub velocities: Vec<u8>,
+    /// Per-step gate length in steps (0/1 = one step). Following rests sustain.
+    #[serde(default)]
+    pub holds: Vec<u8>,
+    /// MPC-style swing percent for odd steps (50 = straight, 66 = triplet). 0 = straight.
+    #[serde(default)]
+    pub swing: f32,
+    /// Steps per swung unit: 1 = 16th swing, 2 = 8th swing (jazz / shuffle).
+    #[serde(default)]
+    pub swing_unit: u8,
 }
 
 fn default_warp_bpm() -> f32 {
@@ -98,6 +110,10 @@ impl Clip {
             audio_path: None,
             warp_bpm: 120.0,
             warp_enabled: false,
+            velocities: Vec::new(),
+            holds: Vec::new(),
+            swing: 0.0,
+            swing_unit: 1,
         }
     }
 
@@ -122,6 +138,10 @@ impl Clip {
             audio_path: None,
             warp_bpm: 120.0,
             warp_enabled: false,
+            velocities: Vec::new(),
+            holds: Vec::new(),
+            swing: 0.0,
+            swing_unit: 1,
         }
     }
 
@@ -148,6 +168,10 @@ impl Clip {
             audio_path: None,
             warp_bpm: 120.0,
             warp_enabled: false,
+            velocities: Vec::new(),
+            holds: Vec::new(),
+            swing: 0.0,
+            swing_unit: 1,
         }
     }
 
@@ -167,6 +191,10 @@ impl Clip {
             audio_path: Some(path.into()),
             warp_bpm: 120.0,
             warp_enabled: true,
+            velocities: Vec::new(),
+            holds: Vec::new(),
+            swing: 0.0,
+            swing_unit: 1,
         }
     }
 
@@ -184,6 +212,8 @@ impl Clip {
         self.audio_path = Some(path.into());
         self.notes.clear();
         self.poly.clear();
+        self.velocities.clear();
+        self.holds.clear();
         self.instrument = None;
         self.color = [0x4d, 0x7c, 0xff];
         self.warp_enabled = true;
@@ -223,10 +253,32 @@ impl Clip {
         self.instrument = Some(instrument);
         self.notes = notes;
         self.poly.clear();
+        self.velocities.clear();
+        self.holds.clear();
         self.color = color;
         if self.length_beats < 0.25 {
             self.length_beats = 4.0;
         }
+    }
+
+    /// Velocity for a step (1–127), defaulting to 100.
+    pub fn velocity_at(&self, step: usize) -> u8 {
+        match self.velocities.get(step).copied() {
+            Some(v) if v > 0 => v.min(127),
+            _ => 100,
+        }
+    }
+
+    /// Gate length (steps) for a step, at least 1.
+    pub fn hold_at(&self, step: usize) -> u8 {
+        self.holds.get(step).copied().unwrap_or(1).max(1)
+    }
+
+    /// Set per-step feel (velocity, gate length) and swing for the current pattern.
+    pub fn set_feel(&mut self, velocities: Vec<u8>, holds: Vec<u8>, swing: f32) {
+        self.velocities = velocities;
+        self.holds = holds;
+        self.swing = swing;
     }
 
     /// Set a layered drum/melody pattern (each step = 0+ MIDI notes).
@@ -234,6 +286,8 @@ impl Clip {
         let (notes, poly) = split_poly_steps(&steps);
         self.notes = notes;
         self.poly = poly;
+        self.velocities.clear();
+        self.holds.clear();
         if self.kind == ClipKind::Empty && !self.notes.is_empty() {
             self.kind = ClipKind::Midi;
         }
@@ -243,6 +297,8 @@ impl Clip {
     pub fn set_notes(&mut self, notes: Vec<u8>) {
         self.notes = notes;
         self.poly.clear();
+        self.velocities.clear();
+        self.holds.clear();
         if self.kind == ClipKind::Empty && !self.notes.is_empty() {
             self.kind = ClipKind::Midi;
         }
@@ -266,6 +322,12 @@ impl Clip {
         if i <= self.poly.len() {
             self.poly.insert(i.min(self.poly.len()), Vec::new());
         }
+        if i < self.velocities.len() {
+            self.velocities.insert(i, 0);
+        }
+        if i < self.holds.len() {
+            self.holds.insert(i, 1);
+        }
         if self.kind == ClipKind::Empty {
             self.kind = ClipKind::Midi;
         }
@@ -284,6 +346,12 @@ impl Clip {
             if index < self.poly.len() {
                 self.poly.remove(index);
             }
+            if index < self.velocities.len() {
+                self.velocities.remove(index);
+            }
+            if index < self.holds.len() {
+                self.holds.remove(index);
+            }
             Some(self.notes.remove(index))
         } else {
             None
@@ -293,6 +361,8 @@ impl Clip {
     pub fn clear_notes(&mut self) {
         self.notes.clear();
         self.poly.clear();
+        self.velocities.clear();
+        self.holds.clear();
     }
 }
 

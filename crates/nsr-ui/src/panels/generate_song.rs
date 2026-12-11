@@ -10,9 +10,10 @@ use nsr_core::{ArrangementRegion, Clip, InstrumentId, InstrumentKind, Project, T
 use super::generate::{auto_role_for_track, prefer_drum_kit, GenerateState, TrackRole};
 use super::generate_styles::GenerateStyle;
 use super::generate_theory::{
-    genre_for, pick_song_progressions, render_bass, render_drums, render_harmony, render_melody,
-    swing_for, tonic_chord, Chord, DrumLevel, Genre, MelodyShape, Part, PolyPart, Rng,
-    NOTE_NAMES,
+    apply_dynamics, cadence_name, dynamics_label, genre_for, pick_song_progressions, render_bass,
+    render_drums, render_harmony, render_melody, render_texture, render_timpani, swing_for,
+    textures_for, tonic_chord, Chord, DrumLevel, Dynamic, Genre, MelodyShape, Part, PolyPart, Rng,
+    Texture, NOTE_NAMES,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +31,13 @@ enum Section {
     B,
     Head,
     Outro,
+    Exposition,
+    SecondTheme,
+    Development,
+    Recap,
+    Episode,
+    Climax,
+    Coda,
 }
 
 impl Section {
@@ -48,14 +56,28 @@ impl Section {
             Section::B => "B",
             Section::Head => "Head",
             Section::Outro => "Outro",
+            Section::Exposition => "Exposition",
+            Section::SecondTheme => "Second Theme",
+            Section::Development => "Development",
+            Section::Recap => "Recapitulation",
+            Section::Episode => "Episode",
+            Section::Climax => "Climax",
+            Section::Coda => "Coda",
         }
     }
 
     /// Which progression the section uses: 0 = verse, 1 = chorus, 2 = bridge.
     fn progression_slot(self) -> usize {
         match self {
-            Section::Chorus | Section::Hook | Section::Drop | Section::B | Section::Outro => 1,
-            Section::Bridge | Section::Break => 2,
+            Section::Chorus
+            | Section::Hook
+            | Section::Drop
+            | Section::B
+            | Section::Outro
+            | Section::SecondTheme
+            | Section::Climax
+            | Section::Coda => 1,
+            Section::Bridge | Section::Break | Section::Development | Section::Episode => 2,
             _ => 0,
         }
     }
@@ -64,18 +86,38 @@ impl Section {
         match self {
             Section::Intro | Section::Outro | Section::Break => 1,
             Section::Verse | Section::Build | Section::Bridge | Section::A | Section::Head => 2,
+            Section::Exposition | Section::Development | Section::Episode | Section::Coda => 2,
             Section::Chorus | Section::Hook | Section::Solo | Section::B => 3,
-            Section::Drop => 4,
+            Section::SecondTheme | Section::Recap => 3,
+            Section::Drop | Section::Climax => 4,
+        }
+    }
+
+    /// Sections that restate earlier material reuse its seed (the recapitulation
+    /// brings back the exposition theme).
+    fn material(self) -> Section {
+        match self {
+            Section::Recap => Section::Exposition,
+            s => s,
         }
     }
 
     fn melody(self) -> Option<MelodyShape> {
         match self {
-            Section::Verse | Section::A | Section::Head => Some(MelodyShape::Verse),
-            Section::Chorus | Section::Hook | Section::Drop | Section::B => Some(MelodyShape::Chorus),
-            Section::Bridge | Section::Break => Some(MelodyShape::Bridge),
+            Section::Verse | Section::A | Section::Head | Section::Exposition | Section::Recap => {
+                Some(MelodyShape::Verse)
+            }
+            Section::Chorus
+            | Section::Hook
+            | Section::Drop
+            | Section::B
+            | Section::SecondTheme
+            | Section::Climax => Some(MelodyShape::Chorus),
+            Section::Bridge | Section::Break | Section::Development | Section::Episode => {
+                Some(MelodyShape::Bridge)
+            }
             Section::Solo => Some(MelodyShape::Solo),
-            Section::Intro | Section::Build | Section::Outro => None,
+            Section::Intro | Section::Build | Section::Outro | Section::Coda => None,
         }
     }
 
@@ -87,8 +129,8 @@ impl Section {
         match self {
             Section::Break => DrumLevel::None,
             Section::Build => DrumLevel::Build,
-            Section::Intro | Section::Outro if quiet_intro => DrumLevel::None,
-            Section::Intro | Section::Outro => DrumLevel::Light,
+            Section::Intro | Section::Outro | Section::Coda if quiet_intro => DrumLevel::None,
+            Section::Intro | Section::Outro | Section::Coda => DrumLevel::Light,
             _ => DrumLevel::Full,
         }
     }
@@ -98,10 +140,52 @@ impl Section {
     }
 }
 
-/// Song form per genre: (section, bars).
-fn song_form(genre: Genre) -> Vec<(Section, usize)> {
+/// Song form per genre: (section, bars) plus a teaching name for the form.
+fn song_form(genre: Genre, style: GenerateStyle, rng: &mut Rng) -> (Vec<(Section, usize)>, Option<&'static str>) {
     use Section::*;
-    match genre {
+    let label = style.label();
+    let rondo = if label.contains("Rondo") || label.contains("Scherzo") {
+        true
+    } else if label.contains("Sonata") {
+        false
+    } else {
+        rng.chance(0.5)
+    };
+    let concert = match genre {
+        Genre::Classical if rondo => Some((
+            vec![(A, 8), (B, 8), (A, 8), (Episode, 8), (A, 8), (Coda, 4)],
+            "Rondo form (A B A C A)",
+        )),
+        Genre::Classical => Some((
+            vec![
+                (Exposition, 8),
+                (SecondTheme, 8),
+                (Development, 8),
+                (Recap, 8),
+                (SecondTheme, 8),
+                (Coda, 4),
+            ],
+            "Sonata form (exposition, development, recapitulation)",
+        )),
+        Genre::Baroque => Some((vec![(A, 8), (A, 8), (B, 8), (B, 8), (Coda, 4)], "Binary form (A A B B)")),
+        Genre::Romantic | Genre::Impressionist => Some((
+            vec![(Intro, 4), (A, 8), (B, 8), (A, 8), (Coda, 4)],
+            "Ternary form (A B A)",
+        )),
+        Genre::Minimalist => Some((
+            vec![(Intro, 8), (A, 8), (B, 8), (A, 8), (B, 8), (Outro, 8)],
+            "Process music (slow gradual change)",
+        )),
+        Genre::Cinematic => Some((
+            vec![(Intro, 4), (A, 8), (Build, 8), (Climax, 8), (Break, 8), (Climax, 8), (Coda, 8)],
+            "Film cue (theme, build, climax)",
+        )),
+        _ => None,
+    };
+    if let Some((form, name)) = concert {
+        return (form, Some(name));
+    }
+    let form = match genre {
         Genre::Edm => vec![
             (Intro, 8),
             (Build, 8),
@@ -156,6 +240,79 @@ fn song_form(genre: Genre) -> Vec<(Section, usize)> {
             (Chorus, 8),
             (Outro, 4),
         ],
+    };
+    (form, None)
+}
+
+/// Dynamic marking at the start and end of a section (equal = no hairpin).
+fn section_dynamics(sec: Section, genre: Genre) -> (Dynamic, Dynamic) {
+    use Dynamic::*;
+    if !genre.is_orchestral() {
+        return match sec {
+            Section::Build => (Mp, F),
+            Section::Outro => (Mf, P),
+            _ => (Mf, Mf),
+        };
+    }
+    if genre == Genre::Baroque {
+        // Terraced dynamics: sudden loud/soft blocks, no hairpins.
+        return match sec {
+            Section::B => (P, P),
+            Section::Coda | Section::A => (F, F),
+            _ => (Mf, Mf),
+        };
+    }
+    if genre == Genre::Minimalist {
+        return match sec {
+            Section::Intro => (Pp, P),
+            Section::A => (P, Mp),
+            Section::B => (Mp, Mf),
+            _ => (Mf, Pp),
+        };
+    }
+    match sec {
+        Section::Intro => (P, Mp),
+        Section::A | Section::Exposition => (Mf, Mf),
+        Section::B if genre == Genre::Romantic => (Mp, F),
+        Section::B | Section::SecondTheme => (F, F),
+        Section::Development | Section::Episode => (Mp, F),
+        Section::Recap => (F, F),
+        Section::Build => (P, F),
+        Section::Climax => (Ff, Ff),
+        Section::Break => (P, P),
+        Section::Coda => (F, Pp),
+        Section::Outro => (Mf, Pp),
+        _ => (Mf, Mf),
+    }
+}
+
+/// Accompaniment texture for a concert-music section.
+fn section_texture(sec: Section, genre: Genre, main: Texture, alt: Texture) -> Texture {
+    if genre == Genre::Cinematic {
+        return match sec {
+            Section::Intro | Section::Break | Section::Coda => Texture::Sustain,
+            Section::Build => Texture::Tremolo,
+            _ => main,
+        };
+    }
+    let contrast = matches!(sec, Section::Development | Section::Episode | Section::Break)
+        || (sec == Section::B && genre != Genre::Baroque);
+    if contrast {
+        alt
+    } else {
+        main
+    }
+}
+
+/// Whether the timpani plays in a concert section.
+fn timpani_plays(sec: Section, genre: Genre, crescendo: bool) -> bool {
+    let e = sec.energy();
+    match genre {
+        Genre::Minimalist | Genre::Impressionist => false,
+        Genre::Baroque => e >= 3 || sec == Section::Coda,
+        Genre::Classical | Genre::Romantic => e >= 3 || crescendo,
+        Genre::Cinematic => e >= 2 || crescendo,
+        _ => false,
     }
 }
 
@@ -176,7 +333,7 @@ fn section_progression(
         chords.extend(again);
     }
     chords.truncate(bars.max(1));
-    if section == Section::Outro {
+    if matches!(section, Section::Outro | Section::Coda) {
         if let Some(last) = chords.last_mut() {
             *last = tonic_chord(genre, minor);
         }
@@ -193,9 +350,68 @@ fn find_instrument(project: &Project, names: &[&str], kind: Option<InstrumentKin
     kind.and_then(|k| project.instruments.iter().find(|i| i.kind == k).map(|i| i.id))
 }
 
-/// Genre-appropriate sound for a role (used for new or empty tracks).
-fn instrument_for(project: &Project, genre: Genre, role: TrackRole, style: GenerateStyle) -> Option<InstrumentId> {
+/// Concert-music instrumentation per role; `dup` picks an alternate for extra
+/// tracks of the same role (second melody, sustained string layer).
+fn orchestral_names(genre: Genre, role: TrackRole, dup: usize) -> &'static [&'static str] {
     use Genre::*;
+    match (role, dup > 0) {
+        (TrackRole::Drums, _) => &["Timpani Orch", "Timpani"],
+        (TrackRole::Bass, _) => match genre {
+            Baroque | Romantic | Minimalist => &["Solo Cello", "Contrabass"],
+            _ => &["Contrabass", "Solo Cello"],
+        },
+        (TrackRole::Harmony, false) => match genre {
+            Baroque => &["Harpsichord", "Grand Piano"],
+            Impressionist => &["Harp", "Grand Piano"],
+            Minimalist => &["Grand Piano", "Marimba"],
+            Cinematic => &["Cinema Strings", "String Section"],
+            _ => &["Grand Piano"],
+        },
+        (TrackRole::Harmony, true) => match genre {
+            Cinematic => &["Choir Aahs", "String Section"],
+            Impressionist => &["Velvet Ensemble", "String Section"],
+            _ => &["String Section"],
+        },
+        (TrackRole::Melody, false) => match genre {
+            Baroque => &["Solo Violin", "Oboe"],
+            Romantic => &["Solo Violin", "Clarinet"],
+            Impressionist => &["Concert Flute", "Oboe"],
+            Minimalist => &["Clarinet", "Concert Flute"],
+            Cinematic => &["French Horn", "Brass Section"],
+            _ => &["Concert Flute", "Solo Violin"],
+        },
+        (TrackRole::Melody, true) => match genre {
+            Baroque => &["Oboe", "Concert Flute"],
+            Cinematic => &["Solo Cello", "Brass Section"],
+            Romantic => &["Solo Cello", "Clarinet"],
+            _ => &["Oboe", "Clarinet"],
+        },
+    }
+}
+
+/// Genre-appropriate sound for a role.
+fn instrument_for(
+    project: &Project,
+    genre: Genre,
+    role: TrackRole,
+    style: GenerateStyle,
+    dup: usize,
+) -> Option<InstrumentId> {
+    use Genre::*;
+    if genre.is_orchestral() {
+        let label = style.label();
+        let names = match (role, dup) {
+            (TrackRole::Harmony, 0) if label.contains("Pizzicato") => &["Pizzicato Strings", "Harp"][..],
+            (TrackRole::Melody, 0) if label.contains("Nocturne") => &["Grand Piano"][..],
+            _ => orchestral_names(genre, role, dup),
+        };
+        let kind = match role {
+            TrackRole::Drums => None,
+            TrackRole::Bass => Some(InstrumentKind::Strings),
+            _ => Some(InstrumentKind::GrandPiano),
+        };
+        return find_instrument(project, names, kind);
+    }
     match role {
         TrackRole::Drums => prefer_drum_kit(project, style),
         TrackRole::Bass => {
@@ -208,6 +424,9 @@ fn instrument_for(project: &Project, genre: Genre, role: TrackRole, style: Gener
             };
             find_instrument(project, names, Some(InstrumentKind::ElectricBass))
         }
+        TrackRole::Harmony if dup > 0 => {
+            find_instrument(project, &["Warm Pad", "String Section"], Some(InstrumentKind::GrandPiano))
+        }
         TrackRole::Harmony => {
             let names: &[&str] = match genre {
                 Jazz | RnB | HipHop | Funk => &["Neon Rhodes", "Bright EP"],
@@ -217,7 +436,7 @@ fn instrument_for(project: &Project, genre: Genre, role: TrackRole, style: Gener
                 Reggae => &["Drawbar Organ", "Clean Electric"],
                 Latin | Bossa => &["Nylon Guitar"],
                 Country => &["Steel Guitar"],
-                Classical | World => &["String Section"],
+                World => &["String Section"],
                 Blues => &["Rock Organ", "Neon Rhodes"],
                 _ => &["Grand Piano"],
             };
@@ -239,7 +458,6 @@ fn instrument_for(project: &Project, genre: Genre, role: TrackRole, style: Gener
                 Ambient => &["Celesta", "Vibraphone"],
                 Country => &["Steel Guitar", "Harmonica"],
                 World => &["Oboe", "Pan Flute"],
-                Classical => &["Concert Flute"],
                 _ => &["Square Lead", "Bright EP"],
             };
             find_instrument(project, names, Some(InstrumentKind::MelodicSf))
@@ -247,9 +465,29 @@ fn instrument_for(project: &Project, genre: Genre, role: TrackRole, style: Gener
     }
 }
 
+fn role_track_name(role: TrackRole, dup: usize, orchestral: bool) -> &'static str {
+    match (role, dup > 0, orchestral) {
+        (TrackRole::Drums, _, true) => "Timpani Perc",
+        (TrackRole::Drums, _, false) => "Drums",
+        (TrackRole::Bass, _, true) => "Basses",
+        (TrackRole::Bass, _, false) => "Bass",
+        (TrackRole::Harmony, true, _) => "String Pad",
+        (TrackRole::Harmony, false, _) => "Chords",
+        (TrackRole::Melody, _, _) => "Lead",
+    }
+}
+
 /// Decide a role for every MIDI track, reusing duplicate-role empty tracks for
-/// missing roles and adding new tracks when needed.
-fn assign_roles(project: &mut Project, genre: Genre, style: GenerateStyle) -> Vec<(usize, TrackRole)> {
+/// missing roles and adding new tracks when needed. Concert genres also get a
+/// sustained string layer. With `reinstrument`, every role track gets a sound
+/// that fits the genre; otherwise only tracks without one do.
+fn assign_roles(
+    project: &mut Project,
+    genre: Genre,
+    style: GenerateStyle,
+    reinstrument: bool,
+) -> Vec<(usize, TrackRole)> {
+    let orchestral = genre.is_orchestral();
     let mut roles: Vec<(usize, TrackRole)> = (0..project.tracks.len())
         .filter(|&t| project.tracks[t].kind == TrackKind::Midi)
         .map(|t| (t, auto_role_for_track(project, t)))
@@ -265,38 +503,37 @@ fn assign_roles(project: &mut Project, genre: Genre, style: GenerateStyle) -> Ve
             let no_inst = project.tracks[*t].instrument.is_none();
             dupes > 1 && (empty || no_inst)
         });
-        let track = match spare {
-            Some(i) => {
-                roles[i].1 = role;
-                roles[i].0
-            }
+        match spare {
+            Some(i) => roles[i].1 = role,
             None => {
-                let name = match role {
-                    TrackRole::Drums => "Drums",
-                    TrackRole::Bass => "Bass",
-                    TrackRole::Harmony => "Keys",
-                    TrackRole::Melody => "Lead",
-                };
-                let t = project.add_midi_track(name);
+                let t = project.add_midi_track(role_track_name(role, 0, orchestral));
                 roles.push((t, role));
-                t
             }
-        };
-        if let Some(inst) = instrument_for(project, genre, role, style) {
-            let _ = project.assign_instrument(track, inst);
         }
     }
-    // Tracks with no sound at all get one that fits their role.
+    if orchestral && roles.iter().filter(|(_, r)| *r == TrackRole::Harmony).count() < 2 {
+        let t = project.add_midi_track(role_track_name(TrackRole::Harmony, 1, true));
+        roles.push((t, TrackRole::Harmony));
+    }
+
+    let mut seen = [0usize; 4];
     for &(t, role) in &roles {
-        if project.tracks[t].instrument.is_none() {
-            if let Some(inst) = instrument_for(project, genre, role, style) {
+        let dup = seen[role as usize];
+        seen[role as usize] += 1;
+        let current_kind = project.tracks[t]
+            .instrument
+            .and_then(|id| project.instrument(id))
+            .map(|i| i.kind);
+        let wrong_drums = role == TrackRole::Drums
+            && (orchestral || current_kind != Some(InstrumentKind::DrumKit));
+        if reinstrument || wrong_drums || current_kind.is_none() {
+            if let Some(inst) = instrument_for(project, genre, role, style, dup) {
                 let _ = project.assign_instrument(t, inst);
             }
         }
-    }
-    if let Some(&(t, _)) = roles.iter().find(|(_, r)| *r == TrackRole::Drums) {
-        if let Some(kit) = prefer_drum_kit(project, style) {
-            let _ = project.assign_instrument(t, kit);
+        // Keep the role stable for the next song when the new sound would read differently.
+        if auto_role_for_track(project, t) != role {
+            project.tracks[t].name = role_track_name(role, dup, orchestral).to_string();
         }
     }
     roles
@@ -318,10 +555,19 @@ fn poly_clip(name: String, inst: InstrumentId, part: PolyPart, color: [u8; 3]) -
 
 fn section_color(section: Section) -> [u8; 3] {
     match section {
-        Section::Intro | Section::Outro => [0x4d, 0x7c, 0xff],
-        Section::Verse | Section::A | Section::Head => [0xb9, 0x67, 0xff],
-        Section::Chorus | Section::Hook | Section::Drop | Section::B => [0xff, 0x2b, 0xd6],
-        Section::Bridge | Section::Break => [0x00, 0xf0, 0xff],
+        Section::Intro | Section::Outro | Section::Coda => [0x4d, 0x7c, 0xff],
+        Section::Verse | Section::A | Section::Head | Section::Exposition | Section::Recap => {
+            [0xb9, 0x67, 0xff]
+        }
+        Section::Chorus
+        | Section::Hook
+        | Section::Drop
+        | Section::B
+        | Section::SecondTheme
+        | Section::Climax => [0xff, 0x2b, 0xd6],
+        Section::Bridge | Section::Break | Section::Development | Section::Episode => {
+            [0x00, 0xf0, 0xff]
+        }
         Section::Solo => [0xff, 0x8a, 0x5c],
         Section::Build => [0xff, 0xd1, 0x6e],
     }
@@ -352,14 +598,19 @@ pub fn apply_generate_song(project: &mut Project, state: &mut GenerateState, sur
     }
     let key = state.root % 12;
     let progs = pick_song_progressions(genre, minor, &mut rng);
-    let form = song_form(genre);
+    let (form, form_name) = song_form(genre, style, &mut rng);
     let (swing, swing_unit) = swing_for(style);
+    let orchestral = genre.is_orchestral();
+    let (main_tex, alt_tex) = {
+        let (main, alt) = textures_for(genre);
+        (*rng.pick(main), *rng.pick(alt))
+    };
 
     // Tempo: the style's home BPM with a little human variation.
     let bpm = (style.bpm() + rng.range(7) as f32 - 3.0).max(40.0);
     project.set_tempo(bpm);
 
-    let roles = assign_roles(project, genre, style);
+    let roles = assign_roles(project, genre, style, surprise);
 
     // One scene per unique section, in order of first appearance.
     let mut unique: Vec<(Section, usize)> = Vec::new();
@@ -385,12 +636,42 @@ pub fn apply_generate_song(project: &mut Project, state: &mut GenerateState, sur
         }
     }
 
+    // Teaching notes: every technique the song actually uses, in order.
+    let mut terms: Vec<String> = Vec::new();
+    let mut learn = |t: &str| {
+        if !terms.iter().any(|x| x == t) {
+            terms.push(t.to_string());
+        }
+    };
+    if let Some(name) = form_name {
+        learn(name);
+    }
+
+    let seed_base = rng.next();
     for (si, &(sec, bars)) in unique.iter().enumerate() {
         let chords = section_progression(sec, bars, &progs, genre, minor);
         let chord_names: Vec<String> = chords.iter().take(4).map(|c| c.name(key)).collect();
+        let (dyn_start, dyn_end) = section_dynamics(sec, genre);
+        let crescendo = dyn_end > dyn_start;
+        let shaped = orchestral || dyn_start != dyn_end;
         if let Some(scene) = project.scenes.get_mut(si) {
-            scene.name = format!("{} · {}", sec.label(), chord_names.join(" "));
+            scene.name = if shaped {
+                format!("{} · {} · {}", sec.label(), dynamics_label(dyn_start, dyn_end), chord_names.join(" "))
+            } else {
+                format!("{} · {}", sec.label(), chord_names.join(" "))
+            };
         }
+        if orchestral {
+            if crescendo {
+                learn("crescendo");
+            } else if dyn_end < dyn_start {
+                learn("decrescendo (diminuendo)");
+            }
+            if let Some(c) = cadence_name(&chords, minor) {
+                learn(c);
+            }
+        }
+        let texture = section_texture(sec, genre, main_tex, alt_tex);
         let clip_bars = chords.len();
         let color = section_color(sec);
         let mut role_count = [0usize; 4];
@@ -404,9 +685,16 @@ pub fn apply_generate_song(project: &mut Project, state: &mut GenerateState, sur
                 .instrument
                 .or_else(|| project.instruments.first().map(|i| i.id))
                 .unwrap_or_else(InstrumentId::new);
-            let mut part_rng = Rng::new(rng.next() ^ (t as u32).wrapping_mul(0x85EB_CA6B));
-            let name = format!("{} {}", sec.label(), role_label(role));
+            let material = (sec.material() as u32 + 1).wrapping_mul(0x9E37_79B9);
+            let mut part_rng = Rng::new(seed_base ^ material ^ (t as u32).wrapping_mul(0x85EB_CA6B));
+            let name = format!("{} {}", sec.label(), role_label(role, orchestral));
             let clip = match role {
+                TrackRole::Drums if orchestral => (timpani_plays(sec, genre, crescendo)
+                    && !style.label().contains("Nocturne"))
+                .then(|| {
+                    let part = render_timpani(&chords, key, genre, sec.energy(), crescendo, &mut part_rng);
+                    poly_clip(name, inst, part, color)
+                }),
                 TrackRole::Drums => {
                     let level = sec.drums(genre);
                     if level == DrumLevel::None {
@@ -420,6 +708,18 @@ pub fn apply_generate_song(project: &mut Project, state: &mut GenerateState, sur
                 TrackRole::Bass => sec
                     .has_bass()
                     .then(|| mono_clip(name, inst, render_bass(&chords, key, genre, sec.energy(), &mut part_rng), color)),
+                TrackRole::Harmony if dup > 0 => {
+                    let layer = if genre == Genre::Baroque { Texture::Chorale } else { Texture::Sustain };
+                    let mut part = render_texture(&chords, key, layer, sec.energy(), &mut part_rng);
+                    for v in part.vels.iter_mut() {
+                        *v = (*v as u32 * 80 / 100) as u8;
+                    }
+                    Some(poly_clip(format!("{} · {}", sec.label(), layer.label()), inst, part, color))
+                }
+                TrackRole::Harmony if orchestral => {
+                    let part = render_texture(&chords, key, texture, sec.energy(), &mut part_rng);
+                    Some(poly_clip(format!("{} · {}", sec.label(), texture.label()), inst, part, color))
+                }
                 TrackRole::Harmony => Some(poly_clip(
                     name,
                     inst,
@@ -443,12 +743,47 @@ pub fn apply_generate_song(project: &mut Project, state: &mut GenerateState, sur
                         c.length_beats = (clip_bars * 4) as f32;
                         c.swing = swing;
                         c.swing_unit = swing_unit;
+                        let is_kit = role == TrackRole::Drums && !orchestral;
+                        if shaped && !is_kit {
+                            apply_dynamics(&mut c.velocities, dyn_start, dyn_end);
+                        }
+                        if orchestral && role == TrackRole::Harmony && dup == 0 {
+                            learn(texture.label());
+                        }
+                        if orchestral && role == TrackRole::Drums {
+                            learn(if matches!(genre, Genre::Baroque | Genre::Classical) {
+                                "timpani on tonic & dominant"
+                            } else {
+                                "timpani"
+                            });
+                            if crescendo {
+                                learn("timpani roll");
+                            }
+                        }
                         c
                     }
                     None => Clip::empty(format!("Slot {}", si + 1)),
                 };
             }
         }
+    }
+    match genre {
+        Genre::Baroque => {
+            learn("terraced dynamics");
+            learn("basso continuo");
+        }
+        Genre::Impressionist => {
+            learn("pedal point");
+            learn(if minor { "Dorian mode" } else { "Lydian mode" });
+        }
+        Genre::Minimalist => learn("repeating arpeggio patterns"),
+        _ => {}
+    }
+    if minor && matches!(genre, Genre::Baroque | Genre::Classical | Genre::Romantic) {
+        learn("harmonic minor (raised leading tone)");
+    }
+    if form.iter().any(|(s, _)| *s == Section::Recap) {
+        learn("recapitulation restates the exposition theme");
     }
 
     // Arrangement: sections in song order on every track that plays in them.
@@ -477,7 +812,7 @@ pub fn apply_generate_song(project: &mut Project, state: &mut GenerateState, sur
 
     let total_bars: usize = form.iter().map(|(_, b)| b).sum();
     let form_text: Vec<&str> = form.iter().map(|(s, _)| s.label()).collect();
-    Ok(format!(
+    let mut msg = format!(
         "Random song · {} ({}) · {} {} · {:.0} BPM · {} bars · {}",
         style.label(),
         genre.label(),
@@ -486,15 +821,23 @@ pub fn apply_generate_song(project: &mut Project, state: &mut GenerateState, sur
         bpm,
         total_bars,
         form_text.join(" → ")
-    ))
+    );
+    if !terms.is_empty() {
+        msg.push_str(" · Learn: ");
+        msg.push_str(&terms.join(", "));
+    }
+    Ok(msg)
 }
 
-fn role_label(role: TrackRole) -> &'static str {
-    match role {
-        TrackRole::Melody => "Lead",
-        TrackRole::Harmony => "Chords",
-        TrackRole::Bass => "Bass",
-        TrackRole::Drums => "Drums",
+fn role_label(role: TrackRole, orchestral: bool) -> &'static str {
+    match (role, orchestral) {
+        (TrackRole::Melody, true) => "Theme",
+        (TrackRole::Melody, false) => "Lead",
+        (TrackRole::Harmony, _) => "Chords",
+        (TrackRole::Bass, true) => "Basses",
+        (TrackRole::Bass, false) => "Bass",
+        (TrackRole::Drums, true) => "Timpani",
+        (TrackRole::Drums, false) => "Drums",
     }
 }
 
@@ -521,11 +864,18 @@ mod tests {
                 assert!(!clip.is_empty(), "{msg}: empty clip in region {}", r.name);
                 assert_eq!(clip.notes.len(), (clip.length_beats as usize / 4) * STEPS_PER_BAR);
             }
-            // All four roles are present.
+            // A percussion track is present (drum kit, or timpani for concert styles).
+            let orchestral = genre_for(state.style).is_orchestral();
             let has_drums = project.tracks.iter().any(|t| {
                 t.instrument
                     .and_then(|id| project.instrument(id))
-                    .map(|i| i.kind == InstrumentKind::DrumKit)
+                    .map(|i| {
+                        if orchestral {
+                            i.name.contains("Timpani")
+                        } else {
+                            i.kind == InstrumentKind::DrumKit
+                        }
+                    })
                     .unwrap_or(false)
             });
             assert!(has_drums, "{msg}");
@@ -547,5 +897,88 @@ mod tests {
         eprintln!("{msg}: peak {peak:.3} rms {rms:.3}");
         assert!(rms > 0.01, "song too quiet: rms {rms}");
         assert!(peak <= 1.0, "song clipped: peak {peak}");
+    }
+
+    #[test]
+    fn every_concert_style_writes_an_orchestral_song() {
+        let concert: Vec<GenerateStyle> = GenerateStyle::all()
+            .filter(|s| genre_for(*s).is_orchestral())
+            .collect();
+        assert!(concert.len() >= 10, "only {} concert styles", concert.len());
+        for style in concert {
+            let mut project = Project::blank();
+            let mut state = GenerateState {
+                seed: 99,
+                style,
+                ..GenerateState::default()
+            };
+            let msg = apply_generate_song(&mut project, &mut state, false).expect("song");
+            assert!(msg.contains("Learn:"), "{msg}");
+            assert!(!project.arrangement.regions.is_empty(), "{msg}");
+            for r in &project.arrangement.regions {
+                assert!(!project.tracks[r.track].clips[r.scene].is_empty(), "{msg}");
+            }
+            // Drum role switched to timpani, never left on a kit.
+            let kit_with_notes = project.tracks.iter().any(|t| {
+                let kit = t
+                    .instrument
+                    .and_then(|id| project.instrument(id))
+                    .map(|i| i.kind == InstrumentKind::DrumKit)
+                    .unwrap_or(false);
+                kit && t.clips.iter().any(|c| !c.is_empty())
+            });
+            assert!(!kit_with_notes, "{msg}: drum kit still playing");
+            let label = style.label();
+            if label.contains("Sonata") {
+                assert!(msg.contains("Sonata form") && msg.contains("Recapitulation"), "{msg}");
+            }
+            if label.contains("Rondo") {
+                assert!(msg.contains("Rondo"), "{msg}");
+            }
+        }
+    }
+
+    #[test]
+    fn concert_song_shapes_dynamics() {
+        let mut project = Project::blank();
+        let mut state = GenerateState {
+            seed: 7,
+            style: GenerateStyle::named("Epic Orchestral").unwrap(),
+            ..GenerateState::default()
+        };
+        let msg = apply_generate_song(&mut project, &mut state, false).expect("song");
+        assert!(msg.contains("crescendo") && msg.contains("ostinato"), "{msg}");
+        // The Build scene is marked with a crescendo and gets louder across the clip.
+        let si = project.scenes.iter().position(|s| s.name.starts_with("Build")).expect("build scene");
+        assert!(project.scenes[si].name.contains("cresc."), "{}", project.scenes[si].name);
+        let clip = project
+            .tracks
+            .iter()
+            .map(|t| &t.clips[si])
+            .find(|c| c.name.contains("tremolo"))
+            .expect("tremolo clip");
+        let vels: Vec<u8> = clip.velocities.iter().copied().filter(|&v| v > 0).collect();
+        let first = vels[..8].iter().map(|&v| v as u32).sum::<u32>();
+        let last = vels[vels.len() - 8..].iter().map(|&v| v as u32).sum::<u32>();
+        assert!(last > first + 80, "no crescendo: {first} → {last}");
+    }
+
+    #[test]
+    fn concert_song_renders_audibly_without_clipping() {
+        for name in ["Classical Sonata", "Epic Orchestral", "Romantic Nocturne"] {
+            let mut project = Project::blank();
+            let mut state = GenerateState {
+                seed: 4321,
+                style: GenerateStyle::named(name).unwrap(),
+                ..GenerateState::default()
+            };
+            let msg = apply_generate_song(&mut project, &mut state, false).expect("song");
+            let pcm = nsr_audio::render_progression(&project, 22_050.0, Some(8.0));
+            let peak = pcm.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            let rms = (pcm.iter().map(|s| s * s).sum::<f32>() / pcm.len().max(1) as f32).sqrt();
+            eprintln!("{msg}: peak {peak:.3} rms {rms:.3}");
+            assert!(rms > 0.005, "{name} too quiet: rms {rms}");
+            assert!(peak <= 1.0, "{name} clipped: peak {peak}");
+        }
     }
 }

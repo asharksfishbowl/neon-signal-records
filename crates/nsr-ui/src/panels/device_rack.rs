@@ -1,6 +1,6 @@
 use egui::{Color32, RichText, Ui};
 use nsr_core::Project;
-use nsr_plugins::PluginHost;
+use nsr_plugins::{catalog, default_params, plugin_info};
 
 use super::dial::{dial, format_pan};
 use crate::theme::{BRAND_PURPLE_EGUI, NEON_CYAN, NEON_MAGENTA};
@@ -10,7 +10,7 @@ pub fn draw_device_rack(
     ui: &mut Ui,
     project: &mut Project,
     selected_track: usize,
-    host: &mut PluginHost,
+    fx_meters: &[f32],
 ) -> Option<nsr_core::InstrumentId> {
     if selected_track >= project.tracks.len() {
         ui.label("No track selected.");
@@ -20,7 +20,7 @@ pub fn draw_device_rack(
     // Scope all widgets to this track so switching tracks remounts the rack cleanly.
     let mut changed = None;
     ui.push_id(selected_track, |ui| {
-        changed = draw_device_rack_inner(ui, project, selected_track, host);
+        changed = draw_device_rack_inner(ui, project, selected_track, fx_meters);
     });
     changed
 }
@@ -29,7 +29,7 @@ fn draw_device_rack_inner(
     ui: &mut Ui,
     project: &mut Project,
     selected_track: usize,
-    host: &mut PluginHost,
+    fx_meters: &[f32],
 ) -> Option<nsr_core::InstrumentId> {
     let track_name = project.tracks[selected_track].name.clone();
     ui.label(
@@ -172,59 +172,134 @@ fn draw_device_rack_inner(
     });
 
     ui.add_space(8.0);
-    ui.label(RichText::new("Plugins").small().strong());
-
-    if track.device_rack.is_empty() {
-        ui.label(RichText::new("Empty rack — load a built-in effect.").weak());
-    } else {
-        for (slot_i, slot) in track.device_rack.iter_mut().enumerate() {
-            ui.group(|ui| {
-                ui.horizontal(|ui| {
-                    ui.label(&slot.plugin.name);
-                    ui.checkbox(&mut slot.bypassed, "Bypass");
-                });
-                ui.horizontal_wrapped(|ui| {
-                    for (param_i, (name, val)) in slot.params.iter_mut().enumerate() {
-                        let accent = plugin_dial_color(slot_i, param_i);
-                        dial(
-                            ui,
-                            name.as_str(),
-                            val,
-                            0.0..=1.0,
-                            0.5,
-                            |v| format!("{:.0}", v * 100.0),
-                            accent,
-                        );
-                    }
-                });
-            });
-        }
-    }
-
-    ui.add_space(6.0);
-    ui.label(RichText::new("Add effect").small().weak());
-    for name in host.available() {
-        if ui.button(format!("+ {name}")).clicked() {
-            if host.load(name).is_ok() {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Plugins").small().strong());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if let Some(name) = add_plugin_menu(ui, selected_track) {
                 use nsr_core::{PluginDescriptor, PluginSlot};
-                let mut slot = PluginSlot::new(PluginDescriptor::neon(name, "effect"));
-                slot.params = match name {
-                    "NSR Reverb" => vec![("Mix".into(), 0.28), ("Size".into(), 0.55)],
-                    "NSR Chorus" => {
-                        vec![
-                            ("Mix".into(), 0.35),
-                            ("Depth".into(), 0.45),
-                            ("Rate".into(), 0.35),
-                        ]
-                    }
-                    "NSR Delay" => vec![("Mix".into(), 0.25), ("Feedback".into(), 0.35)],
-                    "NSR Soft Clip" => vec![("Drive".into(), 0.25), ("Mix".into(), 1.0)],
-                    "NSR Gain" => vec![("Gain".into(), 1.0)],
-                    _ => slot.params,
-                };
+                let category = plugin_info(name).map(|p| p.category).unwrap_or("effect");
+                let mut slot = PluginSlot::new(PluginDescriptor::neon(name, category));
+                slot.params = default_params(name);
                 track.device_rack.push(slot);
             }
+        });
+    });
+
+    if track.device_rack.is_empty() {
+        ui.label(
+            RichText::new("Empty rack. Use Add plugin to insert a compressor, EQ, reverb…")
+                .small()
+                .weak(),
+        );
+    }
+
+    let count = track.device_rack.len();
+    let mut action: Option<SlotAction> = None;
+    for (slot_i, slot) in track.device_rack.iter_mut().enumerate() {
+        let info = plugin_info(&slot.plugin.name);
+        if let Some(info) = info {
+            // Fill in params added since the project was saved.
+            for spec in info.params {
+                if !slot.params.iter().any(|(n, _)| n == spec.name) {
+                    slot.params.push((spec.name.to_string(), spec.default));
+                }
+            }
         }
+        ui.push_id(("fx_slot", slot_i), |ui| {
+            egui::Frame::group(ui.style())
+                .fill(if slot.bypassed {
+                    Color32::from_rgb(0x14, 0x12, 0x1c)
+                } else {
+                    Color32::from_rgb(0x1a, 0x16, 0x28)
+                })
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let mut on = !slot.bypassed;
+                        let text = if on { "ON" } else { "OFF" };
+                        if ui
+                            .toggle_value(&mut on, text)
+                            .on_hover_text("Turn this plugin on/off")
+                            .changed()
+                        {
+                            slot.bypassed = !on;
+                        }
+                        let title = info.map(|i| i.label).unwrap_or(slot.plugin.name.as_str());
+                        let color = if slot.bypassed {
+                            Color32::GRAY
+                        } else {
+                            category_color(info.map(|i| i.category).unwrap_or(""))
+                        };
+                        let resp = ui.label(RichText::new(title).strong().color(color));
+                        if let Some(info) = info {
+                            resp.on_hover_text(info.about);
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("✕").on_hover_text("Remove plugin").clicked() {
+                                action = Some(SlotAction::Remove(slot_i));
+                            }
+                            if ui
+                                .add_enabled(slot_i + 1 < count, egui::Button::new("▼").small())
+                                .on_hover_text("Move down (later in chain)")
+                                .clicked()
+                            {
+                                action = Some(SlotAction::Swap(slot_i, slot_i + 1));
+                            }
+                            if ui
+                                .add_enabled(slot_i > 0, egui::Button::new("▲").small())
+                                .on_hover_text("Move up (earlier in chain)")
+                                .clicked()
+                            {
+                                action = Some(SlotAction::Swap(slot_i - 1, slot_i));
+                            }
+                            if info.is_some_and(|i| i.has_meter) {
+                                let gr = fx_meters.get(slot_i).copied().unwrap_or(0.0);
+                                gain_reduction_meter(ui, if slot.bypassed { 0.0 } else { gr });
+                            }
+                        });
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        for (param_i, (name, val)) in slot.params.iter_mut().enumerate() {
+                            let accent = plugin_dial_color(slot_i, param_i);
+                            let spec = info.and_then(|i| i.params.iter().find(|p| p.name == name.as_str()));
+                            match spec {
+                                Some(spec) => {
+                                    let mut n = spec.to_norm(*val);
+                                    let resp = dial(
+                                        ui,
+                                        name.as_str(),
+                                        &mut n,
+                                        0.0..=1.0,
+                                        spec.to_norm(spec.default),
+                                        |v| spec.format(spec.from_norm(v)),
+                                        accent,
+                                    );
+                                    if resp.changed() {
+                                        *val = spec.from_norm(n);
+                                    }
+                                }
+                                None => {
+                                    dial(
+                                        ui,
+                                        name.as_str(),
+                                        val,
+                                        0.0..=1.0,
+                                        0.5,
+                                        |v| format!("{:.0}", v * 100.0),
+                                        accent,
+                                    );
+                                }
+                            }
+                        }
+                    });
+                });
+        });
+    }
+    match action {
+        Some(SlotAction::Remove(i)) => {
+            track.device_rack.remove(i);
+        }
+        Some(SlotAction::Swap(a, b)) => track.device_rack.swap(a, b),
+        None => {}
     }
 
     ui.add_space(8.0);
@@ -286,4 +361,69 @@ fn plugin_dial_color(slot: usize, param: usize) -> Color32 {
         Color32::from_rgb(0x7a, 0xe0, 0xff),
     ];
     PALETTE[(slot * 3 + param) % PALETTE.len()]
+}
+
+enum SlotAction {
+    Remove(usize),
+    Swap(usize, usize),
+}
+
+/// "Add plugin" dropdown grouped by category; returns the chosen engine name.
+fn add_plugin_menu(ui: &mut Ui, track: usize) -> Option<&'static str> {
+    let mut picked = None;
+    egui::ComboBox::from_id_salt(("add_plugin", track))
+        .selected_text("+ Add plugin")
+        .width(150.0)
+        .show_ui(ui, |ui| {
+            let mut last_cat = "";
+            for p in catalog() {
+                if p.category != last_cat {
+                    if !last_cat.is_empty() {
+                        ui.separator();
+                    }
+                    ui.label(RichText::new(p.category).small().color(category_color(p.category)));
+                    last_cat = p.category;
+                }
+                if ui
+                    .selectable_label(false, format!("   {}", p.label))
+                    .on_hover_text(p.about)
+                    .clicked()
+                {
+                    picked = Some(p.name);
+                }
+            }
+        });
+    picked
+}
+
+fn category_color(category: &str) -> Color32 {
+    match category {
+        "Dynamics" => Color32::from_rgb(0xff, 0xb0, 0x4a),
+        "EQ & Filter" => Color32::from_rgb(0x00, 0xf0, 0xff),
+        "Space" => Color32::from_rgb(0xb9, 0x67, 0xff),
+        "Modulation" => Color32::from_rgb(0x7a, 0xe0, 0xff),
+        "Distortion" => Color32::from_rgb(0xff, 0x2b, 0xd6),
+        _ => Color32::from_rgb(0xc8, 0xc8, 0xd8),
+    }
+}
+
+/// Horizontal gain-reduction bar (0–24 dB, filling right-to-left like hardware GR meters).
+fn gain_reduction_meter(ui: &mut Ui, gr_db: f32) {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(70.0, 12.0), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 2.0, Color32::from_rgb(0x10, 0x0e, 0x18));
+    let frac = (gr_db / 24.0).clamp(0.0, 1.0);
+    if frac > 0.0 {
+        let mut bar = rect;
+        bar.set_left(rect.right() - rect.width() * frac);
+        painter.rect_filled(bar, 2.0, Color32::from_rgb(0xff, 0xb0, 0x4a));
+    }
+    painter.text(
+        rect.left_center() + egui::vec2(3.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        format!("GR {:.1}", gr_db.max(0.0)),
+        egui::FontId::proportional(9.0),
+        Color32::WHITE,
+    );
+    resp.on_hover_text("Gain reduction (dB)");
 }
