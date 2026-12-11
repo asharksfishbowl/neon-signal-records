@@ -462,9 +462,14 @@ body {
 
 .piano-controls {
   margin-top: 0;
+  grid-template-columns: 1fr 1fr;
 }
 
-.piano-oct-row {
+.piano-controls .btn {
+  grid-column: 1 / -1;
+}
+
+.editor-tools.row.piano-oct-row {
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   margin-top: 0.55rem;
@@ -485,11 +490,22 @@ body {
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  height: clamp(7.5rem, 28vw, 11rem);
+  height: clamp(8.5rem, 34vw, 12rem);
   margin-top: 0.55rem;
   touch-action: manipulation;
   user-select: none;
   overflow: hidden;
+}
+
+@media (max-height: 780px) {
+  .piano-board {
+    height: 7.25rem;
+  }
+
+  .note-guide {
+    margin-bottom: 0.45rem;
+    padding: 0.4rem 0.5rem;
+  }
 }
 
 .piano-whites {
