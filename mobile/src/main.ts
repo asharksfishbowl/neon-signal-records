@@ -1079,7 +1079,7 @@ function bind() {
     selected = { track: gen.targetTrack, scene: 0 };
     const ok = await ensureDesktopVoices();
     if (project.arrangementPlay) {
-      tab = "arrange";
+      tab = "arrangement";
       await engine.play();
     } else {
       tab = "session";
