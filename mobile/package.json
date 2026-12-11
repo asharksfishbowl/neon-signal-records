@@ -1,9 +1,9 @@
 {
   "name": "neon-signal-mobile",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Neon Signal Records mobile companion — play the Am→F→C→G demo progression",
+  "description": "Neon Signal Records mobile DAW — session grid, clip editor, transport, bounce",
   "scripts": {
     "dev": "vite",
     "build": "tsc -p tsconfig.json --noEmit && vite build",

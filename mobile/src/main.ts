@@ -1,164 +1,416 @@
 import { App } from "@capacitor/app";
 import { Haptics, ImpactStyle } from "@capacitor/haptics";
 import { StatusBar, Style } from "@capacitor/status-bar";
+import { MobileEngine } from "./audio/engine";
+import {
+  INSTRUMENTS,
+  addScene,
+  addTrack,
+  createDemoProject,
+  type Clip,
+  type InstrumentKind,
+  type Project,
+} from "./project";
 
-const SCENES = [
-  { id: "am", name: "Am — Intro", start: 0, accent: "#b967ff" },
-  { id: "f", name: "F — Drive", start: 4, accent: "#9a4de8" },
-  { id: "c", name: "C — Chorus", start: 8, accent: "#ff8ad8" },
-  { id: "g", name: "G — Breakdown", start: 12, accent: "#2de2e6" },
-] as const;
+const root = document.querySelector<HTMLDivElement>("#app")!;
+let project: Project = createDemoProject();
+const engine = new MobileEngine(project);
 
-const SCENE_LEN = 4;
-const TOTAL = 16;
-
-const audio = new Audio("./audio/progression.wav");
-audio.preload = "auto";
-
-const playBtn = document.querySelector<HTMLButtonElement>("#play-btn")!;
-const stopBtn = document.querySelector<HTMLButtonElement>("#stop-btn")!;
-const seek = document.querySelector<HTMLInputElement>("#seek")!;
-const timeCur = document.querySelector<HTMLSpanElement>("#time-cur")!;
-const timeDur = document.querySelector<HTMLSpanElement>("#time-dur")!;
-const nowPlaying = document.querySelector<HTMLParagraphElement>("#now-playing")!;
-const sceneGrid = document.querySelector<HTMLDivElement>("#scene-grid")!;
-
-let activeScene = 0;
-let seeking = false;
-
-function fmt(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${m}:${r.toString().padStart(2, "0")}`;
-}
-
-function sceneAt(t: number): number {
-  return Math.min(SCENES.length - 1, Math.floor(t / SCENE_LEN));
-}
-
-function syncSceneUI(idx: number) {
-  activeScene = idx;
-  const scene = SCENES[idx];
-  nowPlaying.textContent = audio.paused
-    ? `Ready · ${scene.name}`
-    : `Playing · ${scene.name}`;
-  sceneGrid.querySelectorAll<HTMLButtonElement>(".scene-pad").forEach((btn, i) => {
-    btn.classList.toggle("is-active", i === idx);
-  });
-}
-
-function setPlayingUI(playing: boolean) {
-  playBtn.textContent = playing ? "Pause" : "Play";
-  playBtn.classList.toggle("btn-primary", !playing);
-  playBtn.classList.toggle("is-active", playing);
-  playBtn.classList.toggle("btn-ghost", playing);
-}
+let tab: "session" | "editor" | "levels" = "session";
+let selected: { track: number; scene: number } | null = { track: 0, scene: 0 };
+let currentStep = 0;
+let statusMsg = "Launch clips, hit Play — full session DAW on your phone.";
+let statusError = false;
 
 async function tap() {
   try {
     await Haptics.impact({ style: ImpactStyle.Light });
   } catch {
-    /* web / unsupported */
+    /* web */
   }
 }
 
-async function togglePlay() {
-  await tap();
-  if (audio.paused) {
+function selectedClip(): Clip | null {
+  if (!selected) return null;
+  return project.tracks[selected.track]?.clips[selected.scene] ?? null;
+}
+
+function setStatus(msg: string, error = false) {
+  statusMsg = msg;
+  statusError = error;
+}
+
+function render() {
+  const clip = selectedClip();
+  root.innerHTML = `
+    <header class="topbar">
+      <div>
+        <p class="kicker">Mobile DAW · v0.2.0</p>
+        <h1>Neon Signal Records</h1>
+      </div>
+      <p class="kicker">${project.name}</p>
+    </header>
+
+    <section class="panel">
+      <h2>Transport</h2>
+      <div class="transport">
+        <button type="button" class="btn ${engine.isPlaying ? "btn-ghost is-on" : "btn-primary"}" data-act="play">${engine.isPlaying ? "Pause" : "Play"}</button>
+        <button type="button" class="btn btn-ghost" data-act="stop">Stop</button>
+        <button type="button" class="btn btn-ghost" data-act="scene-launch">Launch scene</button>
+        <button type="button" class="btn btn-ghost" data-act="bounce">Bounce WAV</button>
+      </div>
+      <div class="transport-meta">
+        <label>Tempo <input type="range" min="60" max="180" value="${project.tempoBpm}" data-act="tempo" /> <span id="tempo-val">${project.tempoBpm}</span></label>
+        <label>Master <input type="range" min="0" max="100" value="${Math.round(project.masterVolume * 100)}" data-act="master" /></label>
+      </div>
+      <p class="status ${statusError ? "error" : ""}">${statusMsg}</p>
+    </section>
+
+    <nav class="tabs panel" style="padding:0.5rem">
+      <button type="button" class="btn ${tab === "session" ? "btn-primary" : "btn-ghost"}" data-tab="session">Session</button>
+      <button type="button" class="btn ${tab === "editor" ? "btn-primary" : "btn-ghost"}" data-tab="editor">Clip</button>
+      <button type="button" class="btn ${tab === "levels" ? "btn-primary" : "btn-ghost"}" data-tab="levels">Levels</button>
+    </nav>
+
+    ${tab === "session" ? renderSession() : ""}
+    ${tab === "editor" ? renderEditor(clip) : ""}
+    ${tab === "levels" ? renderLevels() : ""}
+  `;
+
+  bind();
+}
+
+function renderSession(): string {
+  const head = `
+    <div class="session-row">
+      <div class="track-label"><strong>Track</strong><div class="meta">scene →</div></div>
+      ${project.scenes
+        .map(
+          (s, si) =>
+            `<button type="button" class="scene-head" data-launch-scene="${si}">${s.name}</button>`,
+        )
+        .join("")}
+    </div>`;
+
+  const rows = project.tracks
+    .map((track, ti) => {
+      const cells = track.clips
+        .map((clip, si) => {
+          const selectedCls =
+            selected?.track === ti && selected?.scene === si ? "is-playing" : "";
+          const playingCls = clip.playing ? "is-playing" : "";
+          const emptyCls = clip.kind === "empty" ? "is-empty" : "";
+          return `<button type="button" class="clip-cell ${playingCls} ${selectedCls} ${emptyCls}" style="--clip:${clip.color}" data-clip="${ti}:${si}">
+            <strong>${clip.name}</strong>
+            <span>${clip.kind === "empty" ? "empty" : `${clip.notes.length || clip.poly.length} steps`}</span>
+          </button>`;
+        })
+        .join("");
+      return `<div class="session-row">
+        <div class="track-label"><strong>${track.name}</strong><div class="meta">${track.instrument}</div></div>
+        ${cells}
+      </div>`;
+    })
+    .join("");
+
+  return `<section class="panel">
+    <h2>Session</h2>
+    <div class="session-scroll"><div class="session-grid">${head}${rows}</div></div>
+    <div class="editor-tools">
+      <button type="button" class="btn btn-ghost" data-act="add-track">Add track</button>
+      <button type="button" class="btn btn-ghost" data-act="add-scene">Add scene</button>
+      <button type="button" class="btn btn-ghost" data-act="reset-demo">Reset demo</button>
+    </div>
+  </section>`;
+}
+
+function renderEditor(clip: Clip | null): string {
+  if (!clip || !selected) {
+    return `<section class="panel"><h2>Clip editor</h2><p class="status">Select a clip in Session.</p></section>`;
+  }
+  const track = project.tracks[selected.track]!;
+  const steps = clip.poly.length
+    ? clip.poly.map((p) => (p[0] ?? 0))
+    : clip.notes.length
+      ? clip.notes
+      : Array(8).fill(0);
+  while (steps.length < 8) steps.push(0);
+
+  return `<section class="panel">
+    <h2>Clip · ${track.name} / ${project.scenes[selected.scene]?.name ?? ""}</h2>
+    <div class="editor-tools" style="margin-top:0">
+      <input type="text" data-act="clip-name" value="${escapeAttr(clip.name)}" />
+      <select data-act="clip-inst">
+        ${INSTRUMENTS.map((i) => `<option value="${i.id}" ${clip.instrument === i.id ? "selected" : ""}>${i.label}</option>`).join("")}
+      </select>
+    </div>
+    <p class="kicker" style="margin:0.75rem 0 0.4rem">Step sequencer (tap to cycle note)</p>
+    <div class="editor-steps">
+      ${steps
+        .slice(0, 8)
+        .map((n, i) => {
+          const now = engine.isPlaying && currentStep % 8 === i ? "is-now" : "";
+          return `<button type="button" class="step ${n ? "is-on" : ""} ${now}" data-step="${i}">${n || "·"}</button>`;
+        })
+        .join("")}
+    </div>
+    <div class="editor-tools">
+      <button type="button" class="btn btn-ghost" data-act="clear-clip">Clear</button>
+      <button type="button" class="btn btn-primary" data-act="launch-selected">Launch clip</button>
+    </div>
+  </section>`;
+}
+
+function renderLevels(): string {
+  return `<section class="panel">
+    <h2>Levels</h2>
+    <div class="levels">
+      ${project.tracks
+        .map(
+          (t, i) => `<div class="level-row">
+          <strong>${t.name}</strong>
+          <input type="range" min="0" max="100" value="${Math.round(t.volume * 100)}" data-vol="${i}" />
+          <button type="button" class="chip ${t.muted ? "is-on" : ""}" data-mute="${i}">Mute</button>
+          <button type="button" class="chip ${t.solo ? "is-on" : ""}" data-solo="${i}">Solo</button>
+        </div>`,
+        )
+        .join("")}
+    </div>
+  </section>`;
+}
+
+function escapeAttr(s: string): string {
+  return s.replace(/"/g, "&quot;");
+}
+
+function bind() {
+  root.querySelectorAll<HTMLElement>("[data-tab]").forEach((el) => {
+    el.addEventListener("click", () => {
+      tab = el.getAttribute("data-tab") as typeof tab;
+      render();
+    });
+  });
+
+  root.querySelector<HTMLElement>('[data-act="play"]')?.addEventListener("click", async () => {
+    await tap();
     try {
-      await audio.play();
-      setPlayingUI(true);
-      syncSceneUI(sceneAt(audio.currentTime));
-    } catch (err) {
-      nowPlaying.textContent =
-        err instanceof Error ? `Playback blocked: ${err.message}` : "Playback blocked";
+      if (engine.isPlaying) {
+        engine.stop();
+        setStatus("Stopped.");
+      } else {
+        // If nothing launched, launch scene 0
+        if (!project.tracks.some((t) => t.clips.some((c) => c.playing))) {
+          engine.launchScene(0);
+        }
+        await engine.play();
+        setStatus("Playing session…");
+      }
+      render();
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : "Audio failed", true);
+      render();
     }
-  } else {
-    audio.pause();
-    setPlayingUI(false);
-    syncSceneUI(sceneAt(audio.currentTime));
-  }
-}
+  });
 
-async function stop() {
-  await tap();
-  audio.pause();
-  audio.currentTime = 0;
-  setPlayingUI(false);
-  syncSceneUI(0);
-  seek.value = "0";
-  timeCur.textContent = "0:00";
-}
+  root.querySelector<HTMLElement>('[data-act="stop"]')?.addEventListener("click", async () => {
+    await tap();
+    engine.stop();
+    setStatus("Stopped.");
+    render();
+  });
 
-async function jumpToScene(idx: number) {
-  await tap();
-  audio.currentTime = SCENES[idx].start;
-  syncSceneUI(idx);
-  seek.value = String(Math.round((SCENES[idx].start / TOTAL) * 1000));
-  timeCur.textContent = fmt(SCENES[idx].start);
-  if (audio.paused) {
+  root.querySelector<HTMLElement>('[data-act="scene-launch"]')?.addEventListener("click", async () => {
+    await tap();
+    const si = selected?.scene ?? 0;
+    engine.launchScene(si);
+    setStatus(`Launched scene: ${project.scenes[si]?.name ?? si}`);
+    if (!engine.isPlaying) {
+      await engine.play();
+    }
+    render();
+  });
+
+  root.querySelector<HTMLElement>('[data-act="bounce"]')?.addEventListener("click", async () => {
+    await tap();
     try {
-      await audio.play();
-      setPlayingUI(true);
-    } catch {
-      /* ignore */
+      if (!project.tracks.some((t) => t.clips.some((c) => c.playing))) {
+        engine.launchScene(selected?.scene ?? 0);
+      }
+      setStatus("Bouncing WAV…");
+      render();
+      const blob = await engine.bounceWav(8);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "neon-signal-bounce.wav";
+      a.click();
+      URL.revokeObjectURL(url);
+      setStatus("Bounce ready — WAV downloaded/shared.");
+      render();
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : "Bounce failed", true);
+      render();
     }
+  });
+
+  root.querySelector<HTMLInputElement>('[data-act="tempo"]')?.addEventListener("input", (ev) => {
+    const v = Number((ev.target as HTMLInputElement).value);
+    project.tempoBpm = v;
+    engine.setProject(project);
+    const label = root.querySelector("#tempo-val");
+    if (label) label.textContent = String(v);
+  });
+
+  root.querySelector<HTMLInputElement>('[data-act="master"]')?.addEventListener("input", (ev) => {
+    project.masterVolume = Number((ev.target as HTMLInputElement).value) / 100;
+    engine.setProject(project);
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-launch-scene]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      const si = Number(el.getAttribute("data-launch-scene"));
+      selected = { track: selected?.track ?? 0, scene: si };
+      engine.launchScene(si);
+      setStatus(`Scene launched: ${project.scenes[si]?.name}`);
+      if (!engine.isPlaying) await engine.play();
+      render();
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-clip]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      const [ti, si] = (el.getAttribute("data-clip") ?? "0:0").split(":").map(Number);
+      selected = { track: ti, scene: si };
+      engine.launchClip(ti, si);
+      setStatus(`Clip: ${project.tracks[ti]?.clips[si]?.name}`);
+      render();
+    });
+  });
+
+  root.querySelector<HTMLElement>('[data-act="add-track"]')?.addEventListener("click", async () => {
+    await tap();
+    addTrack(project, `Track ${project.tracks.length + 1}`, "sine");
+    engine.setProject(project);
+    setStatus("Track added.");
+    render();
+  });
+
+  root.querySelector<HTMLElement>('[data-act="add-scene"]')?.addEventListener("click", async () => {
+    await tap();
+    addScene(project, `Scene ${project.scenes.length + 1}`);
+    engine.setProject(project);
+    setStatus("Scene added.");
+    render();
+  });
+
+  root.querySelector<HTMLElement>('[data-act="reset-demo"]')?.addEventListener("click", async () => {
+    await tap();
+    engine.stop();
+    project = createDemoProject();
+    engine.setProject(project);
+    selected = { track: 0, scene: 0 };
+    setStatus("Demo project restored.");
+    render();
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-step]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      const clip = selectedClip();
+      if (!clip || !selected) return;
+      const i = Number(el.getAttribute("data-step"));
+      // Prefer mono notes editor; clear poly when editing
+      if (clip.poly.length) {
+        clip.notes = clip.poly.map((p) => p[0] ?? 0);
+        clip.poly = [];
+      }
+      while (clip.notes.length < 8) clip.notes.push(0);
+      const scale = [0, 36, 38, 42, 45, 48, 52, 57, 60, 64, 67, 69, 72];
+      const cur = clip.notes[i] ?? 0;
+      const idx = scale.indexOf(cur);
+      clip.notes[i] = scale[(idx + 1) % scale.length] ?? 0;
+      clip.kind = clip.notes.some((n) => n > 0) ? "midi" : "empty";
+      if (clip.kind === "midi" && clip.name === "Empty") clip.name = "Clip";
+      render();
+    });
+  });
+
+  root.querySelector<HTMLInputElement>('[data-act="clip-name"]')?.addEventListener("change", (ev) => {
+    const clip = selectedClip();
+    if (clip) clip.name = (ev.target as HTMLInputElement).value || clip.name;
+  });
+
+  root.querySelector<HTMLSelectElement>('[data-act="clip-inst"]')?.addEventListener("change", (ev) => {
+    const clip = selectedClip();
+    const track = selected ? project.tracks[selected.track] : null;
+    const val = (ev.target as HTMLSelectElement).value as InstrumentKind;
+    if (clip) clip.instrument = val;
+    if (track) track.instrument = val;
+  });
+
+  root.querySelector<HTMLElement>('[data-act="clear-clip"]')?.addEventListener("click", async () => {
+    await tap();
+    const clip = selectedClip();
+    if (!clip) return;
+    clip.notes = [];
+    clip.poly = [];
+    clip.kind = "empty";
+    clip.name = "Empty";
+    clip.playing = false;
+    render();
+  });
+
+  root.querySelector<HTMLElement>('[data-act="launch-selected"]')?.addEventListener("click", async () => {
+    await tap();
+    if (!selected) return;
+    engine.launchClip(selected.track, selected.scene);
+    if (!engine.isPlaying) await engine.play();
+    setStatus("Clip launched.");
+    render();
+  });
+
+  root.querySelectorAll<HTMLInputElement>("[data-vol]").forEach((el) => {
+    el.addEventListener("input", () => {
+      const i = Number(el.getAttribute("data-vol"));
+      const t = project.tracks[i];
+      if (t) t.volume = Number(el.value) / 100;
+      engine.setProject(project);
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-mute]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      const i = Number(el.getAttribute("data-mute"));
+      const t = project.tracks[i];
+      if (t) t.muted = !t.muted;
+      render();
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-solo]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      const i = Number(el.getAttribute("data-solo"));
+      const t = project.tracks[i];
+      if (t) t.solo = !t.solo;
+      render();
+    });
+  });
+}
+
+engine.setOnStep((step) => {
+  currentStep = step;
+  // Light update of step highlight without full re-render when on editor
+  if (tab === "editor") {
+    root.querySelectorAll<HTMLElement>("[data-step]").forEach((el) => {
+      const i = Number(el.getAttribute("data-step"));
+      el.classList.toggle("is-now", step % 8 === i);
+    });
   }
-}
-
-function onTimeUpdate() {
-  if (seeking) return;
-  const t = audio.currentTime;
-  const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : TOTAL;
-  seek.value = String(Math.round((t / dur) * 1000));
-  timeCur.textContent = fmt(t);
-  timeDur.textContent = fmt(dur);
-  const idx = sceneAt(t);
-  if (idx !== activeScene) syncSceneUI(idx);
-}
-
-SCENES.forEach((scene, idx) => {
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "scene-pad";
-  btn.style.setProperty("--accent", scene.accent);
-  btn.innerHTML = `<strong>${scene.name.split("—")[0].trim()}</strong><span>${scene.name}</span>`;
-  btn.addEventListener("click", () => void jumpToScene(idx));
-  sceneGrid.appendChild(btn);
 });
-
-playBtn.addEventListener("click", () => void togglePlay());
-stopBtn.addEventListener("click", () => void stop());
-
-seek.addEventListener("pointerdown", () => {
-  seeking = true;
-});
-seek.addEventListener("pointerup", () => {
-  seeking = false;
-});
-seek.addEventListener("input", () => {
-  const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : TOTAL;
-  const t = (Number(seek.value) / 1000) * dur;
-  audio.currentTime = t;
-  timeCur.textContent = fmt(t);
-  syncSceneUI(sceneAt(t));
-});
-
-audio.addEventListener("timeupdate", onTimeUpdate);
-audio.addEventListener("loadedmetadata", () => {
-  const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : TOTAL;
-  timeDur.textContent = fmt(dur);
-});
-audio.addEventListener("ended", () => {
-  setPlayingUI(false);
-  syncSceneUI(0);
-  seek.value = "0";
-  timeCur.textContent = "0:00";
-});
-
-syncSceneUI(0);
-setPlayingUI(false);
 
 void (async () => {
   try {
@@ -169,13 +421,15 @@ void (async () => {
   }
   try {
     App.addListener("appStateChange", ({ isActive }) => {
-      if (!isActive && !audio.paused) {
-        audio.pause();
-        setPlayingUI(false);
-        syncSceneUI(sceneAt(audio.currentTime));
+      if (!isActive && engine.isPlaying) {
+        engine.stop();
+        setStatus("Paused in background.");
+        render();
       }
     });
   } catch {
     /* browser */
   }
 })();
+
+render();

@@ -6,7 +6,7 @@ Built in Rust with an Ableton-inspired **Session View** (original Neon Signal pr
 
 Cross-platform desktop DAW: **macOS**, **Windows**, and **Linux** (via `eframe` / `cpal` / `midir`).
 
-Standalone **Android** / **iOS** player apps ship from `mobile/` (Capacitor) — play the Am → F → C → G demo on-device with no desktop install required.
+Standalone **Android** / **iOS** session DAW apps ship from `mobile/` (Capacitor) — Session grid, clip editor, levels, and WAV bounce on-device with no desktop install required.
 
 ## Crates
 

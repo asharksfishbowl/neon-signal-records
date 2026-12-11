@@ -1,16 +1,19 @@
-# Neon Signal Records — Mobile
+# Neon Signal Records — Mobile DAW
 
-Standalone Android / iOS app that plays the Fishbowl **Am → F → C → G** demo progression.
-No desktop DAW install required.
+Standalone **Android / iOS** session DAW (Capacitor + Web Audio). Same core workflow as the desktop app:
 
-Built with [Capacitor](https://capacitorjs.com/) + Vite. Full compose / MIDI / bounce stays on the desktop builds.
+- Session grid (scenes × tracks) with clip launch
+- Transport (play / stop / tempo / master)
+- Clip step editor + instrument picker
+- Levels (volume / mute / solo)
+- Bounce to WAV
+- Add track / scene, reset demo (Am → F → C → G)
 
-## Develop (web preview)
+No desktop install required. Desktop still has richer SoundFont / MIDI hardware / Push support.
+
+## Develop
 
 ```bash
-# from repo root — render the bundled demo if missing
-cargo run -p nsr-app --bin nsr-render --release -- mobile/public/audio/progression.wav
-
 cd mobile
 npm install
 npm run dev
@@ -19,11 +22,8 @@ npm run dev
 ## Package
 
 ```bash
-# Android APK → dist/NeonSignalRecords-0.1.1-android.apk
-./scripts/package-android.sh
-
-# iOS (macOS + Xcode) → dist/NeonSignalRecords-0.1.1-ios.zip
-./scripts/package-ios.sh
+./scripts/package-android.sh   # → dist/NeonSignalRecords-*-android.apk
+./scripts/package-ios.sh       # → dist/NeonSignalRecords-*-ios.zip
 ```
 
-On Linux, `package-ios.sh` emits an **Xcode project zip** you can open on a Mac to sign and install.
+Set `NSR_VERSION=0.2.0` (default in scripts may still say 0.1.1 — export the version you want).

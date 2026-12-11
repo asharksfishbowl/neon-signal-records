@@ -1,0 +1,363 @@
+import type { Clip, InstrumentKind, Project, Track } from "../project";
+
+function midiToHz(note: number): number {
+  return 440 * 2 ** ((note - 69) / 12);
+}
+
+export class MobileEngine {
+  private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
+  private timer: number | null = null;
+  private nextNoteTime = 0;
+  private step = 0;
+  private playing = false;
+  private project: Project;
+  private onStep: ((step: number, beat: number) => void) | null = null;
+
+  constructor(project: Project) {
+    this.project = project;
+  }
+
+  setProject(project: Project) {
+    this.project = project;
+    if (this.master) this.master.gain.value = project.masterVolume;
+  }
+
+  setOnStep(cb: ((step: number, beat: number) => void) | null) {
+    this.onStep = cb;
+  }
+
+  get isPlaying() {
+    return this.playing;
+  }
+
+  async ensure(): Promise<AudioContext> {
+    if (!this.ctx) {
+      this.ctx = new AudioContext();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.project.masterVolume;
+      this.master.connect(this.ctx.destination);
+    }
+    if (this.ctx.state === "suspended") await this.ctx.resume();
+    return this.ctx;
+  }
+
+  async play() {
+    const ctx = await this.ensure();
+    this.playing = true;
+    this.nextNoteTime = ctx.currentTime + 0.05;
+    this.scheduler();
+  }
+
+  stop() {
+    this.playing = false;
+    if (this.timer != null) {
+      window.clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.step = 0;
+    this.onStep?.(0, 0);
+    for (const track of this.project.tracks) {
+      for (const clip of track.clips) clip.playing = false;
+    }
+  }
+
+  private scheduler() {
+    if (!this.playing || !this.ctx) return;
+    const secondsPerBeat = 60 / this.project.tempoBpm;
+    while (this.nextNoteTime < this.ctx.currentTime + 0.12) {
+      this.scheduleStep(this.step, this.nextNoteTime);
+      this.onStep?.(this.step, this.step * 0.25);
+      this.nextNoteTime += secondsPerBeat * 0.25; // 16th notes
+      this.step += 1;
+    }
+    this.timer = window.setTimeout(() => this.scheduler(), 25);
+  }
+
+  /** Launch one clip on a track (stops other clips on that track). */
+  launchClip(trackIndex: number, sceneIndex: number) {
+    const track = this.project.tracks[trackIndex];
+    if (!track) return;
+    for (const c of track.clips) c.playing = false;
+    const clip = track.clips[sceneIndex];
+    if (clip && clip.kind === "midi") clip.playing = true;
+  }
+
+  /** Launch every clip in a scene column. */
+  launchScene(sceneIndex: number) {
+    this.project.tracks.forEach((track, ti) => this.launchClip(ti, sceneIndex));
+  }
+
+  private activeClip(track: Track): Clip | null {
+    return track.clips.find((c) => c.playing && c.kind === "midi") ?? null;
+  }
+
+  private scheduleStep(globalStep: number, time: number) {
+    const anySolo = this.project.tracks.some((t) => t.solo);
+    for (const track of this.project.tracks) {
+      if (track.muted || (anySolo && !track.solo)) continue;
+      const clip = this.activeClip(track);
+      if (!clip) continue;
+      const len = Math.max(1, Math.floor(clip.lengthBeats * 4)); // steps at 16th
+      const local = ((globalStep % len) + len) % len;
+      const hits = this.hitsForStep(clip, local);
+      for (const note of hits) {
+        if (note > 0) this.playNote(track.instrument, note, time, track.volume);
+      }
+    }
+  }
+
+  private hitsForStep(clip: Clip, step: number): number[] {
+    if (clip.poly.length) {
+      const idx = step % clip.poly.length;
+      return clip.poly[idx] ?? [];
+    }
+    if (!clip.notes.length) return [];
+    const n = clip.notes[step % clip.notes.length] ?? 0;
+    return n ? [n] : [];
+  }
+
+  private playNote(kind: InstrumentKind, note: number, time: number, trackVol: number) {
+    if (!this.ctx || !this.master) return;
+    const gain = trackVol * this.project.masterVolume;
+    if (kind === "kit") {
+      this.playDrum(note, time, gain);
+      return;
+    }
+    const freq = midiToHz(note);
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = this.waveFor(kind);
+    osc.frequency.setValueAtTime(freq, time);
+    const dur = kind === "pad" ? 0.9 : kind === "bass" ? 0.28 : kind === "bell" ? 0.35 : 0.22;
+    g.gain.setValueAtTime(0.0001, time);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.001, gain * (kind === "pad" ? 0.18 : 0.28)), time + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+    if (kind === "lead" || kind === "saw") {
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(1800, time);
+      osc.connect(filter);
+      filter.connect(g);
+    } else {
+      osc.connect(g);
+    }
+    g.connect(this.master);
+    osc.start(time);
+    osc.stop(time + dur + 0.05);
+  }
+
+  private waveFor(kind: InstrumentKind): OscillatorType {
+    switch (kind) {
+      case "saw":
+      case "lead":
+        return "sawtooth";
+      case "bass":
+        return "triangle";
+      case "pad":
+        return "sine";
+      case "bell":
+        return "triangle";
+      default:
+        return "sine";
+    }
+  }
+
+  private playDrum(note: number, time: number, gain: number) {
+    if (!this.ctx || !this.master) return;
+    // GM-ish: 36 kick, 38 snare, 42 closed hat, 46 open hat, 49 crash, 45 low tom
+    if (note === 36) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(140, time);
+      osc.frequency.exponentialRampToValueAtTime(40, time + 0.12);
+      g.gain.setValueAtTime(gain * 0.9, time);
+      g.gain.exponentialRampToValueAtTime(0.0001, time + 0.2);
+      osc.connect(g);
+      g.connect(this.master);
+      osc.start(time);
+      osc.stop(time + 0.22);
+    } else if (note === 38 || note === 40) {
+      const bufferSize = Math.floor(this.ctx.sampleRate * 0.12);
+      const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.frequency.value = 1800;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(gain * 0.55, time);
+      g.gain.exponentialRampToValueAtTime(0.0001, time + 0.12);
+      src.connect(filter);
+      filter.connect(g);
+      g.connect(this.master);
+      src.start(time);
+      src.stop(time + 0.12);
+    } else if (note === 42 || note === 44 || note === 46) {
+      const bufferSize = Math.floor(this.ctx.sampleRate * (note === 46 ? 0.25 : 0.05));
+      const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = "highpass";
+      filter.frequency.value = 7000;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(gain * 0.25, time);
+      g.gain.exponentialRampToValueAtTime(0.0001, time + (note === 46 ? 0.25 : 0.05));
+      src.connect(filter);
+      filter.connect(g);
+      g.connect(this.master);
+      src.start(time);
+      src.stop(time + (note === 46 ? 0.25 : 0.05));
+    } else if (note === 49 || note === 51) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.value = 500;
+      g.gain.setValueAtTime(gain * 0.3, time);
+      g.gain.exponentialRampToValueAtTime(0.0001, time + 0.8);
+      osc.connect(g);
+      g.connect(this.master);
+      osc.start(time);
+      osc.stop(time + 0.85);
+    } else {
+      // tom / misc
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(180, time);
+      osc.frequency.exponentialRampToValueAtTime(80, time + 0.15);
+      g.gain.setValueAtTime(gain * 0.45, time);
+      g.gain.exponentialRampToValueAtTime(0.0001, time + 0.18);
+      osc.connect(g);
+      g.connect(this.master);
+      osc.start(time);
+      osc.stop(time + 0.2);
+    }
+  }
+
+  /** Offline bounce of currently launched clips for `bars` bars. */
+  async bounceWav(bars = 8): Promise<Blob> {
+    const sampleRate = 44100;
+    const beats = bars * 4;
+    const duration = (beats * 60) / this.project.tempoBpm;
+    const offline = new OfflineAudioContext(2, Math.ceil(sampleRate * duration), sampleRate);
+    const master = offline.createGain();
+    master.gain.value = this.project.masterVolume;
+    master.connect(offline.destination);
+
+    const secondsPerBeat = 60 / this.project.tempoBpm;
+    const steps = Math.floor(beats * 4);
+    const anySolo = this.project.tracks.some((t) => t.solo);
+
+    // Temporarily use offline context for scheduling by duplicating synth logic
+    const playNoteOffline = (kind: InstrumentKind, note: number, time: number, trackVol: number) => {
+      const gain = trackVol * this.project.masterVolume;
+      if (kind === "kit") {
+        // simplified kick/snare/hat for offline
+        if (note === 36) {
+          const osc = offline.createOscillator();
+          const g = offline.createGain();
+          osc.frequency.setValueAtTime(140, time);
+          osc.frequency.exponentialRampToValueAtTime(40, time + 0.12);
+          g.gain.setValueAtTime(gain * 0.9, time);
+          g.gain.exponentialRampToValueAtTime(0.0001, time + 0.2);
+          osc.connect(g);
+          g.connect(master);
+          osc.start(time);
+          osc.stop(time + 0.22);
+        } else {
+          const bufferSize = Math.floor(sampleRate * 0.08);
+          const buffer = offline.createBuffer(1, bufferSize, sampleRate);
+          const data = buffer.getChannelData(0);
+          for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+          const src = offline.createBufferSource();
+          src.buffer = buffer;
+          const g = offline.createGain();
+          g.gain.setValueAtTime(gain * 0.35, time);
+          g.gain.exponentialRampToValueAtTime(0.0001, time + 0.08);
+          src.connect(g);
+          g.connect(master);
+          src.start(time);
+          src.stop(time + 0.08);
+        }
+        return;
+      }
+      const osc = offline.createOscillator();
+      const g = offline.createGain();
+      osc.type = this.waveFor(kind);
+      osc.frequency.setValueAtTime(midiToHz(note), time);
+      const dur = kind === "pad" ? 0.9 : 0.28;
+      g.gain.setValueAtTime(0.0001, time);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.001, gain * 0.25), time + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+      osc.connect(g);
+      g.connect(master);
+      osc.start(time);
+      osc.stop(time + dur + 0.05);
+    };
+
+    for (let step = 0; step < steps; step++) {
+      const time = step * secondsPerBeat * 0.25;
+      for (const track of this.project.tracks) {
+        if (track.muted || (anySolo && !track.solo)) continue;
+        const clip = this.activeClip(track);
+        if (!clip) continue;
+        const len = Math.max(1, Math.floor(clip.lengthBeats * 4));
+        const local = step % len;
+        for (const note of this.hitsForStep(clip, local)) {
+          if (note > 0) playNoteOffline(track.instrument, note, time, track.volume);
+        }
+      }
+    }
+
+    const rendered = await offline.startRendering();
+    return audioBufferToWav(rendered);
+  }
+}
+
+function audioBufferToWav(buffer: AudioBuffer): Blob {
+  const numChan = buffer.numberOfChannels;
+  const sampleRate = buffer.sampleRate;
+  const format = 1;
+  const bitDepth = 16;
+  const samples = buffer.length;
+  const blockAlign = (numChan * bitDepth) / 8;
+  const byteRate = sampleRate * blockAlign;
+  const dataSize = samples * blockAlign;
+  const ab = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(ab);
+  const writeStr = (off: number, str: string) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, format, true);
+  view.setUint16(22, numChan, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, byteRate, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bitDepth, true);
+  writeStr(36, "data");
+  view.setUint32(40, dataSize, true);
+
+  const channels: Float32Array[] = [];
+  for (let c = 0; c < numChan; c++) channels.push(buffer.getChannelData(c));
+  let offset = 44;
+  for (let i = 0; i < samples; i++) {
+    for (let c = 0; c < numChan; c++) {
+      const s = Math.max(-1, Math.min(1, channels[c][i] ?? 0));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      offset += 2;
+    }
+  }
+  return new Blob([ab], { type: "audio/wav" });
+}

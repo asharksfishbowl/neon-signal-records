@@ -4,17 +4,11 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MOBILE="$ROOT/mobile"
-VERSION="${NSR_VERSION:-0.1.1}"
+VERSION="${NSR_VERSION:-0.2.0}"
 OUT_DIR="$ROOT/dist"
 OUT_APK="$OUT_DIR/NeonSignalRecords-${VERSION}-android.apk"
 
 mkdir -p "$OUT_DIR"
-
-if [[ ! -f "$MOBILE/public/audio/progression.wav" ]]; then
-  echo "==> rendering demo progression WAV"
-  (cd "$ROOT" && cargo build -p nsr-app --bin nsr-render --release)
-  "$ROOT/target/release/nsr-render" "$MOBILE/public/audio/progression.wav"
-fi
 
 echo "==> npm install / vite build / cap sync"
 cd "$MOBILE"

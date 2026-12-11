@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1"
     />
     <meta name="theme-color" content="#07010f" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -14,56 +14,7 @@
   </head>
   <body>
     <div class="scanlines" aria-hidden="true"></div>
-    <main class="shell">
-      <header class="top">
-        <p class="kicker">Mobile · v0.1.1</p>
-        <h1>Neon Signal Records</h1>
-        <p class="tagline">Standalone player · Am → F → C → G</p>
-      </header>
-
-      <section class="player" aria-label="Demo progression player">
-        <p class="now-playing" id="now-playing">Ready · Am → F → C → G</p>
-        <div class="transport">
-          <button type="button" class="btn btn-primary" id="play-btn">Play</button>
-          <button type="button" class="btn btn-ghost" id="stop-btn">Stop</button>
-        </div>
-        <div class="progress-wrap">
-          <input
-            type="range"
-            id="seek"
-            min="0"
-            max="1000"
-            value="0"
-            aria-label="Seek"
-          />
-          <div class="times">
-            <span id="time-cur">0:00</span>
-            <span id="time-dur">0:16</span>
-          </div>
-        </div>
-      </section>
-
-      <section class="scenes" aria-label="Scenes">
-        <h2>Scenes</h2>
-        <div class="scene-grid" id="scene-grid"></div>
-      </section>
-
-      <section class="about">
-        <h2>On this phone</h2>
-        <p>
-          Runs by itself — no desktop app required. Launch scenes, scrub the timeline, and play
-          the Fishbowl Am → F → C → G demo. The full DAW (compose, MIDI, bounce) ships on
-          macOS, Windows, and Linux.
-        </p>
-        <a
-          class="btn btn-ghost"
-          href="https://github.com/asharksfishbowl/neon-signal-records/releases"
-          target="_blank"
-          rel="noreferrer"
-          >Desktop DAW releases</a
-        >
-      </section>
-    </main>
+    <div id="app" class="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
