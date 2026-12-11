@@ -252,10 +252,19 @@ export class MobileEngine {
   ) {
     if (!this.ctx || !this.master) return;
     const gain = trackVol * this.project.masterVolume;
+    const profile = this.voiceProfile(kind);
+    const stepSec = (60 / Math.max(40, this.project.tempoBpm)) * 0.25;
+    // Hold long enough to sound acoustic (desktop SF voices ring); short = chiptune.
+    const hold =
+      kind === "strings" || kind === "pad" || kind === "organ"
+        ? Math.max(profile.dur, stepSec * 5)
+        : kind === "piano" || kind === "epiano" || kind === "guitar" || kind === "clav"
+          ? Math.max(profile.dur, stepSec * 2.4)
+          : Math.max(profile.dur, stepSec * 1.6);
+
     if (this.preferSoundfont && soundfontReady()) {
-      const profile = this.voiceProfile(kind);
-      const vel = Math.max(40, Math.min(120, Math.round(gain * 140)));
-      if (sfPlayAt(this.ctx, kind, note, time, profile.dur, vel)) return;
+      const vel = Math.max(45, Math.min(120, Math.round(gain * 145)));
+      if (sfPlayAt(this.ctx, kind, note, time, hold, vel)) return;
     }
     if (kind === "kit" || kind === "hit") {
       this.playDrum(note, time, gain, pan);
@@ -266,28 +275,63 @@ export class MobileEngine {
     panner.connect(this.master);
     this.attachFx(panner, delayAmt, reverbAmt);
 
-    const profile = this.voiceProfile(kind);
     const freq = midiToHz(note);
 
-    if (kind === "piano" || kind === "bell") {
-      // Soft additive partials
-      for (const [mult, amp] of [
-        [1, 1],
-        [2, 0.35],
-        [3, 0.12],
-      ] as const) {
+    // Acoustic-ish additive fallback (still thinner than FluidR3).
+    if (
+      kind === "piano" ||
+      kind === "bell" ||
+      kind === "epiano" ||
+      kind === "guitar" ||
+      kind === "clav" ||
+      kind === "strings" ||
+      kind === "pad" ||
+      kind === "flute" ||
+      kind === "reed" ||
+      kind === "brass" ||
+      kind === "organ" ||
+      kind === "bass"
+    ) {
+      const partials: [number, number][] =
+        kind === "bass"
+          ? [
+              [1, 1],
+              [2, 0.35],
+            ]
+          : kind === "strings" || kind === "pad" || kind === "brass" || kind === "organ"
+            ? [
+                [1, 1],
+                [2, 0.4],
+                [3, 0.18],
+                [4, 0.08],
+              ]
+            : [
+                [1, 1],
+                [2, 0.32],
+                [3, 0.12],
+                [5, 0.05],
+              ];
+      for (const [mult, amp] of partials) {
         const osc = this.ctx.createOscillator();
         const g = this.ctx.createGain();
-        osc.type = "sine";
+        osc.type = kind === "reed" || kind === "brass" ? "sawtooth" : "sine";
         osc.frequency.setValueAtTime(freq * mult, time);
         const peak = Math.max(0.001, gain * profile.peak * amp);
         g.gain.setValueAtTime(0.0001, time);
-        g.gain.exponentialRampToValueAtTime(peak, time + 0.01);
-        g.gain.exponentialRampToValueAtTime(0.0001, time + profile.dur / mult);
-        osc.connect(g);
+        g.gain.exponentialRampToValueAtTime(peak, time + Math.max(0.008, profile.attack));
+        g.gain.exponentialRampToValueAtTime(0.0001, time + hold / Math.sqrt(mult));
+        if (profile.filterHz) {
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = "lowpass";
+          filter.frequency.setValueAtTime(profile.filterHz, time);
+          osc.connect(filter);
+          filter.connect(g);
+        } else {
+          osc.connect(g);
+        }
         g.connect(panner);
         osc.start(time);
-        osc.stop(time + profile.dur + 0.05);
+        osc.stop(time + hold + 0.08);
       }
       return;
     }
@@ -298,7 +342,7 @@ export class MobileEngine {
     osc.frequency.setValueAtTime(freq, time);
     g.gain.setValueAtTime(0.0001, time);
     g.gain.exponentialRampToValueAtTime(Math.max(0.001, gain * profile.peak), time + profile.attack);
-    g.gain.exponentialRampToValueAtTime(0.0001, time + profile.dur);
+    g.gain.exponentialRampToValueAtTime(0.0001, time + hold);
 
     if (profile.filterHz) {
       const filter = this.ctx.createBiquadFilter();
@@ -312,7 +356,7 @@ export class MobileEngine {
     }
     g.connect(panner);
     osc.start(time);
-    osc.stop(time + profile.dur + 0.05);
+    osc.stop(time + hold + 0.05);
   }
 
   private attachFx(node: AudioNode, delayAmt: number, reverbAmt: number) {
@@ -355,30 +399,33 @@ export class MobileEngine {
       case "organ":
         return { wave: "sine", peak: 0.22, dur: 0.7, attack: 0.02, filterHz: 3200 };
       case "clav":
-        return { wave: "square", peak: 0.18, dur: 0.2, attack: 0.005, filterHz: 2800, filterQ: 1.2 };
+        return { wave: "triangle", peak: 0.2, dur: 0.55, attack: 0.01, filterHz: 2400 };
+      case "guitar":
+        return { wave: "sawtooth", peak: 0.2, dur: 0.65, attack: 0.012, filterHz: 2200 };
       case "brass":
-        return { wave: "sawtooth", peak: 0.2, dur: 0.45, attack: 0.04, filterHz: 1400 };
+        return { wave: "sawtooth", peak: 0.18, dur: 0.7, attack: 0.05, filterHz: 1600 };
       case "strings":
       case "pad":
-        return { wave: "sawtooth", peak: 0.14, dur: 1.1, attack: 0.08, filterHz: 900 };
+        return { wave: "sawtooth", peak: 0.12, dur: 1.4, attack: 0.12, filterHz: 1100 };
       case "flute":
-        return { wave: "sine", peak: 0.22, dur: 0.4, attack: 0.03, filterHz: 4000 };
+        return { wave: "sine", peak: 0.2, dur: 0.55, attack: 0.04, filterHz: 4500 };
       case "reed":
-        return { wave: "square", peak: 0.16, dur: 0.35, attack: 0.02, filterHz: 1600 };
+        return { wave: "sawtooth", peak: 0.16, dur: 0.5, attack: 0.03, filterHz: 1800 };
       case "perc":
-        return { wave: "triangle", peak: 0.3, dur: 0.25, attack: 0.005, filterHz: 800 };
+        return { wave: "triangle", peak: 0.28, dur: 0.35, attack: 0.005, filterHz: 1200 };
       case "bass":
-        return { wave: "triangle", peak: 0.32, dur: 0.3, attack: 0.01, filterHz: 600 };
+        return { wave: "triangle", peak: 0.3, dur: 0.45, attack: 0.01, filterHz: 500 };
       case "lead":
       case "gm":
       case "saw":
-        return { wave: "sawtooth", peak: 0.26, dur: 0.24, attack: 0.01, filterHz: 1800 };
+        return { wave: "sawtooth", peak: 0.24, dur: 0.28, attack: 0.01, filterHz: 2000 };
       case "sine":
-        return { wave: "sine", peak: 0.28, dur: 0.28, attack: 0.01 };
+        return { wave: "sine", peak: 0.26, dur: 0.3, attack: 0.01 };
       case "bell":
+        return { wave: "sine", peak: 0.22, dur: 0.9, attack: 0.005 };
       case "piano":
       default:
-        return { wave: "triangle", peak: 0.28, dur: 0.4, attack: 0.01 };
+        return { wave: "triangle", peak: 0.24, dur: 0.85, attack: 0.008, filterHz: 3200 };
     }
   }
 

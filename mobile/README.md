@@ -13,7 +13,7 @@ Standalone **Android / iOS** session DAW (Capacitor + Web Audio). Mobile-friendl
 - **Settings** — Web MIDI controllers (USB/BT), FluidR3 GM SoundFont, launch quantize, about
 - Bounce WAV · export/import JSON · add track/scene
 
-MIDI controllers connect in Settings (Web MIDI). Pad notes 36–99 can map to Session clips. FluidR3 SoundFont is optional for real GM voices.
+MIDI controllers connect in Settings (Web MIDI). Pad notes 36–99 can map to Session clips. FluidR3 GM loads automatically on Play/Generate (same SoundFont as desktop) so Generate does not sound like thin oscillator synths.
 
 ## Develop
 

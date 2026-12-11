@@ -2,7 +2,7 @@
 
 export type ClipKind = "midi" | "empty";
 
-/** Desktop InstrumentKind parity + demo aliases (bell/pad/lead). */
+/** Desktop InstrumentKind parity + demo aliases (bell/pad/lead) + guitar. */
 export type InstrumentKind =
   | "bell"
   | "pad"
@@ -16,6 +16,7 @@ export type InstrumentKind =
   | "epiano"
   | "organ"
   | "clav"
+  | "guitar"
   | "brass"
   | "strings"
   | "flute"
@@ -171,11 +172,11 @@ export function createDemoProject(): Project {
     midiClip("Pad G", "strings", [43], "#8855d0", 8, [[43, 50, 55], [43, 50, 55], [43, 50, 55], [43, 50, 55]]),
   ]);
 
-  const lead = mkTrack("Lead", "lead", false, 0.7, [
-    midiClip("Lead Am", "lead", [69, 72, 76, 72], "#ff6bc9", 4),
-    midiClip("Lead F", "lead", [72, 73, 77, 72], "#ff7ad0", 4),
-    midiClip("Lead C", "lead", [72, 76, 79, 84], "#ff8ad8", 4),
-    midiClip("Lead G", "lead", [71, 74, 79, 74], "#ff55b0", 4),
+  const lead = mkTrack("Melody", "reed", false, 0.7, [
+    midiClip("Mel Am", "reed", [69, 72, 76, 72], "#ff6bc9", 4),
+    midiClip("Mel F", "reed", [72, 73, 77, 72], "#ff7ad0", 4),
+    midiClip("Mel C", "reed", [72, 76, 79, 84], "#ff8ad8", 4),
+    midiClip("Mel G", "reed", [71, 74, 79, 74], "#ff55b0", 4),
   ]);
 
   const bass = mkTrack("Bass", "bass", false, 0.9, [
@@ -280,21 +281,22 @@ export const INSTRUMENTS: { id: InstrumentKind; label: string; group: string }[]
   { id: "piano", label: "Grand Piano", group: "Keys" },
   { id: "epiano", label: "Electric Piano", group: "Keys" },
   { id: "organ", label: "Organ", group: "Keys" },
-  { id: "clav", label: "Clav", group: "Keys" },
-  { id: "bell", label: "Glow Bell", group: "Keys" },
+  { id: "clav", label: "Clav / Nylon", group: "Keys" },
+  { id: "guitar", label: "Guitar", group: "Keys" },
+  { id: "bell", label: "Bell / Vibes", group: "Keys" },
   { id: "sine", label: "Sine", group: "Synths" },
   { id: "saw", label: "Saw", group: "Synths" },
   { id: "lead", label: "Signal Lead", group: "Synths" },
   { id: "gm", label: "GM Melodic", group: "Synths" },
   { id: "bass", label: "Electric Bass", group: "Bass" },
   { id: "strings", label: "Strings", group: "Ensemble" },
-  { id: "pad", label: "String Pad", group: "Ensemble" },
+  { id: "pad", label: "Warm Pad", group: "Ensemble" },
   { id: "brass", label: "Brass", group: "Ensemble" },
   { id: "flute", label: "Flute", group: "Wind" },
-  { id: "reed", label: "Reed", group: "Wind" },
+  { id: "reed", label: "Sax / Reed", group: "Wind" },
   { id: "kit", label: "Drum Kit", group: "Percussion" },
   { id: "hit", label: "Drum Hit", group: "Percussion" },
-  { id: "perc", label: "Tuned Perc", group: "Percussion" },
+  { id: "perc", label: "Marimba / Perc", group: "Percussion" },
 ];
 
 export function instrumentOptionsHtml(selected: InstrumentKind): string {

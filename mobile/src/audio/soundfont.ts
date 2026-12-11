@@ -1,6 +1,6 @@
 /**
- * Optional FluidR3 GM SoundFont engine (desktop parity).
- * Downloads ~142MB once, caches in IndexedDB, falls back to procedural synth.
+ * FluidR3 GM SoundFont engine — desktop voice parity.
+ * Auto-loads on first play/generate (cached in IndexedDB after ~142MB download).
  */
 
 import { Synthesizer, waitForReady } from "js-synthesizer";
@@ -10,24 +10,26 @@ const SF2_URL =
   "https://github.com/pianobooster/fluid-soundfont/releases/download/v3.1/FluidR3_GM.sf2";
 const SF2_CACHE_KEY = "nsr-fluidr3-gm-v3.1";
 const WASM_SCRIPT = "/wasm/libfluidsynth-2.4.6.js";
+const PREF_KEY = "nsr-prefer-soundfont";
 
 /** GM program per InstrumentKind (drums use channel 9). */
 export const GM_PROGRAM: Record<InstrumentKind, number> = {
-  piano: 0,
-  epiano: 4,
-  organ: 18,
-  clav: 7,
-  bell: 98,
-  sine: 80,
-  saw: 81,
-  lead: 87,
-  gm: 80,
-  bass: 33, // Fingered Bass — Jazz Acoustic is 32; Synth Bass 1 is 38
-  strings: 48,
-  pad: 89,
-  brass: 56, // Trumpet section feel; 61 is Brass Section
-  flute: 73,
-  reed: 66, // Alto Sax (jazz/blues leads)
+  piano: 0, // Acoustic Grand
+  epiano: 4, // Electric Piano 1
+  organ: 18, // Rock Organ
+  clav: 24, // Nylon Guitar (latin/bossa chord beds)
+  guitar: 29, // Overdriven Guitar (rock/metal); steel folk uses same family
+  bell: 11, // Vibraphone
+  sine: 80, // Square Lead (rare)
+  saw: 81, // Saw Lead (EDM)
+  lead: 87, // Bass & Lead
+  gm: 0,
+  bass: 33, // Fingered Bass
+  strings: 48, // String Ensemble 1
+  pad: 89, // Pad 2 (warm)
+  brass: 61, // Brass Section
+  flute: 73, // Flute
+  reed: 66, // Alto Sax
   kit: 0,
   hit: 0,
   perc: 12, // Marimba
@@ -37,8 +39,15 @@ let synth: Synthesizer | null = null;
 let node: AudioNode | null = null;
 let loading: Promise<boolean> | null = null;
 let ready = false;
-let status = "Procedural synth (SoundFont off)";
+let status = "Loading real instruments…";
 let scriptLoaded = false;
+let userDisabled = false;
+
+try {
+  userDisabled = localStorage.getItem(PREF_KEY) === "off";
+} catch {
+  userDisabled = false;
+}
 
 export function soundfontStatus(): string {
   return status;
@@ -46,6 +55,23 @@ export function soundfontStatus(): string {
 
 export function soundfontReady(): boolean {
   return ready;
+}
+
+export function soundfontPreferred(): boolean {
+  return !userDisabled;
+}
+
+export function setSoundfontPreferred(on: boolean) {
+  userDisabled = !on;
+  try {
+    localStorage.setItem(PREF_KEY, on ? "on" : "off");
+  } catch {
+    /* */
+  }
+  if (!on) {
+    disableSoundfont();
+    status = "Procedural synth (SoundFont off)";
+  }
 }
 
 async function ensureWasmScript(): Promise<void> {
@@ -116,7 +142,7 @@ async function fetchSf2(onProgress?: (pct: number) => void): Promise<ArrayBuffer
     status = "SoundFont ready (cached FluidR3)";
     return cached;
   }
-  status = "Downloading FluidR3 GM (~142 MB)…";
+  status = "Downloading FluidR3 GM (~142 MB, once)…";
   const res = await fetch(SF2_URL);
   if (!res.ok) throw new Error(`SF2 download failed (${res.status})`);
   const total = Number(res.headers.get("content-length") || 0);
@@ -173,7 +199,8 @@ export async function enableSoundfont(
       synth = s;
       node = audioNode;
       ready = true;
-      status = "Real instruments · FluidR3 GM";
+      setSoundfontPreferred(true);
+      status = "Real instruments · FluidR3 GM (desktop voices)";
       return true;
     } catch (e) {
       ready = false;
@@ -191,6 +218,22 @@ export async function enableSoundfont(
     }
   })();
   return loading;
+}
+
+/**
+ * Desktop parity: ensure FluidR3 is loaded before playback/generate.
+ * No-ops if the user explicitly disabled SoundFont.
+ */
+export async function ensureRealInstruments(
+  ctx: AudioContext,
+  dest: AudioNode,
+  onProgress?: (pct: number) => void,
+): Promise<boolean> {
+  if (userDisabled) {
+    status = "Procedural synth (SoundFont off)";
+    return false;
+  }
+  return enableSoundfont(ctx, dest, onProgress);
 }
 
 export function disableSoundfont() {
@@ -258,14 +301,14 @@ export function sfPlayAt(
   const delayMs = Math.max(0, (when - ctx.currentTime) * 1000);
   window.setTimeout(() => {
     if (!sfNoteOn(kind, note, velocity)) return;
-    window.setTimeout(() => sfNoteOff(kind, note), Math.max(40, durSec * 1000));
+    window.setTimeout(() => sfNoteOff(kind, note), Math.max(50, durSec * 1000));
   }, delayMs);
   return true;
 }
 
 export function sfPlay(kind: InstrumentKind, note: number, durSec: number, velocity = 90) {
   if (!sfNoteOn(kind, note, velocity)) return false;
-  window.setTimeout(() => sfNoteOff(kind, note), Math.max(40, durSec * 1000));
+  window.setTimeout(() => sfNoteOff(kind, note), Math.max(50, durSec * 1000));
   return true;
 }
 

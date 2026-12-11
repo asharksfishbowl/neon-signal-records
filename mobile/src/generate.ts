@@ -692,14 +692,14 @@ export function roleInstrument(role: TrackRole, genre: Genre, styleLabel = ""): 
         case "rock":
           return "organ";
         case "metal":
-          return "saw";
+          return "guitar";
         case "reggae":
           return "organ";
         case "latin":
         case "bossa":
           return "clav";
         case "country":
-          return "epiano";
+          return "guitar";
         case "world":
           return "strings";
         case "blues":
@@ -722,10 +722,10 @@ export function roleInstrument(role: TrackRole, genre: Genre, styleLabel = ""): 
         case "blues":
           return "reed";
         case "rnb":
-          return "flute";
+          return "epiano";
         case "rock":
         case "metal":
-          return "saw";
+          return "guitar";
         case "reggae":
           return "brass";
         case "latin":
@@ -735,15 +735,15 @@ export function roleInstrument(role: TrackRole, genre: Genre, styleLabel = ""): 
         case "afro":
           return "perc";
         case "ambient":
-          return "bell";
+          return "strings";
         case "country":
-          return "reed";
+          return "guitar";
         case "world":
           return "reed";
         case "funk":
           return "clav";
         case "pop":
-          return "epiano";
+          return "piano";
         default:
           return "piano";
       }

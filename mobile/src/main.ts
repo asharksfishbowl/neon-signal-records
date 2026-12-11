@@ -19,7 +19,9 @@ import {
 } from "./audio/midiHub";
 import {
   disableSoundfont,
-  enableSoundfont,
+  ensureRealInstruments,
+  setSoundfontPreferred,
+  soundfontPreferred,
   soundfontReady,
   soundfontStatus,
 } from "./audio/soundfont";
@@ -152,7 +154,7 @@ function render() {
   root.innerHTML = `
     <header class="topbar">
       <div class="topbar-brand">
-        <p class="kicker">Mobile DAW · v0.3.6 · ${TAB_LABEL[tab]}</p>
+        <p class="kicker">Mobile DAW · v0.3.7 · ${TAB_LABEL[tab]}</p>
         <h1>Neon Signal Records</h1>
       </div>
       <button type="button" class="menu-toggle ${menuOpen ? "is-open" : ""}" data-act="menu-toggle" aria-label="${menuOpen ? "Close menu" : "Open menu"}" aria-expanded="${menuOpen}">
@@ -376,7 +378,7 @@ function renderGenerate(): string {
 
   return `<section class="panel gen-panel">
     <h2>Generate</h2>
-    <p class="kicker">Desktop theory banks · ${STYLES.length} styles · genre <strong>${genre}</strong> · real-instrument voices when SoundFont is on</p>
+    <p class="kicker">Desktop theory + FluidR3 voices · ${STYLES.length} styles · genre <strong>${genre}</strong> · ${soundfontReady() ? "real instruments on" : "will load FluidR3 on Generate (same as desktop)"}</p>
 
     <div class="editor-tools gen-grid">
       <label class="field"><span>Role</span>
@@ -753,17 +755,17 @@ function renderSettings(): string {
         <p class="kicker">Notes play the armed track’s instrument · Record on (Piano) writes into empty clip steps · CC7 sets track volume.</p>
       </div>
       <div class="about-box">
-        <p class="kicker">Real instruments (FluidR3 GM)</p>
+        <p class="kicker">Real instruments (FluidR3 GM) — desktop default</p>
         <p>${escapeAttr(soundfontStatus())}</p>
-        <p class="kicker">Downloads ~142 MB once, then caches. Piano, strings, brass, reeds, and kits use GM voices when enabled — same SoundFont as desktop.</p>
+        <p class="kicker">Same SoundFont as desktop. Auto-loads on Play / Generate (~142 MB once, then cached). Without it, oscillators sound like video-game synths.</p>
         <div class="row" style="gap:0.5rem;flex-wrap:wrap;margin-top:0.5rem">
-          <button type="button" class="btn ${sfOn ? "btn-ghost" : "btn-primary"}" data-act="sf-enable" ${sfOn ? "disabled" : ""}>${sfOn ? "SoundFont active" : "Enable SoundFont"}</button>
-          <button type="button" class="btn btn-ghost" data-act="sf-disable" ${sfOn ? "" : "disabled"}>Use procedural synth</button>
+          <button type="button" class="btn ${sfOn ? "btn-ghost" : "btn-primary"}" data-act="sf-enable">${sfOn ? "SoundFont active" : soundfontPreferred() ? "Load FluidR3 now" : "Enable FluidR3 (desktop voices)"}</button>
+          <button type="button" class="btn btn-ghost" data-act="sf-disable">Thin procedural synth</button>
         </div>
       </div>
       <div class="about-box">
         <p class="kicker">About</p>
-        <p>Neon Signal Records mobile v0.3.6 — Session, Arrangement (Arr Play), Generate, Piano guide, Virtual Push, Device rack, Levels, Web MIDI controllers, FluidR3 SoundFont, JSON export, WAV bounce.</p>
+        <p>Neon Signal Records mobile v0.3.7 — Generate uses desktop theory banks + FluidR3 voices by default, Web MIDI, Session, Arrangement, Piano, Push, Devices, Levels.</p>
         <p class="kicker">Desktop-only still: Push midir LED feedback / MCU surfaces beyond Web MIDI note+CC.</p>
       </div>
     </div>
@@ -801,9 +803,10 @@ function bind() {
         engine.stop();
         setStatus("Stopped.");
       } else {
+        await ensureDesktopVoices();
         if (!project.tracks.some((t) => t.clips.some((c) => c.playing))) engine.launchScene(0);
         await engine.play();
-        setStatus("Playing…");
+        setStatus(soundfontReady() ? "Playing · FluidR3 voices" : "Playing…");
       }
       render();
     } catch (e) {
@@ -1069,13 +1072,40 @@ function bind() {
     render();
   });
 
-  const afterGenerate = (msg: string) => {
+  const afterGenerate = async (msg: string) => {
     engine.setProject(project);
     selected = { track: gen.targetTrack, scene: 0 };
-    setStatus(msg);
+    const ok = await ensureDesktopVoices();
+    setStatus(
+      ok
+        ? `${msg} · FluidR3 voices (desktop SoundFont)`
+        : `${msg} · thin synth fallback — enable FluidR3 in Settings for desktop sound`,
+      !ok && soundfontPreferred(),
+    );
     tab = "session";
     render();
   };
+
+  async function ensureDesktopVoices(): Promise<boolean> {
+    if (soundfontReady()) {
+      engine.preferSoundfont = true;
+      return true;
+    }
+    if (!soundfontPreferred()) {
+      engine.preferSoundfont = false;
+      return false;
+    }
+    setStatus("Loading FluidR3 (same voices as desktop)…");
+    render();
+    const ctx = await engine.ensure();
+    const master = engine.masterNode;
+    if (!master) return false;
+    const ok = await ensureRealInstruments(ctx, master, () => {
+      setStatus(soundfontStatus());
+    });
+    engine.preferSoundfont = ok;
+    return ok;
+  }
 
   root.querySelector<HTMLSelectElement>('[data-act="gen-role"]')?.addEventListener("change", (ev) => {
     gen.role = (ev.target as HTMLSelectElement).value as TrackRole;
@@ -1158,19 +1188,19 @@ function bind() {
     await tap();
     if (gen.mode === "random") gen.seed = freshSeed();
     applyGenerateTrack(project, gen);
-    afterGenerate(`Generated ${gen.role} on ${project.tracks[gen.targetTrack]?.name ?? "track"}`);
+    await afterGenerate(`Generated ${gen.role} on ${project.tracks[gen.targetTrack]?.name ?? "track"}`);
   });
   root.querySelector<HTMLElement>('[data-act="gen-band"]')?.addEventListener("click", async () => {
     await tap();
     gen.seed = freshSeed();
     applyGenerateBand(project, gen);
-    afterGenerate("Random band generated");
+    await afterGenerate("Random band generated");
   });
   root.querySelector<HTMLElement>('[data-act="gen-song"]')?.addEventListener("click", async () => {
     await tap();
     gen.seed = freshSeed();
     applyGenerateSong(project, gen);
-    afterGenerate("Random song generated");
+    await afterGenerate("Random song generated");
   });
 
   root.querySelector<HTMLElement>('[data-act="piano-oct-down"]')?.addEventListener("click", async () => {
@@ -1335,17 +1365,8 @@ function bind() {
   root.querySelector<HTMLElement>('[data-act="sf-enable"]')?.addEventListener("click", async () => {
     await tap();
     try {
-      const ctx = await engine.ensure();
-      const master = engine.masterNode;
-      if (!master) throw new Error("Audio not ready");
-      setStatus("Loading FluidR3 SoundFont…");
-      render();
-      const ok = await enableSoundfont(ctx, master, () => {
-        setStatus(soundfontStatus());
-        const about = root.querySelector(".about-box p");
-        if (about) about.textContent = soundfontStatus();
-      });
-      engine.preferSoundfont = ok;
+      setSoundfontPreferred(true);
+      const ok = await ensureDesktopVoices();
       setStatus(ok ? "Real instruments enabled (FluidR3 GM)." : soundfontStatus(), !ok);
       render();
     } catch (e) {
@@ -1355,9 +1376,10 @@ function bind() {
   });
   root.querySelector<HTMLElement>('[data-act="sf-disable"]')?.addEventListener("click", async () => {
     await tap();
+    setSoundfontPreferred(false);
     disableSoundfont();
     engine.preferSoundfont = false;
-    setStatus("Procedural synth active.");
+    setStatus("Thin procedural synth — will sound electronic.");
     render();
   });
 
