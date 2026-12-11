@@ -3,6 +3,12 @@ import { Haptics, ImpactStyle } from "@capacitor/haptics";
 import { StatusBar, Style } from "@capacitor/status-bar";
 import { MobileEngine } from "./audio/engine";
 import {
+  disableSoundfont,
+  enableSoundfont,
+  soundfontReady,
+  soundfontStatus,
+} from "./audio/soundfont";
+import {
   ARP_PATTERNS,
   GENERATE_PRESETS,
   NOTE_NAMES,
@@ -18,6 +24,7 @@ import {
   defaultGenerateState,
   freshSeed,
   styleById,
+  styleGenre,
   type ArpPattern,
   type GenerateMode,
   type GenerateState,
@@ -130,7 +137,7 @@ function render() {
   root.innerHTML = `
     <header class="topbar">
       <div class="topbar-brand">
-        <p class="kicker">Mobile DAW · v0.3.4 · ${TAB_LABEL[tab]}</p>
+        <p class="kicker">Mobile DAW · v0.3.5 · ${TAB_LABEL[tab]}</p>
         <h1>Neon Signal Records</h1>
       </div>
       <button type="button" class="menu-toggle ${menuOpen ? "is-open" : ""}" data-act="menu-toggle" aria-label="${menuOpen ? "Close menu" : "Open menu"}" aria-expanded="${menuOpen}">
@@ -347,13 +354,14 @@ function renderEditor(clip: Clip | null): string {
 
 function renderGenerate(): string {
   const style = styleById(gen.styleId);
+  const genre = styleGenre(style);
   const preview = buildProgression(gen);
   const regions = [...new Set(STYLES.map((s) => s.region))];
   const targetName = project.tracks[gen.targetTrack]?.name ?? `Track ${gen.targetTrack + 1}`;
 
   return `<section class="panel gen-panel">
     <h2>Generate</h2>
-    <p class="kicker">Roles + styles — drums, melodies, harmonies, bass</p>
+    <p class="kicker">Desktop theory banks · ${STYLES.length} styles · genre <strong>${genre}</strong> · real-instrument voices when SoundFont is on</p>
 
     <div class="editor-tools gen-grid">
       <label class="field"><span>Role</span>
@@ -452,8 +460,8 @@ function renderGenerate(): string {
     </div>
 
     <div class="gen-preview">
-      <p class="kicker">Target · ${escapeAttr(targetName)} · ${NOTE_NAMES[gen.root]} ${SCALES.find((s) => s.id === gen.scale)?.label ?? ""}</p>
-      <p class="kicker">Preview</p>
+      <p class="kicker">Target · ${escapeAttr(targetName)} · ${NOTE_NAMES[gen.root]} ${SCALES.find((s) => s.id === gen.scale)?.label ?? ""} · ${escapeAttr(style.label)}</p>
+      <p class="kicker">Progression preview (Roman-numeral bank)</p>
       <div class="chip-row wrap">
         ${preview.map((c) => `<span class="chip is-preview">${escapeAttr(c.name)}</span>`).join('<span class="preview-arrow">→</span>')}
       </div>
@@ -677,6 +685,7 @@ function renderLevels(): string {
 }
 
 function renderSettings(): string {
+  const sfOn = soundfontReady();
   return `<section class="panel">
     <h2>Settings</h2>
     <div class="editor-tools">
@@ -689,9 +698,18 @@ function renderSettings(): string {
         <input type="text" data-act="set-name" value="${escapeAttr(project.name)}" />
       </label>
       <div class="about-box">
+        <p class="kicker">Real instruments (FluidR3 GM)</p>
+        <p>${escapeAttr(soundfontStatus())}</p>
+        <p class="kicker">Downloads ~142 MB once, then caches. Piano, strings, brass, reeds, and kits use GM voices when enabled — same SoundFont as desktop.</p>
+        <div class="row" style="gap:0.5rem;flex-wrap:wrap;margin-top:0.5rem">
+          <button type="button" class="btn ${sfOn ? "btn-ghost" : "btn-primary"}" data-act="sf-enable" ${sfOn ? "disabled" : ""}>${sfOn ? "SoundFont active" : "Enable SoundFont"}</button>
+          <button type="button" class="btn btn-ghost" data-act="sf-disable" ${sfOn ? "" : "disabled"}>Use procedural synth</button>
+        </div>
+      </div>
+      <div class="about-box">
         <p class="kicker">About</p>
-        <p>Neon Signal Records mobile v0.3.4 — Session, Arrangement (Arr Play), Generate, Piano guide, Virtual Push, Device rack, Levels, Settings, full instrument set, JSON export, WAV bounce.</p>
-        <p class="kicker">Desktop-only still: FluidR3 SoundFont engine, hardware MIDI ports, Push midir, Ableton-style clip record from controllers.</p>
+        <p>Neon Signal Records mobile v0.3.5 — Session, Arrangement (Arr Play), Generate with desktop theory banks + ${STYLES.length} styles, Piano guide, Virtual Push, Device rack, Levels, FluidR3 SoundFont, JSON export, WAV bounce.</p>
+        <p class="kicker">Desktop-only still: hardware MIDI ports, Push midir, Ableton-style clip record from controllers.</p>
       </div>
     </div>
   </section>`;
@@ -1270,6 +1288,34 @@ function bind() {
   });
   root.querySelector<HTMLInputElement>('[data-act="set-name"]')?.addEventListener("change", (ev) => {
     project.name = (ev.target as HTMLInputElement).value || project.name;
+  });
+  root.querySelector<HTMLElement>('[data-act="sf-enable"]')?.addEventListener("click", async () => {
+    await tap();
+    try {
+      const ctx = await engine.ensure();
+      const master = engine.masterNode;
+      if (!master) throw new Error("Audio not ready");
+      setStatus("Loading FluidR3 SoundFont…");
+      render();
+      const ok = await enableSoundfont(ctx, master, () => {
+        setStatus(soundfontStatus());
+        const about = root.querySelector(".about-box p");
+        if (about) about.textContent = soundfontStatus();
+      });
+      engine.preferSoundfont = ok;
+      setStatus(ok ? "Real instruments enabled (FluidR3 GM)." : soundfontStatus(), !ok);
+      render();
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : "SoundFont failed", true);
+      render();
+    }
+  });
+  root.querySelector<HTMLElement>('[data-act="sf-disable"]')?.addEventListener("click", async () => {
+    await tap();
+    disableSoundfont();
+    engine.preferSoundfont = false;
+    setStatus("Procedural synth active.");
+    render();
   });
 }
 

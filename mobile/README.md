@@ -5,15 +5,15 @@ Standalone **Android / iOS** session DAW (Capacitor + Web Audio). Mobile-friendl
 - **Session** — scene × track clip grid with launch
 - **Arrangement** — timeline of scene regions
 - **Clip editor** — steps, instrument, swing, follow actions
-- **Generate** — classic presets + random-in-key band
+- **Generate** — desktop Roman-numeral theory banks, full world style catalog, genre-aware instruments
 - **Piano guide** — play/record into selected clip
 - **Virtual Push** — 8×8 pad grid
 - **Device rack** — gain / delay / reverb / pan / arm
 - **Levels** — volume / mute / solo
-- **Settings** — launch quantize, project name, about
+- **Settings** — launch quantize, optional FluidR3 GM SoundFont (real instruments), about
 - Bounce WAV · export/import JSON · add track/scene
 
-Desktop still has FluidR3 SoundFont, hardware MIDI ports, and Push midir.
+Desktop still has hardware MIDI ports and Push midir. Mobile can enable the same FluidR3 SoundFont from Settings.
 
 ## Develop
 

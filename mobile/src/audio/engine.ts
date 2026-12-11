@@ -6,6 +6,7 @@ import {
   type Project,
   type Track,
 } from "../project";
+import { sfPlayAt, soundfontReady } from "./soundfont";
 
 function midiToHz(note: number): number {
   return 440 * 2 ** ((note - 69) / 12);
@@ -22,6 +23,8 @@ export class MobileEngine {
   private onStep: ((step: number, beat: number) => void) | null = null;
   /** Last scene launched by Arr Play (avoid re-firing every 16th). */
   private arrScene: number | null = null;
+  /** Prefer FluidR3 GM when loaded. */
+  preferSoundfont = true;
 
   constructor(project: Project) {
     this.project = project;
@@ -195,6 +198,14 @@ export class MobileEngine {
     if (n && n.kind === "midi") n.playing = true;
   }
 
+  get audioContext(): AudioContext | null {
+    return this.ctx;
+  }
+
+  get masterNode(): GainNode | null {
+    return this.master;
+  }
+
   /** Immediate one-shot for piano / live input. */
   playLiveNote(kind: InstrumentKind, note: number, gain = 0.7) {
     if (!this.ctx || !this.master) return;
@@ -222,6 +233,11 @@ export class MobileEngine {
   ) {
     if (!this.ctx || !this.master) return;
     const gain = trackVol * this.project.masterVolume;
+    if (this.preferSoundfont && soundfontReady()) {
+      const profile = this.voiceProfile(kind);
+      const vel = Math.max(40, Math.min(120, Math.round(gain * 140)));
+      if (sfPlayAt(this.ctx, kind, note, time, profile.dur, vel)) return;
+    }
     if (kind === "kit" || kind === "hit") {
       this.playDrum(note, time, gain, pan);
       return;

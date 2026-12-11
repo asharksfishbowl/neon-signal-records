@@ -1,7 +1,19 @@
-/** Generate — desktop Generate parity (roles, styles, presets, random, song). */
+/** Generate — desktop Generate parity (theory banks, styles, roles, song). */
 
 import type { InstrumentKind, Project, Track } from "./project";
 import { midiClip } from "./project";
+import {
+  chordName as theoryChordName,
+  chordNotesMidi,
+  genreForStyle,
+  isOrchestral,
+  minorBias,
+  pickProgression,
+  pickSongProgressions,
+  Rng,
+  type Genre,
+  type TheoryChord,
+} from "./generateTheory";
 
 export type ScaleKind =
   | "naturalMinor"
@@ -30,18 +42,33 @@ export type GrooveFamily =
   | "boomBap"
   | "trap"
   | "rock"
+  | "metal"
   | "breakbeat"
   | "ambient"
   | "jazz"
+  | "blues"
   | "funk"
   | "disco"
   | "oneDrop"
+  | "ska"
   | "clave"
+  | "cumbia"
   | "samba"
+  | "bossa"
+  | "afrobeat"
+  | "highlife"
   | "techno"
+  | "trance"
   | "march"
   | "waltz"
-  | "triplet";
+  | "polka"
+  | "triplet"
+  | "maqsum"
+  | "bhangra"
+  | "aksak7"
+  | "taiko"
+  | "powwow"
+  | "country";
 
 export type StyleInfo = {
   id: string;
@@ -91,7 +118,6 @@ export const RHYTHMS: { id: RhythmFeel; label: string }[] = [
 export const GENERATE_PRESETS: {
   id: string;
   label: string;
-  /** Absolute MIDI roots when set; otherwise degree-based. */
   absRoots?: number[];
   degrees?: { deg: number; maj: boolean; seventh?: boolean }[];
 }[] = [
@@ -121,43 +147,127 @@ export const GENERATE_PRESETS: {
   },
 ];
 
-/** Curated style catalog (desktop generate_styles subset + regions). */
-export const STYLES: StyleInfo[] = [
-  { id: "house", label: "House", region: "Electronic", bpm: 124, family: "fourOnFloor" },
-  { id: "techno", label: "Techno", region: "Electronic", bpm: 130, family: "techno" },
-  { id: "trance", label: "Trance", region: "Electronic", bpm: 138, family: "techno" },
-  { id: "synthwave", label: "Synthwave", region: "Electronic", bpm: 100, family: "fourOnFloor" },
-  { id: "disco", label: "Disco", region: "Electronic", bpm: 118, family: "disco" },
-  { id: "dnb", label: "Drum & Bass", region: "Electronic", bpm: 174, family: "breakbeat" },
-  { id: "breakbeat", label: "Breakbeat", region: "Electronic", bpm: 135, family: "breakbeat" },
-  { id: "ambient", label: "Ambient", region: "Electronic", bpm: 80, family: "ambient" },
-  { id: "boombap", label: "Hip-Hop Boom-Bap", region: "Hip-Hop & R&B", bpm: 90, family: "boomBap" },
-  { id: "trap", label: "Trap", region: "Hip-Hop & R&B", bpm: 140, family: "trap" },
-  { id: "funk", label: "Funk", region: "Hip-Hop & R&B", bpm: 100, family: "funk" },
-  { id: "neosoul", label: "Neo-Soul", region: "Hip-Hop & R&B", bpm: 88, family: "jazz" },
-  { id: "rock", label: "Classic Rock", region: "Rock & Metal", bpm: 120, family: "rock" },
-  { id: "punk", label: "Punk", region: "Rock & Metal", bpm: 180, family: "rock" },
-  { id: "metal", label: "Metal", region: "Rock & Metal", bpm: 160, family: "rock" },
-  { id: "swing", label: "Swing Jazz", region: "Jazz & Blues", bpm: 140, family: "jazz" },
-  { id: "blues", label: "Blues Shuffle", region: "Jazz & Blues", bpm: 85, family: "jazz" },
-  { id: "pop", label: "Pop", region: "Pop & Song", bpm: 120, family: "rock" },
-  { id: "kpop", label: "K-Pop", region: "Pop & Song", bpm: 128, family: "fourOnFloor" },
-  { id: "reggae", label: "Reggae One-Drop", region: "Caribbean", bpm: 78, family: "oneDrop" },
-  { id: "ska", label: "Ska", region: "Caribbean", bpm: 140, family: "rock" },
-  { id: "salsa", label: "Salsa (3-2 Clave)", region: "Latin & Brazil", bpm: 95, family: "clave" },
-  { id: "cumbia", label: "Cumbia", region: "Latin & Brazil", bpm: 92, family: "clave" },
-  { id: "samba", label: "Samba", region: "Latin & Brazil", bpm: 105, family: "samba" },
-  { id: "bossa", label: "Bossa Nova", region: "Latin & Brazil", bpm: 120, family: "jazz" },
-  { id: "reggaeton", label: "Reggaeton", region: "Latin & Brazil", bpm: 95, family: "clave" },
-  { id: "afrobeat", label: "Afrobeat", region: "Africa", bpm: 110, family: "clave" },
-  { id: "amapiano", label: "Amapiano", region: "Africa", bpm: 112, family: "fourOnFloor" },
-  { id: "maqsum", label: "Maqsum", region: "Middle East & N. Africa", bpm: 100, family: "triplet" },
-  { id: "bhangra", label: "Bhangra", region: "South Asia", bpm: 130, family: "triplet" },
-  { id: "waltz", label: "Waltz", region: "Europe Folk", bpm: 90, family: "waltz" },
-  { id: "polka", label: "Polka", region: "Europe Folk", bpm: 120, family: "march" },
-  { id: "march", label: "March", region: "Classical & Orchestral", bpm: 120, family: "march" },
-  { id: "baroque", label: "Baroque Pulse", region: "Classical & Orchestral", bpm: 80, family: "ambient" },
-];
+function slug(label: string): string {
+  return label
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+/** Full desktop style catalog (generate_styles.rs). */
+export const STYLES: StyleInfo[] = (
+  [
+    ["House", "Electronic", 124, "fourOnFloor"],
+    ["Deep House", "Electronic", 120, "fourOnFloor"],
+    ["Techno", "Electronic", 130, "techno"],
+    ["Trance", "Electronic", 138, "trance"],
+    ["Synthwave", "Electronic", 100, "fourOnFloor"],
+    ["Disco", "Electronic", 118, "disco"],
+    ["Drum & Bass", "Electronic", 174, "breakbeat"],
+    ["Breakbeat", "Electronic", 135, "breakbeat"],
+    ["Ambient", "Electronic", 80, "ambient"],
+    ["UK Garage", "Electronic", 132, "breakbeat"],
+    ["Hip-Hop Boom-Bap", "Hip-Hop & R&B", 90, "boomBap"],
+    ["Trap", "Hip-Hop & R&B", 140, "trap"],
+    ["Drill", "Hip-Hop & R&B", 142, "trap"],
+    ["G-Funk", "Hip-Hop & R&B", 96, "funk"],
+    ["Neo-Soul", "Hip-Hop & R&B", 88, "jazz"],
+    ["Funk", "Hip-Hop & R&B", 100, "funk"],
+    ["Phonk", "Hip-Hop & R&B", 130, "trap"],
+    ["Classic Rock", "Rock & Metal", 120, "rock"],
+    ["Indie Rock", "Rock & Metal", 118, "rock"],
+    ["Punk", "Rock & Metal", 180, "rock"],
+    ["Metal", "Rock & Metal", 160, "metal"],
+    ["Shoegaze", "Rock & Metal", 110, "ambient"],
+    ["Post-Rock", "Rock & Metal", 100, "ambient"],
+    ["Swing Jazz", "Jazz & Blues", 140, "jazz"],
+    ["Bebop", "Jazz & Blues", 200, "jazz"],
+    ["Modal Jazz", "Jazz & Blues", 100, "jazz"],
+    ["Blues Shuffle", "Jazz & Blues", 85, "blues"],
+    ["Gypsy Jazz", "Jazz & Blues", 180, "jazz"],
+    ["Pop", "Pop & Song", 120, "rock"],
+    ["K-Pop", "Pop & Song", 128, "fourOnFloor"],
+    ["City Pop", "Pop & Song", 108, "disco"],
+    ["Country", "Pop & Song", 100, "country"],
+    ["Folk Ballad", "Pop & Song", 90, "ambient"],
+    ["Reggae One-Drop", "Caribbean", 78, "oneDrop"],
+    ["Dancehall", "Caribbean", 100, "oneDrop"],
+    ["Ska", "Caribbean", 140, "ska"],
+    ["Soca", "Caribbean", 150, "fourOnFloor"],
+    ["Calypso", "Caribbean", 120, "clave"],
+    ["Kompa", "Caribbean", 100, "disco"],
+    ["Salsa (3-2 Clave)", "Latin & Brazil", 95, "clave"],
+    ["Salsa (2-3 Clave)", "Latin & Brazil", 95, "clave"],
+    ["Cumbia", "Latin & Brazil", 92, "cumbia"],
+    ["Merengue", "Latin & Brazil", 140, "march"],
+    ["Bachata", "Latin & Brazil", 128, "rock"],
+    ["Tango", "Latin & Brazil", 66, "march"],
+    ["Milonga", "Latin & Brazil", 100, "clave"],
+    ["Samba", "Latin & Brazil", 105, "samba"],
+    ["Bossa Nova", "Latin & Brazil", 120, "bossa"],
+    ["Baião", "Latin & Brazil", 110, "triplet"],
+    ["Baile Funk", "Latin & Brazil", 130, "trap"],
+    ["Reggaeton", "Latin & Brazil", 95, "clave"],
+    ["Afrobeat", "Africa", 110, "afrobeat"],
+    ["Afrobeats", "Africa", 105, "afrobeat"],
+    ["Highlife", "Africa", 120, "highlife"],
+    ["Amapiano", "Africa", 112, "fourOnFloor"],
+    ["Gqom", "Africa", 120, "techno"],
+    ["Soukous", "Africa", 125, "clave"],
+    ["Mbalax", "Africa", 130, "triplet"],
+    ["Desert Blues", "Africa", 90, "blues"],
+    ["Maqsum", "Middle East & N. Africa", 100, "maqsum"],
+    ["Baladi", "Middle East & N. Africa", 100, "maqsum"],
+    ["Saidi", "Middle East & N. Africa", 110, "maqsum"],
+    ["Malfuf", "Middle East & N. Africa", 120, "clave"],
+    ["Raï", "Middle East & N. Africa", 110, "disco"],
+    ["Gnawa", "Middle East & N. Africa", 90, "triplet"],
+    ["Dabke", "Middle East & N. Africa", 120, "march"],
+    ["Bhangra", "South Asia", 130, "bhangra"],
+    ["Bollywood", "South Asia", 120, "disco"],
+    ["Keherwa (Tabla)", "South Asia", 100, "bhangra"],
+    ["Dadra", "South Asia", 90, "triplet"],
+    ["Qawwali", "South Asia", 100, "triplet"],
+    ["Taiko", "East & SE Asia", 100, "taiko"],
+    ["Enka", "East & SE Asia", 72, "waltz"],
+    ["J-Pop", "East & SE Asia", 128, "fourOnFloor"],
+    ["Dangdut", "East & SE Asia", 120, "disco"],
+    ["Luk Thung", "East & SE Asia", 100, "country"],
+    ["C-Pop Ballad", "East & SE Asia", 76, "ambient"],
+    ["Rachenitsa 7/8", "Europe Folk", 140, "aksak7"],
+    ["Kalamatianos 7/8", "Europe Folk", 120, "aksak7"],
+    ["Polka", "Europe Folk", 120, "polka"],
+    ["Waltz", "Europe Folk", 90, "waltz"],
+    ["Celtic Reel", "Europe Folk", 120, "polka"],
+    ["Jig 6/8", "Europe Folk", 120, "triplet"],
+    ["Flamenco Rumba", "Europe Folk", 100, "clave"],
+    ["Tarantella", "Europe Folk", 140, "triplet"],
+    ["Klezmer Freylekhs", "Europe Folk", 130, "polka"],
+    ["Powwow", "Americas Roots", 100, "powwow"],
+    ["Second Line", "Americas Roots", 110, "march"],
+    ["Fife & Drum Blues", "Americas Roots", 100, "blues"],
+    ["Norteño", "Americas Roots", 120, "polka"],
+    ["Huayno", "Americas Roots", 100, "polka"],
+    ["March", "Classical & Orchestral", 120, "march"],
+    ["Baroque Pulse", "Classical & Orchestral", 80, "ambient"],
+    ["Baroque Prelude", "Classical & Orchestral", 72, "ambient"],
+    ["Classical Sonata", "Classical & Orchestral", 126, "ambient"],
+    ["Classical Rondo", "Classical & Orchestral", 112, "ambient"],
+    ["Pizzicato Scherzo", "Classical & Orchestral", 138, "ambient"],
+    ["Romantic Nocturne", "Classical & Orchestral", 62, "ambient"],
+    ["Romantic Symphony", "Classical & Orchestral", 96, "ambient"],
+    ["Impressionist", "Classical & Orchestral", 68, "ambient"],
+    ["Minimalist Pulse", "Classical & Orchestral", 120, "ambient"],
+    ["Epic Orchestral", "Classical & Orchestral", 100, "ambient"],
+    ["Film Score Adagio", "Classical & Orchestral", 64, "ambient"],
+  ] as const
+).map(([label, region, bpm, family]) => ({
+  id: slug(label),
+  label,
+  region,
+  bpm,
+  family: family as GrooveFamily,
+}));
 
 const SCALE_INTERVALS: Record<ScaleKind, number[]> = {
   major: [0, 2, 4, 5, 7, 9, 11],
@@ -174,17 +284,17 @@ const COLORS = ["#b967ff", "#9a4de8", "#ff8ad8", "#2de2e6", "#ffaa55", "#67b9ff"
 export type GenerateState = {
   mode: GenerateMode;
   preset: string;
-  root: number; // 0..11 pitch class
+  root: number;
   scale: ScaleKind;
   chordCount: 4 | 6 | 8;
   stepsPerChord: 4 | 8 | 16;
   lengthBeats: number;
   pattern: ArpPattern;
   rhythm: RhythmFeel;
-  octave: number; // 1..5
+  octave: number;
   includeSevenths: boolean;
   borrowChords: boolean;
-  wildness: number; // 0..1
+  wildness: number;
   seed: number;
   role: TrackRole;
   styleId: string;
@@ -213,23 +323,28 @@ export function defaultGenerateState(): GenerateState {
     wildness: 0.28,
     seed: freshSeed(),
     role: "melody",
-    styleId: "boombap",
+    styleId: "hip-hop-boom-bap",
     songSurprise: true,
     targetTrack: 0,
   };
 }
 
 export function styleById(id: string): StyleInfo {
-  return STYLES.find((s) => s.id === id) ?? STYLES[0]!;
+  return STYLES.find((s) => s.id === id) ?? STYLES.find((s) => s.id === "hip-hop-boom-bap") ?? STYLES[0]!;
+}
+
+export function styleGenre(style: StyleInfo): Genre {
+  return genreForStyle(style.label, style.family);
 }
 
 export function applyStyleDefaults(state: GenerateState) {
   const style = styleById(state.styleId);
+  const genre = styleGenre(style);
   if (style.family === "ambient") {
     state.stepsPerChord = 8;
     state.lengthBeats = 8;
     state.rhythm = "sparse";
-  } else if (style.family === "waltz" || style.family === "triplet") {
+  } else if (style.family === "waltz" || style.family === "triplet" || style.family === "maqsum") {
     state.stepsPerChord = 8;
     state.lengthBeats = 6;
     state.rhythm = "syncopated";
@@ -237,17 +352,38 @@ export function applyStyleDefaults(state: GenerateState) {
     state.stepsPerChord = 16;
     state.lengthBeats = 4;
     state.rhythm = "dense";
-  } else if (style.family === "fourOnFloor" || style.family === "techno" || style.family === "disco") {
+  } else if (
+    style.family === "fourOnFloor" ||
+    style.family === "techno" ||
+    style.family === "trance" ||
+    style.family === "disco"
+  ) {
     state.stepsPerChord = 16;
     state.lengthBeats = 4;
     state.rhythm = "straight";
-  } else if (style.family === "jazz" || style.family === "funk" || style.family === "boomBap") {
+  } else if (
+    style.family === "jazz" ||
+    style.family === "funk" ||
+    style.family === "boomBap" ||
+    style.family === "blues" ||
+    style.family === "bossa"
+  ) {
     state.stepsPerChord = 16;
     state.lengthBeats = 4;
     state.rhythm = "syncopated";
+    state.includeSevenths = true;
   } else {
     state.stepsPerChord = 8;
     state.lengthBeats = 4;
+  }
+  // Suggest mode from genre bias when switching styles (keep user root).
+  if (state.mode === "random") {
+    const bias = minorBias(genre);
+    if (bias >= 0.55) state.scale = genre === "metal" || genre === "world" ? "phrygian" : "naturalMinor";
+    else if (bias <= 0.2) state.scale = "major";
+    else if (genre === "jazz" || genre === "funk" || genre === "rnb") state.scale = "dorian";
+    else if (genre === "blues") state.scale = "mixolydian";
+    else state.scale = bias > 0.4 ? "naturalMinor" : "major";
   }
 }
 
@@ -280,22 +416,27 @@ function degreeRoot(keyRootPc: number, scale: ScaleKind, degree: number, octaveM
   return octaveMidi + keyRootPc + (iv[degree % 7] ?? 0);
 }
 
-function chordName(rootMidi: number, maj: boolean, seventh: boolean): string {
+function chordNameSimple(rootMidi: number, maj: boolean, seventh: boolean): string {
   const pc = NOTE_NAMES[rootMidi % 12]!;
   return `${pc}${maj ? "" : "m"}${seventh ? (maj ? "maj7" : "7") : ""}`;
+}
+
+function theoryToChord(keyPc: number, chord: TheoryChord, octaveBase: number): Chord {
+  const notes = chordNotesMidi(keyPc, chord, octaveBase);
+  const root = notes[0] ?? octaveBase + keyPc;
+  return { name: theoryChordName(keyPc, chord), notes, root };
 }
 
 export function buildProgression(state: GenerateState): Chord[] {
   const octaveBase = 12 * state.octave;
   const rand = rng(state.seed);
+  const style = styleById(state.styleId);
+  const genre = styleGenre(style);
 
   if (state.mode === "preset") {
     const preset = GENERATE_PRESETS.find((p) => p.id === state.preset) ?? GENERATE_PRESETS[0]!;
     if (preset.absRoots) {
       return preset.absRoots.map((r) => {
-        const maj = !isMinorScale(state.scale) && r % 12 !== state.root;
-        // Classic named presets: keep absolute roots; quality from triad thirds in source
-        const minorish = [45, 41, 40].includes(r) || preset.id === "neon";
         const useMin =
           preset.id === "amfcg"
             ? r === 45
@@ -305,44 +446,51 @@ export function buildProgression(state: GenerateState): Chord[] {
                 ? r === 40
                 : preset.id === "neon"
                   ? r === 41
-                  : minorish;
+                  : false;
         const notes = chordIntervals(!useMin, false).map((i) => r + i);
-        return { name: chordName(r, !useMin, false), notes, root: r };
+        return { name: chordNameSimple(r, !useMin, false), notes, root: r };
       });
     }
     return (preset.degrees ?? []).map((d) => {
       const root = degreeRoot(state.root, state.scale, d.deg, octaveBase);
       const seventh = !!d.seventh || state.includeSevenths;
       const notes = chordIntervals(d.maj, seventh).map((i) => root + i);
-      return { name: chordName(root, d.maj, seventh), notes, root };
+      return { name: chordNameSimple(root, d.maj, seventh), notes, root };
     });
   }
 
-  // Random in key
-  const degreesPool = [0, 3, 4, 5, 1, 2, 6];
-  const diatonicMaj = !isMinorScale(state.scale);
-  const qualities = diatonicMaj
-    ? [true, false, false, true, true, false, false]
-    : [false, false, true, false, false, true, true];
-
-  const out: Chord[] = [];
-  for (let i = 0; i < state.chordCount; i++) {
-    let deg = degreesPool[i % degreesPool.length]!;
-    if (rand() < state.wildness) deg = pick(rand, degreesPool);
-    let maj = qualities[deg] ?? true;
-    let seventh = state.includeSevenths;
-    let root = degreeRoot(state.root, state.scale, deg, octaveBase);
-    if (state.borrowChords && rand() < 0.25 + state.wildness * 0.4) {
-      root += pick(rand, [-1, 1, -2, 3]);
-      maj = rand() > 0.5;
-      seventh = seventh || rand() > 0.6;
+  // Desktop parity: Roman-numeral genre banks
+  const theoryRng = new Rng(state.seed ^ 0xc0ffee);
+  const minor = isMinorScale(state.scale);
+  let theory = pickProgression(genre, minor, theoryRng, state.chordCount);
+  if (theory.length < state.chordCount) {
+    while (theory.length < state.chordCount) {
+      theory = theory.concat(pickProgression(genre, minor, theoryRng));
     }
-    if (rand() < state.wildness * 0.3) root += pick(rand, [-12, 12]);
-    root = Math.max(24, Math.min(84, root));
-    const notes = chordIntervals(maj, seventh).map((n) => root + n);
-    out.push({ name: chordName(root, maj, seventh), notes, root });
+    theory = theory.slice(0, state.chordCount);
+  } else if (theory.length > state.chordCount) {
+    theory = theory.slice(0, state.chordCount);
   }
-  return out;
+
+  return theory.map((c) => {
+    let chord = theoryToChord(state.root, c, octaveBase);
+    if (state.borrowChords && rand() < 0.18 + state.wildness * 0.35) {
+      const root = Math.max(24, Math.min(84, chord.root + pick(rand, [-1, 1, -2, 3])));
+      const maj = rand() > 0.5;
+      const seventh = state.includeSevenths || rand() > 0.55;
+      const notes = chordIntervals(maj, seventh).map((n) => root + n);
+      chord = { name: chordNameSimple(root, maj, seventh), notes, root };
+    }
+    if (rand() < state.wildness * 0.25) {
+      const shift = pick(rand, [-12, 12]);
+      chord = {
+        ...chord,
+        root: Math.max(24, Math.min(84, chord.root + shift)),
+        notes: chord.notes.map((n) => n + shift),
+      };
+    }
+    return chord;
+  });
 }
 
 function rhythmMask(feel: RhythmFeel, steps: number, rand: () => number): boolean[] {
@@ -350,7 +498,6 @@ function rhythmMask(feel: RhythmFeel, steps: number, rand: () => number): boolea
     if (feel === "straight") return true;
     if (feel === "dense") return rand() > 0.15;
     if (feel === "sparse") return i % 2 === 0 && rand() > 0.25;
-    // syncopated
     return i % 2 === 1 || i % 4 === 0;
   });
 }
@@ -364,18 +511,18 @@ function arpNotes(chord: number[], pattern: ArpPattern, steps: number, rand: () 
   const broken = [tones[0]!, tones[1] ?? tones[0]!, tones[2] ?? tones[0]!, tones[1] ?? tones[0]!];
 
   let seq: number[] = up;
-  const pat = pattern === "mix" ? pick(rand, ["up", "down", "upDown", "alberti", "broken", "randomWalk"] as ArpPattern[]) : pattern;
+  const pat =
+    pattern === "mix" ? pick(rand, ["up", "down", "upDown", "alberti", "broken", "randomWalk"] as ArpPattern[]) : pattern;
   if (pat === "down") seq = down;
   else if (pat === "upDown") seq = [...up, ...down.slice(1, -1)];
   else if (pat === "alberti") seq = alberti;
   else if (pat === "broken") seq = broken;
   else if (pat === "randomWalk" || pat === "chaos") {
-    seq = Array.from({ length: steps }, () => {
+    return Array.from({ length: steps }, () => {
       let n = pick(rand, tones);
       if (pat === "chaos" || rand() < wildness) n += pick(rand, [0, 0, 12, -12]);
       return n;
     });
-    return seq;
   }
 
   return Array.from({ length: steps }, (_, i) => {
@@ -383,6 +530,19 @@ function arpNotes(chord: number[], pattern: ArpPattern, steps: number, rand: () 
     if (rand() < wildness * 0.2) n += 12;
     return n;
   });
+}
+
+function drumFamily(family: GrooveFamily): GrooveFamily {
+  if (family === "trance") return "techno";
+  if (family === "metal") return "rock";
+  if (family === "ska") return "rock";
+  if (family === "blues") return "jazz";
+  if (family === "bossa" || family === "cumbia") return "clave";
+  if (family === "afrobeat" || family === "highlife") return "clave";
+  if (family === "maqsum" || family === "bhangra" || family === "aksak7" || family === "taiko" || family === "powwow")
+    return "triplet";
+  if (family === "polka" || family === "country") return "march";
+  return family;
 }
 
 function drumPattern(family: GrooveFamily, steps: number, sceneIdx: number): number[][] {
@@ -393,21 +553,22 @@ function drumPattern(family: GrooveFamily, steps: number, sceneIdx: number): num
   const crash = 49;
   const empty = (): number[][] => Array.from({ length: steps }, () => []);
   const grid = empty();
+  const fam = drumFamily(family);
 
   const set = (i: number, notes: number[]) => {
     grid[i % steps] = notes;
   };
 
-  if (family === "fourOnFloor" || family === "disco" || family === "techno") {
+  if (fam === "fourOnFloor" || fam === "disco" || fam === "techno") {
     for (let i = 0; i < steps; i++) {
       const hits: number[] = [];
       if (i % 4 === 0) hits.push(kick);
       if (i % 2 === 1) hits.push(hat);
       if (i % 8 === 4) hits.push(snare);
-      if (family === "disco" && i % 8 === 0) hits.push(open);
+      if (fam === "disco" && i % 8 === 0) hits.push(open);
       grid[i] = hits;
     }
-  } else if (family === "boomBap") {
+  } else if (fam === "boomBap") {
     for (let i = 0; i < steps; i++) {
       const hits: number[] = [];
       if (i === 0 || i === 9) hits.push(kick);
@@ -415,7 +576,7 @@ function drumPattern(family: GrooveFamily, steps: number, sceneIdx: number): num
       if (i % 2 === 0) hits.push(hat);
       grid[i] = hits;
     }
-  } else if (family === "trap") {
+  } else if (fam === "trap") {
     for (let i = 0; i < steps; i++) {
       const hits: number[] = [];
       if (i === 0 || i === 7 || i === 10) hits.push(kick);
@@ -423,7 +584,7 @@ function drumPattern(family: GrooveFamily, steps: number, sceneIdx: number): num
       if (i % 2 === 0) hits.push(hat);
       grid[i] = hits;
     }
-  } else if (family === "rock" || family === "march") {
+  } else if (fam === "rock" || fam === "march") {
     for (let i = 0; i < steps; i++) {
       const hits: number[] = [];
       if (i % 8 === 0 || i % 8 === 3) hits.push(kick);
@@ -432,14 +593,14 @@ function drumPattern(family: GrooveFamily, steps: number, sceneIdx: number): num
       if (sceneIdx === 0 && i === 0) hits.push(crash);
       grid[i] = hits;
     }
-  } else if (family === "oneDrop") {
+  } else if (fam === "oneDrop") {
     for (let i = 0; i < steps; i++) {
       const hits: number[] = [];
       if (i === 4 || i === 12) hits.push(kick, snare);
       if (i % 2 === 1) hits.push(hat);
       grid[i] = hits;
     }
-  } else if (family === "clave" || family === "samba") {
+  } else if (fam === "clave" || fam === "samba") {
     const clave = sceneIdx % 2 === 0 ? [0, 3, 6, 10, 12] : [2, 4, 7, 10, 13];
     for (let i = 0; i < steps; i++) {
       const hits: number[] = [];
@@ -448,7 +609,7 @@ function drumPattern(family: GrooveFamily, steps: number, sceneIdx: number): num
       if (i % 8 === 4) hits.push(snare);
       grid[i] = hits;
     }
-  } else if (family === "breakbeat") {
+  } else if (fam === "breakbeat") {
     for (let i = 0; i < steps; i++) {
       const hits: number[] = [];
       if ([0, 3, 6, 10].includes(i % 16)) hits.push(kick);
@@ -456,16 +617,16 @@ function drumPattern(family: GrooveFamily, steps: number, sceneIdx: number): num
       if (i % 2 === 0) hits.push(hat);
       grid[i] = hits;
     }
-  } else if (family === "funk" || family === "jazz") {
+  } else if (fam === "funk" || fam === "jazz") {
     for (let i = 0; i < steps; i++) {
       const hits: number[] = [];
       if (i === 0 || i === 10) hits.push(kick);
       if (i === 4 || i === 12) hits.push(snare);
       if (i % 2 === 1) hits.push(hat);
-      if (family === "jazz" && i % 8 === 7) hits.push(open);
+      if (fam === "jazz" && i % 8 === 7) hits.push(open);
       grid[i] = hits;
     }
-  } else if (family === "waltz" || family === "triplet") {
+  } else if (fam === "waltz" || fam === "triplet") {
     for (let i = 0; i < steps; i++) {
       const hits: number[] = [];
       if (i % 6 === 0) hits.push(kick);
@@ -474,7 +635,6 @@ function drumPattern(family: GrooveFamily, steps: number, sceneIdx: number): num
       grid[i] = hits;
     }
   } else {
-    // ambient
     for (let i = 0; i < steps; i++) {
       if (i % 8 === 0) set(i, [kick]);
       else if (i % 4 === 2) set(i, [hat]);
@@ -495,32 +655,115 @@ function ensureScenes(project: Project, count: number, names: string[]) {
       track.clips.push(midiClip("Empty", track.instrument, [], "#444466", 8));
     }
   }
-  // Trim names on existing
   for (let i = 0; i < count; i++) {
     const scene = project.scenes[i];
     if (scene && names[i]) scene.name = names[i]!;
   }
 }
 
-function roleInstrument(role: TrackRole): InstrumentKind {
+/** Desktop instrument_for → mobile InstrumentKind. */
+export function roleInstrument(role: TrackRole, genre: Genre, styleLabel = ""): InstrumentKind {
+  if (isOrchestral(genre)) {
+    if (role === "drums") return "perc";
+    if (role === "bass") return "strings";
+    if (role === "harmony") return "strings";
+    if (styleLabel.includes("Nocturne")) return "piano";
+    if (styleLabel.includes("Pizzicato")) return "strings";
+    return "piano";
+  }
   switch (role) {
-    case "harmony":
-      return "strings";
-    case "bass":
-      return "bass";
     case "drums":
       return "kit";
+    case "bass":
+      // Electric / finger bass for all genres (GM 33); synth-bass color comes from SF later.
+      return "bass";
+    case "harmony":
+      switch (genre) {
+        case "jazz":
+        case "rnb":
+        case "hiphop":
+        case "funk":
+          return "epiano";
+        case "ambient":
+        case "edm":
+        case "synthwave":
+        case "trap":
+          return "pad";
+        case "rock":
+          return "organ";
+        case "metal":
+          return "saw";
+        case "reggae":
+          return "organ";
+        case "latin":
+        case "bossa":
+          return "clav";
+        case "country":
+          return "epiano";
+        case "world":
+          return "strings";
+        case "blues":
+          return "organ";
+        default:
+          return "piano";
+      }
+    case "melody":
     default:
-      return "piano";
+      switch (genre) {
+        case "edm":
+        case "synthwave":
+          return "lead";
+        case "trap":
+          return "bell";
+        case "hiphop":
+          return "bell";
+        case "jazz":
+          return "reed";
+        case "blues":
+          return "reed";
+        case "rnb":
+          return "flute";
+        case "rock":
+        case "metal":
+          return "saw";
+        case "reggae":
+          return "brass";
+        case "latin":
+          return "brass";
+        case "bossa":
+          return "flute";
+        case "afro":
+          return "perc";
+        case "ambient":
+          return "bell";
+        case "country":
+          return "reed";
+        case "world":
+          return "reed";
+        case "funk":
+          return "clav";
+        case "pop":
+          return "epiano";
+        default:
+          return "piano";
+      }
   }
 }
 
 function autoRole(track: Track, index: number): TrackRole {
   const n = track.name.toLowerCase();
   const inst = track.instrument;
-  if (n.includes("drum") || n.includes("kit") || inst === "kit" || inst === "hit") return "drums";
+  if (n.includes("drum") || n.includes("kit") || n.includes("timp") || inst === "kit" || inst === "hit" || inst === "perc")
+    return "drums";
   if (n.includes("bass") || inst === "bass") return "bass";
-  if (n.includes("pad") || n.includes("string") || inst === "strings" || inst === "pad" || inst === "brass")
+  if (
+    n.includes("pad") ||
+    n.includes("string") ||
+    n.includes("chord") ||
+    inst === "strings" ||
+    inst === "pad" ||
+    inst === "brass"
+  )
     return "harmony";
   if (index === 1) return "harmony";
   if (index === 3) return "bass";
@@ -536,8 +779,9 @@ function fillRoleClip(
   rand: () => number,
 ): { name: string; notes: number[]; poly: number[][]; lengthBeats: number; instrument: InstrumentKind } {
   const style = styleById(state.styleId);
+  const genre = styleGenre(style);
   const steps = state.stepsPerChord;
-  const instrument = roleInstrument(role);
+  const instrument = roleInstrument(role, genre, style.label);
   const mask = rhythmMask(state.rhythm, steps, rand);
 
   if (role === "drums") {
@@ -547,7 +791,7 @@ function fillRoleClip(
       notes: [36],
       poly,
       lengthBeats: state.lengthBeats,
-      instrument: "kit",
+      instrument: isOrchestral(genre) ? "perc" : "kit",
     };
   }
 
@@ -568,6 +812,9 @@ function fillRoleClip(
     const notes = Array.from({ length: steps }, (_, i) => {
       if (!mask[i]) return 0;
       const base = chord.root - 12;
+      if (genre === "jazz" || genre === "bossa") {
+        return i % 4 === 0 ? base : i % 4 === 2 ? base + 7 : base + (chord.notes[1]! - chord.root);
+      }
       return i % 4 === 2 ? base + 7 : base;
     });
     return {
@@ -579,8 +826,13 @@ function fillRoleClip(
     };
   }
 
-  // melody
-  const arp = arpNotes(chord.notes.map((n) => n + 12), state.pattern, steps, rand, state.wildness);
+  const arp = arpNotes(
+    chord.notes.map((n) => n + 12),
+    state.pattern,
+    steps,
+    rand,
+    state.wildness,
+  );
   const notes = arp.map((n, i) => (mask[i] ? n : 0));
   return {
     name: `${chord.name} Mel`,
@@ -591,10 +843,7 @@ function fillRoleClip(
   };
 }
 
-function writeTrackScenes(
-  track: Track,
-  scenes: ReturnType<typeof fillRoleClip>[],
-) {
+function writeTrackScenes(track: Track, scenes: ReturnType<typeof fillRoleClip>[]) {
   scenes.forEach((s, i) => {
     if (!track.clips[i]) {
       track.clips[i] = midiClip(s.name, s.instrument, s.notes, COLORS[i % COLORS.length]!, s.lengthBeats, s.poly);
@@ -623,6 +872,14 @@ function syncArrangement(project: Project, sceneCount: number, barsPer = 2) {
   }));
 }
 
+function pickStyleAcrossRegions(seed: number): string {
+  const rand = rng(seed);
+  const regions = [...new Set(STYLES.map((s) => s.region))];
+  const region = pick(rand, regions);
+  const pool = STYLES.filter((s) => s.region === region);
+  return pick(rand, pool).id;
+}
+
 export function applyGenerateTrack(project: Project, state: GenerateState) {
   const style = styleById(state.styleId);
   project.tempoBpm = Math.round(style.bpm);
@@ -635,7 +892,7 @@ export function applyGenerateTrack(project: Project, state: GenerateState) {
   const scenes = chords.map((c, i) => fillRoleClip(state, state.role, c, i, rand));
   writeTrackScenes(track, scenes);
   syncArrangement(project, chords.length);
-  project.name = `${NOTE_NAMES[state.root]} ${SCALES.find((s) => s.id === state.scale)?.label ?? ""} · ${state.role}`;
+  project.name = `${NOTE_NAMES[state.root]} ${SCALES.find((s) => s.id === state.scale)?.label ?? ""} · ${style.label}`;
 }
 
 export function applyGenerateBand(project: Project, state: GenerateState) {
@@ -660,45 +917,42 @@ export function applyGenerateBand(project: Project, state: GenerateState) {
 export function applyGenerateSong(project: Project, state: GenerateState) {
   let s = { ...state };
   if (s.songSurprise) {
-    s.styleId = pick(rng(s.seed), STYLES).id;
+    s.styleId = pickStyleAcrossRegions(s.seed);
     s.root = Math.floor(rng(s.seed ^ 3)() * 12);
-    s.scale = pick(rng(s.seed ^ 5), SCALES).id;
     applyStyleDefaults(s);
     s.seed = freshSeed();
   }
   const style = styleById(s.styleId);
+  const genre = styleGenre(style);
   project.tempoBpm = Math.round(style.bpm);
 
-  const sectionDefs = [
-    { name: "Intro", chords: 2 },
-    { name: "Verse", chords: 4 },
-    { name: "Chorus", chords: 4 },
-    { name: "Verse 2", chords: 4 },
-    { name: "Chorus 2", chords: 4 },
-    { name: "Bridge", chords: 2 },
-    { name: "Outro", chords: 2 },
+  const minor = isMinorScale(s.scale);
+  const theoryRng = new Rng(s.seed ^ 0x5eed);
+  const [verse, chorus, bridge] = pickSongProgressions(genre, minor, theoryRng);
+  const octaveBase = 12 * s.octave;
+
+  const sectionDefs: { name: string; bank: TheoryChord[]; count: number }[] = [
+    { name: "Intro", bank: verse, count: 2 },
+    { name: "Verse", bank: verse, count: 4 },
+    { name: "Chorus", bank: chorus, count: 4 },
+    { name: "Verse 2", bank: verse, count: 4 },
+    { name: "Chorus 2", bank: chorus, count: 4 },
+    { name: "Bridge", bank: bridge, count: 2 },
+    { name: "Outro", bank: verse, count: 2 },
   ];
 
   const allChords: Chord[] = [];
   const names: string[] = [];
-  sectionDefs.forEach((sec, si) => {
-    const local: GenerateState = {
-      ...s,
-      chordCount: sec.chords as 4 | 6 | 8,
-      seed: (s.seed + si * 997) >>> 0,
-      mode: "random",
-    };
-    // force 2 for intro/bridge/outro via building then slicing
-    const built = buildProgression({ ...local, chordCount: 4 });
-    const slice = built.slice(0, sec.chords);
-    slice.forEach((c, i) => {
-      allChords.push(c);
-      names.push(`${sec.name}${sec.chords > 1 ? ` ${i + 1}` : ""}`);
+  sectionDefs.forEach((sec) => {
+    const loop = [...sec.bank];
+    while (loop.length < sec.count) loop.push(...sec.bank);
+    loop.slice(0, sec.count).forEach((tc, i) => {
+      allChords.push(theoryToChord(s.root, tc, octaveBase));
+      names.push(`${sec.name}${sec.count > 1 ? ` ${i + 1}` : ""}`);
     });
   });
 
   ensureScenes(project, allChords.length, names);
-  // Drop extra scenes beyond song length for clarity
   project.scenes = project.scenes.slice(0, allChords.length);
   for (const track of project.tracks) {
     track.clips = track.clips.slice(0, allChords.length);
