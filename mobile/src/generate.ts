@@ -14,6 +14,14 @@ import {
   type Genre,
   type TheoryChord,
 } from "./generateTheory";
+import {
+  renderBass,
+  renderHarmony,
+  renderMelody,
+  STEPS_PER_BAR,
+  swingFor,
+  type MelodyShape,
+} from "./generateVoicing";
 
 export type ScaleKind =
   | "naturalMinor"
@@ -771,96 +779,178 @@ function autoRole(track: Track, index: number): TrackRole {
   return "melody";
 }
 
-function fillRoleClip(
+type FilledClip = {
+  name: string;
+  notes: number[];
+  poly: number[][];
+  velocities: number[];
+  holds: number[];
+  lengthBeats: number;
+  instrument: InstrumentKind;
+  swing: number;
+  swingUnit: number;
+};
+
+/** Desktop-quality part for one or more theory chords (1 bar each). */
+function fillRoleFromTheory(
   state: GenerateState,
   role: TrackRole,
-  chord: Chord,
+  prog: TheoryChord[],
+  label: string,
   sceneIdx: number,
-  rand: () => number,
-): { name: string; notes: number[]; poly: number[][]; lengthBeats: number; instrument: InstrumentKind } {
+  shape: MelodyShape,
+  energy: number,
+  seed: number,
+): FilledClip {
   const style = styleById(state.styleId);
   const genre = styleGenre(style);
-  const steps = state.stepsPerChord;
   const instrument = roleInstrument(role, genre, style.label);
-  const mask = rhythmMask(state.rhythm, steps, rand);
+  const [swing, swingUnit] = swingFor(style.label, style.family);
+  const theoryRng = new Rng(seed);
+  const minor = isMinorScale(state.scale);
+  const bars = Math.max(1, prog.length);
+  const lengthBeats = bars * 4;
 
   if (role === "drums") {
-    const poly = drumPattern(style.family, steps, sceneIdx);
+    const poly: number[][] = [];
+    const velocities: number[] = [];
+    const holds: number[] = [];
+    for (let b = 0; b < bars; b++) {
+      const bar = drumPattern(style.family, STEPS_PER_BAR, sceneIdx + b);
+      for (let s = 0; s < STEPS_PER_BAR; s++) {
+        const hits = bar[s] ?? [];
+        poly.push(hits);
+        const strong = s % 4 === 0;
+        velocities.push(hits.length ? (strong ? 110 : s % 2 === 0 ? 84 : 62) : 0);
+        holds.push(1);
+      }
+    }
     return {
-      name: `${style.label} Kit ${sceneIdx + 1}`,
+      name: `${label} Kit`,
       notes: [36],
       poly,
-      lengthBeats: state.lengthBeats,
+      velocities,
+      holds,
+      lengthBeats,
       instrument: isOrchestral(genre) ? "perc" : "kit",
+      swing,
+      swingUnit,
     };
   }
 
   if (role === "harmony") {
-    const poly = Array.from({ length: Math.max(4, Math.floor(steps / 2)) }, (_, i) =>
-      mask[i * 2] ? [...chord.notes] : [],
-    );
+    const part = renderHarmony(prog, state.root, genre, energy, theoryRng);
     return {
-      name: `${chord.name} Pad`,
-      notes: [chord.root],
-      poly,
-      lengthBeats: state.lengthBeats,
+      name: `${label} Harm`,
+      notes: [0],
+      poly: part.steps,
+      velocities: part.vels,
+      holds: part.holds,
+      lengthBeats,
       instrument,
+      swing,
+      swingUnit,
     };
   }
 
   if (role === "bass") {
-    const notes = Array.from({ length: steps }, (_, i) => {
-      if (!mask[i]) return 0;
-      const base = chord.root - 12;
-      if (genre === "jazz" || genre === "bossa") {
-        return i % 4 === 0 ? base : i % 4 === 2 ? base + 7 : base + (chord.notes[1]! - chord.root);
-      }
-      return i % 4 === 2 ? base + 7 : base;
-    });
+    const part = renderBass(prog, state.root, genre, energy, theoryRng);
     return {
-      name: `${chord.name} Bass`,
-      notes,
+      name: `${label} Bass`,
+      notes: part.notes,
       poly: [],
-      lengthBeats: state.lengthBeats,
+      velocities: part.vels,
+      holds: part.holds,
+      lengthBeats,
       instrument,
+      swing,
+      swingUnit,
     };
   }
 
-  const arp = arpNotes(
-    chord.notes.map((n) => n + 12),
-    state.pattern,
-    steps,
-    rand,
-    state.wildness,
-  );
-  const notes = arp.map((n, i) => (mask[i] ? n : 0));
+  const part = renderMelody(prog, state.root, genre, minor, shape, theoryRng);
   return {
-    name: `${chord.name} Mel`,
-    notes,
+    name: `${label} Mel`,
+    notes: part.notes,
     poly: [],
-    lengthBeats: state.lengthBeats,
+    velocities: part.vels,
+    holds: part.holds,
+    lengthBeats,
     instrument,
+    swing,
+    swingUnit,
   };
 }
 
-function writeTrackScenes(track: Track, scenes: ReturnType<typeof fillRoleClip>[]) {
+function writeTrackScenes(track: Track, scenes: FilledClip[]) {
   scenes.forEach((s, i) => {
+    const color = COLORS[i % COLORS.length]!;
     if (!track.clips[i]) {
-      track.clips[i] = midiClip(s.name, s.instrument, s.notes, COLORS[i % COLORS.length]!, s.lengthBeats, s.poly);
+      track.clips[i] = midiClip(
+        s.name,
+        s.instrument,
+        s.notes,
+        color,
+        s.lengthBeats,
+        s.poly,
+        s.velocities,
+        s.holds,
+        s.swing,
+        s.swingUnit,
+      );
     } else {
       const c = track.clips[i]!;
       c.name = s.name;
       c.notes = s.notes;
       c.poly = s.poly;
+      c.velocities = s.velocities;
+      c.holds = s.holds;
       c.instrument = s.instrument;
       c.lengthBeats = s.lengthBeats;
       c.kind = s.notes.some((n) => n > 0) || s.poly.some((p) => p.length) ? "midi" : "empty";
-      c.color = COLORS[i % COLORS.length]!;
+      c.color = color;
       c.playing = false;
-      c.swing = 0;
+      c.swing = s.swing;
+      c.swingUnit = s.swingUnit;
     }
   });
   track.instrument = scenes[0]?.instrument ?? track.instrument;
+}
+
+/** Theory chords for the current Generate state (random banks / presets). */
+export function buildTheoryProgression(state: GenerateState): TheoryChord[] {
+  const style = styleById(state.styleId);
+  const genre = styleGenre(style);
+  const theoryRng = new Rng(state.seed ^ 0xc0ffee);
+  const minor = isMinorScale(state.scale);
+
+  if (state.mode === "preset") {
+    const preset = GENERATE_PRESETS.find((p) => p.id === state.preset) ?? GENERATE_PRESETS[0]!;
+    if (preset.degrees) {
+      return preset.degrees.map((d) => ({
+        offset: [0, 2, 4, 5, 7, 9, 11][d.deg % 7] ?? 0,
+        q: d.seventh ? (d.maj ? "maj7" : "min7") : d.maj ? "maj" : "min",
+      }));
+    }
+    // Absolute presets: approximate relative to selected root
+    return (preset.absRoots ?? []).map((r) => {
+      const useMin =
+        preset.id === "amfcg"
+          ? r === 45
+          : preset.id === "dmbffc"
+            ? r === 41
+            : preset.id === "emcgd"
+              ? r === 40
+              : preset.id === "neon"
+                ? r === 41
+                : false;
+      return { offset: ((r % 12) - state.root + 12) % 12, q: (useMin ? "min" : "maj") as TheoryChord["q"] };
+    });
+  }
+
+  let theory = pickProgression(genre, minor, theoryRng, state.chordCount);
+  while (theory.length < state.chordCount) theory = theory.concat(pickProgression(genre, minor, theoryRng));
+  return theory.slice(0, state.chordCount);
 }
 
 function syncArrangement(project: Project, sceneCount: number, barsPer = 2) {
@@ -880,37 +970,80 @@ function pickStyleAcrossRegions(seed: number): string {
   return pick(rand, pool).id;
 }
 
+/** Slice a multi-bar desktop voicing into one 1-bar Session scene per chord. */
+function sliceFilledByBar(full: FilledClip, barCount: number, names: string[]): FilledClip[] {
+  const bars = Math.max(1, barCount);
+  const out: FilledClip[] = [];
+  for (let i = 0; i < bars; i++) {
+    const a = i * STEPS_PER_BAR;
+    const b = a + STEPS_PER_BAR;
+    out.push({
+      name: names[i] ?? `${full.name} ${i + 1}`,
+      notes: full.notes.length ? full.notes.slice(a, b) : [0],
+      poly: full.poly.length ? full.poly.slice(a, b) : [],
+      velocities: full.velocities.slice(a, b),
+      holds: full.holds.slice(a, b),
+      lengthBeats: 4,
+      instrument: full.instrument,
+      swing: full.swing,
+      swingUnit: full.swingUnit,
+    });
+  }
+  return out;
+}
+
 export function applyGenerateTrack(project: Project, state: GenerateState) {
   const style = styleById(state.styleId);
   project.tempoBpm = Math.round(style.bpm);
-  const chords = buildProgression(state);
-  const names = chords.map((c) => c.name);
-  ensureScenes(project, chords.length, names);
-  const rand = rng(state.seed ^ 0x51);
+  const theory = buildTheoryProgression(state);
+  const octaveBase = 12 * state.octave;
+  const names = theory.map((c) => theoryToChord(state.root, c, octaveBase).name);
+  ensureScenes(project, theory.length, names);
   const track = project.tracks[state.targetTrack];
   if (!track) return;
-  const scenes = chords.map((c, i) => fillRoleClip(state, state.role, c, i, rand));
-  writeTrackScenes(track, scenes);
-  syncArrangement(project, chords.length);
+  // Render full progression once so motifs / voice-lead / bass approaches span chords,
+  // then slice into Session scenes (one bar each) like desktop chord columns.
+  const full = fillRoleFromTheory(
+    state,
+    state.role,
+    theory,
+    names[0] ?? "Phrase",
+    0,
+    "verse",
+    2,
+    (state.seed ^ 0x51) >>> 0,
+  );
+  writeTrackScenes(track, sliceFilledByBar(full, theory.length, names));
+  syncArrangement(project, theory.length, 1);
   project.name = `${NOTE_NAMES[state.root]} ${SCALES.find((s) => s.id === state.scale)?.label ?? ""} · ${style.label}`;
 }
 
 export function applyGenerateBand(project: Project, state: GenerateState) {
   const style = styleById(state.styleId);
   project.tempoBpm = Math.round(style.bpm);
-  const chords = buildProgression(state);
-  ensureScenes(
-    project,
-    chords.length,
-    chords.map((c) => c.name),
-  );
+  const theory = buildTheoryProgression(state);
+  const octaveBase = 12 * state.octave;
+  const names = theory.map((c) => theoryToChord(state.root, c, octaveBase).name);
+  ensureScenes(project, theory.length, names);
+  // Force role diversity like desktop band
   project.tracks.forEach((track, ti) => {
-    const role = autoRole(track, ti);
-    const rand = rng(state.seed ^ (ti + 1) * 0x9e3779b9);
-    const scenes = chords.map((c, i) => fillRoleClip({ ...state, role }, role, c, i, rand));
-    writeTrackScenes(track, scenes);
+    let role = autoRole(track, ti);
+    if (project.tracks.length >= 3) {
+      role = (["harmony", "melody", "bass", "drums"] as TrackRole[])[ti % 4]!;
+    }
+    const full = fillRoleFromTheory(
+      { ...state, role },
+      role,
+      theory,
+      names[0] ?? "Band",
+      ti,
+      "chorus",
+      3,
+      (state.seed ^ (ti + 1) * 0x9e3779b9) >>> 0,
+    );
+    writeTrackScenes(track, sliceFilledByBar(full, theory.length, names));
   });
-  syncArrangement(project, chords.length);
+  syncArrangement(project, theory.length, 1);
   project.name = `Band · ${style.label} · ${NOTE_NAMES[state.root]}`;
 }
 
@@ -929,45 +1062,82 @@ export function applyGenerateSong(project: Project, state: GenerateState) {
   const minor = isMinorScale(s.scale);
   const theoryRng = new Rng(s.seed ^ 0x5eed);
   const [verse, chorus, bridge] = pickSongProgressions(genre, minor, theoryRng);
-  const octaveBase = 12 * s.octave;
 
-  const sectionDefs: { name: string; bank: TheoryChord[]; count: number }[] = [
-    { name: "Intro", bank: verse, count: 2 },
-    { name: "Verse", bank: verse, count: 4 },
-    { name: "Chorus", bank: chorus, count: 4 },
-    { name: "Verse 2", bank: verse, count: 4 },
-    { name: "Chorus 2", bank: chorus, count: 4 },
-    { name: "Bridge", bank: bridge, count: 2 },
-    { name: "Outro", bank: verse, count: 2 },
+  // Desktop-style: one scene per section, full multi-bar clip (not one scene per chord).
+  const sectionDefs: { name: string; bank: TheoryChord[]; count: number; shape: MelodyShape; energy: number }[] = [
+    { name: "Intro", bank: verse, count: 2, shape: "verse", energy: 1 },
+    { name: "Verse", bank: verse, count: 4, shape: "verse", energy: 2 },
+    { name: "Chorus", bank: chorus, count: 4, shape: "chorus", energy: 3 },
+    { name: "Verse 2", bank: verse, count: 4, shape: "verse", energy: 2 },
+    { name: "Chorus 2", bank: chorus, count: 4, shape: "chorus", energy: 3 },
+    { name: "Bridge", bank: bridge, count: 2, shape: "bridge", energy: 2 },
+    { name: "Outro", bank: verse, count: 2, shape: "verse", energy: 1 },
   ];
 
-  const allChords: Chord[] = [];
-  const names: string[] = [];
+  const sections: { name: string; prog: TheoryChord[]; shape: MelodyShape; energy: number }[] = [];
   sectionDefs.forEach((sec) => {
     const loop = [...sec.bank];
     while (loop.length < sec.count) loop.push(...sec.bank);
-    loop.slice(0, sec.count).forEach((tc, i) => {
-      allChords.push(theoryToChord(s.root, tc, octaveBase));
-      names.push(`${sec.name}${sec.count > 1 ? ` ${i + 1}` : ""}`);
-    });
+    const prog = loop.slice(0, sec.count);
+    const label = `${sec.name} · ${prog.map((c) => theoryChordName(s.root, c)).slice(0, 4).join(" ")}`;
+    sections.push({ name: label, prog, shape: sec.shape, energy: sec.energy });
   });
 
-  ensureScenes(project, allChords.length, names);
-  project.scenes = project.scenes.slice(0, allChords.length);
+  ensureScenes(
+    project,
+    sections.length,
+    sections.map((sec) => sec.name),
+  );
+  project.scenes = project.scenes.slice(0, sections.length);
   for (const track of project.tracks) {
-    track.clips = track.clips.slice(0, allChords.length);
+    track.clips = track.clips.slice(0, sections.length);
   }
 
   project.tracks.forEach((track, ti) => {
-    const role = autoRole(track, ti);
-    const rand = rng(s.seed ^ (ti + 3) * 0x85ebca6b);
-    const scenes = allChords.map((c, i) => {
-      const wild = i >= 10 && i < 12 ? Math.min(1, s.wildness + 0.25) : s.wildness;
-      return fillRoleClip({ ...s, role, wildness: wild }, role, c, i, rand);
+    let role = autoRole(track, ti);
+    if (project.tracks.length >= 3) {
+      role = (["harmony", "melody", "bass", "drums"] as TrackRole[])[ti % 4]!;
+    }
+    const scenes = sections.map((sec, i) => {
+      // Intro/outro: thinner drums
+      const energy = role === "drums" && sec.energy <= 1 ? 1 : sec.energy;
+      return fillRoleFromTheory(
+        { ...s, role },
+        role,
+        sec.prog,
+        sec.name.split(" · ")[0] ?? sec.name,
+        i,
+        sec.shape,
+        energy,
+        (s.seed ^ (ti + 3) * 0x85ebca6b ^ i * 9176) >>> 0,
+      );
+    });
+    // Soften intro/outro drums to hats only
+    scenes.forEach((clip, i) => {
+      if (role === "drums" && sections[i]!.energy <= 1) {
+        clip.poly = clip.poly.map((hits, step) => {
+          if (step % 8 === 0) return [42];
+          if (step % 2 === 0) return [42];
+          return [];
+        });
+      }
     });
     writeTrackScenes(track, scenes);
   });
-  syncArrangement(project, allChords.length, 2);
+
+  // Arrangement: each section lasts its bar count
+  project.arrangement = [];
+  let bar = 0;
+  sections.forEach((sec, i) => {
+    const lengthBars = sec.prog.length;
+    project.arrangement.push({
+      id: `arr-${i}-${Date.now()}`,
+      sceneIndex: i,
+      startBar: bar,
+      lengthBars,
+    });
+    bar += lengthBars;
+  });
   project.arrangementPlay = true;
   project.name = `Song · ${style.label} · ${NOTE_NAMES[s.root]}`;
 }

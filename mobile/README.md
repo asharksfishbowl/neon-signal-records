@@ -5,7 +5,7 @@ Standalone **Android / iOS** session DAW (Capacitor + Web Audio). Mobile-friendl
 - **Session** — scene × track clip grid with launch
 - **Arrangement** — timeline of scene regions
 - **Clip editor** — steps, instrument, swing, follow actions
-- **Generate** — desktop Roman-numeral theory banks, full world style catalog, genre-aware instruments
+- **Generate** — desktop Roman-numeral theory banks, motif melodies, voice-led harmony, bass idioms, swing/holds/velocities, full style catalog, FluidR3 instruments
 - **Piano guide** — play/record into selected clip
 - **Virtual Push** — 8×8 pad grid
 - **Device rack** — gain / delay / reverb / pan / arm
@@ -26,6 +26,7 @@ npm run dev
 ## Package
 
 ```bash
-NSR_VERSION=0.3.0 ./scripts/package-android.sh   # → dist/NeonSignalRecords-0.3.0-android.apk
-NSR_VERSION=0.3.0 ./scripts/package-ios.sh       # → dist/NeonSignalRecords-0.3.0-ios.zip
+NSR_VERSION=0.3.9 ./scripts/package-android.sh   # → dist/NeonSignalRecords-0.3.9-android.apk
+NSR_VERSION=0.3.9 ./scripts/package-ios.sh       # → dist/NeonSignalRecords-0.3.9-ios.zip
 ```
+

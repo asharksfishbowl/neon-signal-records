@@ -154,7 +154,7 @@ function render() {
   root.innerHTML = `
     <header class="topbar">
       <div class="topbar-brand">
-        <p class="kicker">Mobile DAW · v0.3.8 · ${TAB_LABEL[tab]}</p>
+        <p class="kicker">Mobile DAW · v0.3.9 · ${TAB_LABEL[tab]}</p>
         <h1>Neon Signal Records</h1>
       </div>
       <button type="button" class="menu-toggle ${menuOpen ? "is-open" : ""}" data-act="menu-toggle" aria-label="${menuOpen ? "Close menu" : "Open menu"}" aria-expanded="${menuOpen}">
@@ -181,7 +181,7 @@ function render() {
         <button type="button" class="btn btn-ghost" data-act="import-json">Import JSON</button>
         <button type="button" class="btn btn-ghost" data-act="reset-demo">Reset demo</button>
       </div>
-      <p class="drawer-note">Session, Arrangement, Generate, Piano, Push, Devices, Levels, and Settings — mobile-friendly versions of the desktop DAW. Hardware MIDI / Push / FluidR3 still desktop-only.</p>
+      <p class="drawer-note">Session, Arrangement, Generate (desktop motifs / voice-led harmony / bass idioms), Piano, Push, Devices, Levels, Settings — FluidR3 packaged; Web MIDI for controllers.</p>
     </aside>
 
     <div class="transport-bar">
@@ -765,7 +765,7 @@ function renderSettings(): string {
       </div>
       <div class="about-box">
         <p class="kicker">About</p>
-        <p>Neon Signal Records mobile v0.3.8 — Generate uses desktop theory banks + packaged FluidR3 voices, Web MIDI, Session, Arrangement, Piano, Push, Devices, Levels.</p>
+        <p>Neon Signal Records mobile v0.3.9 — Generate uses desktop motif melodies, voice-led harmony, bass idioms, swing/holds/velocities + packaged FluidR3 voices, Web MIDI, Session, Arrangement, Piano, Push, Devices, Levels.</p>
         <p class="kicker">Desktop-only still: Push midir LED feedback / MCU surfaces beyond Web MIDI note+CC.</p>
       </div>
     </div>

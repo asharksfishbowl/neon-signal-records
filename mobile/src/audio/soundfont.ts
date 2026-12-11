@@ -297,11 +297,34 @@ function channelFor(kind: InstrumentKind): number {
   return ch;
 }
 
+/** Pending note-off timers keyed by channel:note — cancel on retrigger so holds don't chop. */
+const pendingOff = new Map<string, number>();
+
+function noteKey(ch: number, note: number) {
+  return `${ch}:${note}`;
+}
+
+function clearPendingOff(ch: number, note: number) {
+  const key = noteKey(ch, note);
+  const t = pendingOff.get(key);
+  if (t != null) {
+    window.clearTimeout(t);
+    pendingOff.delete(key);
+  }
+}
+
 export function sfNoteOn(kind: InstrumentKind, note: number, velocity = 90) {
   if (!synth || !ready) return false;
   const ch = channelFor(kind);
+  clearPendingOff(ch, note);
   if (kind !== "kit" && kind !== "hit") {
     synth.midiProgramChange(ch, GM_PROGRAM[kind] ?? 0);
+  }
+  // Retrigger: silence previous sounding note first for clean attacks.
+  try {
+    synth.midiNoteOff(ch, note);
+  } catch {
+    /* */
   }
   synth.midiNoteOn(ch, note, Math.max(1, Math.min(127, velocity)));
   return true;
@@ -310,6 +333,7 @@ export function sfNoteOn(kind: InstrumentKind, note: number, velocity = 90) {
 export function sfNoteOff(kind: InstrumentKind, note: number) {
   if (!synth || !ready) return;
   const ch = channelFor(kind);
+  clearPendingOff(ch, note);
   synth.midiNoteOff(ch, note);
 }
 
@@ -323,17 +347,32 @@ export function sfPlayAt(
   velocity = 90,
 ) {
   if (!synth || !ready) return false;
+  const ch = channelFor(kind);
   const delayMs = Math.max(0, (when - ctx.currentTime) * 1000);
   window.setTimeout(() => {
     if (!sfNoteOn(kind, note, velocity)) return;
-    window.setTimeout(() => sfNoteOff(kind, note), Math.max(50, durSec * 1000));
+    const offMs = Math.max(50, durSec * 1000);
+    clearPendingOff(ch, note);
+    const tid = window.setTimeout(() => {
+      pendingOff.delete(noteKey(ch, note));
+      if (!synth || !ready) return;
+      synth.midiNoteOff(ch, note);
+    }, offMs);
+    pendingOff.set(noteKey(ch, note), tid);
   }, delayMs);
   return true;
 }
 
 export function sfPlay(kind: InstrumentKind, note: number, durSec: number, velocity = 90) {
+  if (!synth || !ready) return false;
+  const ch = channelFor(kind);
   if (!sfNoteOn(kind, note, velocity)) return false;
-  window.setTimeout(() => sfNoteOff(kind, note), Math.max(50, durSec * 1000));
+  clearPendingOff(ch, note);
+  const tid = window.setTimeout(() => {
+    pendingOff.delete(noteKey(ch, note));
+    sfNoteOff(kind, note);
+  }, Math.max(50, durSec * 1000));
+  pendingOff.set(noteKey(ch, note), tid);
   return true;
 }
 

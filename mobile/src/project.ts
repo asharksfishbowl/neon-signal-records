@@ -34,9 +34,16 @@ export type Clip = {
   color: string;
   notes: number[];
   poly: number[][];
+  /** Per-step velocity 1–127 (onset steps); 0 = rest. */
+  velocities: number[];
+  /** Gate length in 16th steps for each onset. */
+  holds: number[];
   instrument: InstrumentKind;
   playing: boolean;
+  /** MPC-style swing percent (50 = straight). */
   swing: number;
+  /** 1 = swing 16ths, 2 = swing 8ths (desktop swing_unit). */
+  swingUnit: number;
   followAction: FollowAction;
 };
 
@@ -111,6 +118,10 @@ export function midiClip(
   color: string,
   lengthBeats = notes.length || 4,
   poly: number[][] = [],
+  velocities: number[] = [],
+  holds: number[] = [],
+  swing = 0,
+  swingUnit = 1,
 ): Clip {
   return {
     id: id("clip"),
@@ -120,9 +131,12 @@ export function midiClip(
     color,
     notes,
     poly,
+    velocities,
+    holds,
     instrument,
     playing: false,
-    swing: 0,
+    swing,
+    swingUnit,
     followAction: "none",
   };
 }
@@ -271,6 +285,9 @@ export function importProjectJson(raw: string): Project {
     t.fxReverb ??= 0;
     for (const c of t.clips) {
       c.swing ??= 0;
+      c.swingUnit ??= 1;
+      c.velocities ??= [];
+      c.holds ??= [];
       c.followAction ??= "none";
     }
   }

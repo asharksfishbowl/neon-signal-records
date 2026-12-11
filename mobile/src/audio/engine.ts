@@ -161,16 +161,42 @@ export class MobileEngine {
       if (!clip) continue;
       const len = Math.max(1, Math.floor(clip.lengthBeats * 4)); // steps at 16th
       const local = ((globalStep % len) + len) % len;
-      // Swing: delay odd 16ths
+      // MPC swing: unit 1 = 16ths, unit 2 = 8ths (desktop swing_unit)
       let when = time;
-      if (clip.swing > 0 && local % 2 === 1) {
+      const swingPct = clip.swing ?? 0;
+      const swingUnit = clip.swingUnit ?? 1;
+      if (swingPct > 50) {
         const secondsPerBeat = 60 / this.project.tempoBpm;
-        when += (clip.swing / 100) * secondsPerBeat * 0.125;
+        const pair = swingUnit === 2 ? 4 : 2; // steps in a swung pair
+        if (local % pair === pair / 2) {
+          const pairDur = secondsPerBeat * (swingUnit === 2 ? 0.5 : 0.25);
+          const delay = ((swingPct - 50) / 50) * (pairDur * 0.5);
+          when += delay;
+        }
       }
       const hits = this.hitsForStep(clip, local);
+      if (!hits.length) continue;
       const vol = track.volume * (track.fxGain ?? 1);
+      // Prefer authored Generate velocities; fall back to a musical mid for older clips.
+      const vel = clip.velocities?.[local] && clip.velocities[local]! > 0 ? clip.velocities[local]! : 96;
+      // Only apply hold when this step is an onset (vel/notes present); rests skip.
+      const holdSteps = Math.max(1, clip.holds?.[local] ?? 2);
+      const stepSec = (60 / Math.max(40, this.project.tempoBpm)) * 0.25;
+      const holdSec = holdSteps * stepSec;
+      const velGain = vol * Math.max(0.22, Math.min(1.35, vel / 100));
       for (const note of hits) {
-        if (note > 0) this.playNote(track.instrument, note, when, vol, track.pan, track.fxDelay, track.fxReverb);
+        if (note > 0)
+          this.playNote(
+            track.instrument,
+            note,
+            when,
+            velGain,
+            track.pan,
+            track.fxDelay,
+            track.fxReverb,
+            holdSec,
+            vel,
+          );
       }
       // Follow action at end of clip loop (Session mode only — Arr Play owns scene changes)
       if (
@@ -249,21 +275,27 @@ export class MobileEngine {
     pan = 0,
     delayAmt = 0,
     reverbAmt = 0,
+    holdSec?: number,
+    midiVel?: number,
   ) {
     if (!this.ctx || !this.master) return;
     const gain = trackVol * this.project.masterVolume;
     const profile = this.voiceProfile(kind);
     const stepSec = (60 / Math.max(40, this.project.tempoBpm)) * 0.25;
-    // Hold long enough to sound acoustic (desktop SF voices ring); short = chiptune.
+    // Prefer clip hold length; fall back to instrument ring.
     const hold =
-      kind === "strings" || kind === "pad" || kind === "organ"
-        ? Math.max(profile.dur, stepSec * 5)
-        : kind === "piano" || kind === "epiano" || kind === "guitar" || kind === "clav"
-          ? Math.max(profile.dur, stepSec * 2.4)
-          : Math.max(profile.dur, stepSec * 1.6);
+      holdSec != null && holdSec > 0
+        ? Math.max(holdSec * 0.92, stepSec * 0.85)
+        : kind === "strings" || kind === "pad" || kind === "organ"
+          ? Math.max(profile.dur, stepSec * 5)
+          : kind === "piano" || kind === "epiano" || kind === "guitar" || kind === "clav"
+            ? Math.max(profile.dur, stepSec * 2.4)
+            : Math.max(profile.dur, stepSec * 1.6);
 
     if (this.preferSoundfont && soundfontReady()) {
-      const vel = Math.max(45, Math.min(120, Math.round(gain * 145)));
+      // Map Generate 1–127 velocities through track/master gain into FluidR3.
+      const base = midiVel != null ? midiVel : Math.round(gain * 110);
+      const vel = Math.max(28, Math.min(127, Math.round(base * Math.max(0.35, Math.min(1.4, gain)))));
       if (sfPlayAt(this.ctx, kind, note, time, hold, vel)) return;
     }
     if (kind === "kit" || kind === "hit") {
