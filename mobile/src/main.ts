@@ -3,10 +3,27 @@ import { Haptics, ImpactStyle } from "@capacitor/haptics";
 import { StatusBar, Style } from "@capacitor/status-bar";
 import { MobileEngine } from "./audio/engine";
 import {
+  ARP_PATTERNS,
   GENERATE_PRESETS,
-  applyPreset,
-  applyRandomInKey,
+  NOTE_NAMES,
+  RHYTHMS,
+  ROLES,
+  SCALES,
+  STYLES,
+  applyGenerateBand,
+  applyGenerateSong,
+  applyGenerateTrack,
+  applyStyleDefaults,
+  buildProgression,
+  defaultGenerateState,
+  freshSeed,
+  styleById,
+  type ArpPattern,
+  type GenerateMode,
+  type GenerateState,
+  type RhythmFeel,
   type ScaleKind,
+  type TrackRole,
 } from "./generate";
 import {
   addScene,
@@ -42,9 +59,7 @@ let currentStep = 0;
 let statusMsg = "Neon Signal mobile DAW — same session workflow, phone-first.";
 let statusError = false;
 let menuOpen = false;
-let genPreset = "amfcg";
-let genScale: ScaleKind = "naturalMinor";
-let genKey = 45; // A2
+let gen: GenerateState = defaultGenerateState();
 let pianoOctave = 4; // C of lowest visible octave (MIDI octave number)
 let pianoSpan: 1 | 2 = 1;
 /** `null` = follow armed / selected track (desktop "Follow playing track"). */
@@ -113,7 +128,7 @@ function render() {
   root.innerHTML = `
     <header class="topbar">
       <div class="topbar-brand">
-        <p class="kicker">Mobile DAW · v0.3.1 · ${TAB_LABEL[tab]}</p>
+        <p class="kicker">Mobile DAW · v0.3.2 · ${TAB_LABEL[tab]}</p>
         <h1>Neon Signal Records</h1>
       </div>
       <button type="button" class="menu-toggle ${menuOpen ? "is-open" : ""}" data-act="menu-toggle" aria-label="${menuOpen ? "Close menu" : "Open menu"}" aria-expanded="${menuOpen}">
@@ -297,26 +312,126 @@ function renderEditor(clip: Clip | null): string {
 }
 
 function renderGenerate(): string {
-  return `<section class="panel">
+  const style = styleById(gen.styleId);
+  const preview = buildProgression(gen);
+  const regions = [...new Set(STYLES.map((s) => s.region))];
+  const targetName = project.tracks[gen.targetTrack]?.name ?? `Track ${gen.targetTrack + 1}`;
+
+  return `<section class="panel gen-panel">
     <h2>Generate</h2>
-    <p class="kicker">Same idea as desktop Generate — presets &amp; random-in-key</p>
-    <div class="editor-tools">
-      <label class="field"><span>Preset</span>
-        <select data-act="gen-preset">
-          ${GENERATE_PRESETS.map((p) => `<option value="${p.id}" ${genPreset === p.id ? "selected" : ""}>${p.label}</option>`).join("")}
+    <p class="kicker">Roles + styles — drums, melodies, harmonies, bass</p>
+
+    <div class="editor-tools gen-grid">
+      <label class="field"><span>Role</span>
+        <select data-act="gen-role">
+          ${ROLES.map((r) => `<option value="${r.id}" ${gen.role === r.id ? "selected" : ""}>${r.label}</option>`).join("")}
         </select>
       </label>
-      <button type="button" class="btn btn-primary" data-act="gen-apply-preset">Apply preset</button>
-      <label class="field"><span>Scale</span>
-        <select data-act="gen-scale">
-          ${(["naturalMinor", "major", "dorian", "mixolydian"] as ScaleKind[]).map((s) => `<option value="${s}" ${genScale === s ? "selected" : ""}>${s}</option>`).join("")}
+      <label class="field"><span>Target track</span>
+        <select data-act="gen-target">
+          ${project.tracks.map((t, i) => `<option value="${i}" ${gen.targetTrack === i ? "selected" : ""}>${i + 1}. ${escapeAttr(t.name)}</option>`).join("")}
         </select>
       </label>
-      <label class="field"><span>Key root MIDI (${genKey})</span>
-        <input type="range" min="36" max="60" value="${genKey}" data-act="gen-key" />
+      <label class="field field-span"><span>Style · ${style.bpm} BPM</span>
+        <select data-act="gen-style">
+          ${regions
+            .map((region) => {
+              const opts = STYLES.filter((s) => s.region === region)
+                .map((s) => `<option value="${s.id}" ${gen.styleId === s.id ? "selected" : ""}>${s.label}</option>`)
+                .join("");
+              return `<optgroup label="${region}">${opts}</optgroup>`;
+            })
+            .join("")}
+        </select>
       </label>
-      <button type="button" class="btn btn-ghost" data-act="gen-random">Random band in key</button>
     </div>
+
+    <div class="seg-row" role="group" aria-label="Mode">
+      <button type="button" class="seg ${gen.mode === "random" ? "is-on" : ""}" data-act="gen-mode" data-val="random">Random in key</button>
+      <button type="button" class="seg ${gen.mode === "preset" ? "is-on" : ""}" data-act="gen-mode" data-val="preset">Classic presets</button>
+    </div>
+
+    <div class="editor-tools gen-grid">
+      <label class="field field-span"><span>Key</span>
+        <div class="chip-row" data-act="gen-root-row">
+          ${NOTE_NAMES.map((n, i) => `<button type="button" class="chip ${gen.root === i ? "is-on" : ""}" data-act="gen-root" data-val="${i}">${n}</button>`).join("")}
+        </div>
+      </label>
+      <label class="field field-span"><span>Scale</span>
+        <select data-act="gen-scale">
+          ${SCALES.map((s) => `<option value="${s.id}" ${gen.scale === s.id ? "selected" : ""}>${s.label}</option>`).join("")}
+        </select>
+      </label>
+    </div>
+
+    ${
+      gen.mode === "preset"
+        ? `<div class="editor-tools">
+            <label class="field"><span>Preset</span>
+              <select data-act="gen-preset">
+                ${GENERATE_PRESETS.map((p) => `<option value="${p.id}" ${gen.preset === p.id ? "selected" : ""}>${p.label}</option>`).join("")}
+              </select>
+            </label>
+            <p class="kicker">Pop / Jazz follow the selected key. Named presets keep absolute roots.</p>
+          </div>`
+        : `<div class="editor-tools gen-grid">
+            <label class="field"><span>Chords</span>
+              <select data-act="gen-chords">
+                ${[4, 6, 8].map((n) => `<option value="${n}" ${gen.chordCount === n ? "selected" : ""}>${n}</option>`).join("")}
+              </select>
+            </label>
+            <label class="field"><span>Wildness ${Math.round(gen.wildness * 100)}</span>
+              <input type="range" min="0" max="100" value="${Math.round(gen.wildness * 100)}" data-act="gen-wild" />
+            </label>
+            <label class="check"><input type="checkbox" data-act="gen-sevenths" ${gen.includeSevenths ? "checked" : ""} /> Seventh chords</label>
+            <label class="check"><input type="checkbox" data-act="gen-borrow" ${gen.borrowChords ? "checked" : ""} /> Borrow / secondary color</label>
+            <label class="field"><span>Seed</span>
+              <input type="number" data-act="gen-seed" value="${gen.seed}" />
+            </label>
+            <button type="button" class="btn btn-ghost" data-act="gen-reshuffle">Reshuffle</button>
+          </div>`
+    }
+
+    <h3 class="subhead">Voicing &amp; rhythm</h3>
+    <div class="editor-tools gen-grid">
+      <label class="field"><span>Pattern</span>
+        <select data-act="gen-pattern">
+          ${ARP_PATTERNS.map((p) => `<option value="${p.id}" ${gen.pattern === p.id ? "selected" : ""}>${p.label}</option>`).join("")}
+        </select>
+      </label>
+      <label class="field"><span>Feel</span>
+        <select data-act="gen-rhythm">
+          ${RHYTHMS.map((r) => `<option value="${r.id}" ${gen.rhythm === r.id ? "selected" : ""}>${r.label}</option>`).join("")}
+        </select>
+      </label>
+      <label class="field"><span>Steps / chord</span>
+        <select data-act="gen-steps">
+          ${[4, 8, 16].map((n) => `<option value="${n}" ${gen.stepsPerChord === n ? "selected" : ""}>${n}</option>`).join("")}
+        </select>
+      </label>
+      <label class="field"><span>Octave</span>
+        <input type="number" min="1" max="5" value="${gen.octave}" data-act="gen-octave" />
+      </label>
+      <label class="field"><span>Beats</span>
+        <input type="number" min="1" max="32" step="0.5" value="${gen.lengthBeats}" data-act="gen-beats" />
+      </label>
+    </div>
+
+    <div class="gen-preview">
+      <p class="kicker">Target · ${escapeAttr(targetName)} · ${NOTE_NAMES[gen.root]} ${SCALES.find((s) => s.id === gen.scale)?.label ?? ""}</p>
+      <p class="kicker">Preview</p>
+      <div class="chip-row wrap">
+        ${preview.map((c) => `<span class="chip is-preview">${escapeAttr(c.name)}</span>`).join('<span class="preview-arrow">→</span>')}
+      </div>
+    </div>
+
+    <div class="editor-tools gen-actions">
+      <button type="button" class="btn btn-primary" data-act="gen-track">Generate ${ROLES.find((r) => r.id === gen.role)?.label ?? "role"} on track</button>
+      <button type="button" class="btn btn-ghost" data-act="gen-band">Random band (all tracks)</button>
+      <button type="button" class="btn btn-ghost" data-act="gen-song">Random song</button>
+      <label class="check"><input type="checkbox" data-act="gen-surprise" ${gen.songSurprise ? "checked" : ""} /> Surprise (random style &amp; key)</label>
+    </div>
+    <p class="kicker">Tip: set Role per track, then Generate — or Random band / Random song for a full arrangement.</p>
   </section>`;
 }
 
@@ -541,7 +656,7 @@ function renderSettings(): string {
       </label>
       <div class="about-box">
         <p class="kicker">About</p>
-        <p>Neon Signal Records mobile v0.3.1 — Session, Arrangement, Generate, Piano guide, Virtual Push, Device rack, Levels, Settings, full instrument set, JSON export, WAV bounce.</p>
+        <p>Neon Signal Records mobile v0.3.2 — Session, Arrangement, Generate (roles/styles/song), Piano guide, Virtual Push, Device rack, Levels, Settings, full instrument set, JSON export, WAV bounce.</p>
         <p class="kicker">Desktop-only still: FluidR3 SoundFont engine, hardware MIDI ports, Push midir, Ableton-style clip record from controllers.</p>
       </div>
     </div>
@@ -813,33 +928,108 @@ function bind() {
     render();
   });
 
-  root.querySelector<HTMLSelectElement>('[data-act="gen-preset"]')?.addEventListener("change", (ev) => {
-    genPreset = (ev.target as HTMLSelectElement).value;
+  const afterGenerate = (msg: string) => {
+    engine.setProject(project);
+    selected = { track: gen.targetTrack, scene: 0 };
+    setStatus(msg);
+    tab = "session";
+    render();
+  };
+
+  root.querySelector<HTMLSelectElement>('[data-act="gen-role"]')?.addEventListener("change", (ev) => {
+    gen.role = (ev.target as HTMLSelectElement).value as TrackRole;
+  });
+  root.querySelector<HTMLSelectElement>('[data-act="gen-target"]')?.addEventListener("change", (ev) => {
+    gen.targetTrack = Number((ev.target as HTMLSelectElement).value);
+    render();
+  });
+  root.querySelector<HTMLSelectElement>('[data-act="gen-style"]')?.addEventListener("change", (ev) => {
+    gen.styleId = (ev.target as HTMLSelectElement).value;
+    applyStyleDefaults(gen);
+    render();
+  });
+  root.querySelectorAll<HTMLElement>('[data-act="gen-mode"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      gen.mode = (el.getAttribute("data-val") as GenerateMode) || "random";
+      render();
+    });
+  });
+  root.querySelectorAll<HTMLElement>('[data-act="gen-root"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      gen.root = Number(el.getAttribute("data-val"));
+      render();
+    });
   });
   root.querySelector<HTMLSelectElement>('[data-act="gen-scale"]')?.addEventListener("change", (ev) => {
-    genScale = (ev.target as HTMLSelectElement).value as ScaleKind;
-  });
-  root.querySelector<HTMLInputElement>('[data-act="gen-key"]')?.addEventListener("input", (ev) => {
-    genKey = Number((ev.target as HTMLInputElement).value);
+    gen.scale = (ev.target as HTMLSelectElement).value as ScaleKind;
     render();
   });
-  root.querySelector<HTMLElement>('[data-act="gen-apply-preset"]')?.addEventListener("click", async () => {
+  root.querySelector<HTMLSelectElement>('[data-act="gen-preset"]')?.addEventListener("change", (ev) => {
+    gen.preset = (ev.target as HTMLSelectElement).value;
+    render();
+  });
+  root.querySelector<HTMLSelectElement>('[data-act="gen-chords"]')?.addEventListener("change", (ev) => {
+    gen.chordCount = Number((ev.target as HTMLSelectElement).value) as 4 | 6 | 8;
+    render();
+  });
+  root.querySelector<HTMLInputElement>('[data-act="gen-wild"]')?.addEventListener("input", (ev) => {
+    gen.wildness = Number((ev.target as HTMLInputElement).value) / 100;
+  });
+  root.querySelector<HTMLInputElement>('[data-act="gen-sevenths"]')?.addEventListener("change", (ev) => {
+    gen.includeSevenths = (ev.target as HTMLInputElement).checked;
+    render();
+  });
+  root.querySelector<HTMLInputElement>('[data-act="gen-borrow"]')?.addEventListener("change", (ev) => {
+    gen.borrowChords = (ev.target as HTMLInputElement).checked;
+    render();
+  });
+  root.querySelector<HTMLInputElement>('[data-act="gen-seed"]')?.addEventListener("change", (ev) => {
+    gen.seed = Number((ev.target as HTMLInputElement).value) >>> 0;
+    render();
+  });
+  root.querySelector<HTMLElement>('[data-act="gen-reshuffle"]')?.addEventListener("click", async () => {
     await tap();
-    applyPreset(project, genPreset);
-    engine.setProject(project);
-    selected = { track: 0, scene: 0 };
-    setStatus(`Applied preset ${genPreset}`);
-    tab = "session";
+    gen.seed = freshSeed();
     render();
   });
-  root.querySelector<HTMLElement>('[data-act="gen-random"]')?.addEventListener("click", async () => {
-    await tap();
-    applyRandomInKey(project, genKey, genScale, 4);
-    engine.setProject(project);
-    selected = { track: 0, scene: 0 };
-    setStatus("Random band generated");
-    tab = "session";
+  root.querySelector<HTMLSelectElement>('[data-act="gen-pattern"]')?.addEventListener("change", (ev) => {
+    gen.pattern = (ev.target as HTMLSelectElement).value as ArpPattern;
+  });
+  root.querySelector<HTMLSelectElement>('[data-act="gen-rhythm"]')?.addEventListener("change", (ev) => {
+    gen.rhythm = (ev.target as HTMLSelectElement).value as RhythmFeel;
+  });
+  root.querySelector<HTMLSelectElement>('[data-act="gen-steps"]')?.addEventListener("change", (ev) => {
+    gen.stepsPerChord = Number((ev.target as HTMLSelectElement).value) as 4 | 8 | 16;
+  });
+  root.querySelector<HTMLInputElement>('[data-act="gen-octave"]')?.addEventListener("change", (ev) => {
+    gen.octave = Math.max(1, Math.min(5, Number((ev.target as HTMLInputElement).value) || 3));
     render();
+  });
+  root.querySelector<HTMLInputElement>('[data-act="gen-beats"]')?.addEventListener("change", (ev) => {
+    gen.lengthBeats = Math.max(1, Math.min(32, Number((ev.target as HTMLInputElement).value) || 4));
+  });
+  root.querySelector<HTMLInputElement>('[data-act="gen-surprise"]')?.addEventListener("change", (ev) => {
+    gen.songSurprise = (ev.target as HTMLInputElement).checked;
+  });
+  root.querySelector<HTMLElement>('[data-act="gen-track"]')?.addEventListener("click", async () => {
+    await tap();
+    if (gen.mode === "random") gen.seed = freshSeed();
+    applyGenerateTrack(project, gen);
+    afterGenerate(`Generated ${gen.role} on ${project.tracks[gen.targetTrack]?.name ?? "track"}`);
+  });
+  root.querySelector<HTMLElement>('[data-act="gen-band"]')?.addEventListener("click", async () => {
+    await tap();
+    gen.seed = freshSeed();
+    applyGenerateBand(project, gen);
+    afterGenerate("Random band generated");
+  });
+  root.querySelector<HTMLElement>('[data-act="gen-song"]')?.addEventListener("click", async () => {
+    await tap();
+    gen.seed = freshSeed();
+    applyGenerateSong(project, gen);
+    afterGenerate("Random song generated");
   });
 
   root.querySelector<HTMLElement>('[data-act="piano-oct-down"]')?.addEventListener("click", async () => {
