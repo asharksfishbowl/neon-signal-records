@@ -28,10 +28,12 @@ import {
 import {
   addScene,
   addTrack,
+  arrangementLengthBars,
   createDemoProject,
   exportProjectJson,
   importProjectJson,
   instrumentOptionsHtml,
+  regionAtBar,
   type Clip,
   type FollowAction,
   type InstrumentKind,
@@ -128,7 +130,7 @@ function render() {
   root.innerHTML = `
     <header class="topbar">
       <div class="topbar-brand">
-        <p class="kicker">Mobile DAW · v0.3.3 · ${TAB_LABEL[tab]}</p>
+        <p class="kicker">Mobile DAW · v0.3.4 · ${TAB_LABEL[tab]}</p>
         <h1>Neon Signal Records</h1>
       </div>
       <button type="button" class="menu-toggle ${menuOpen ? "is-open" : ""}" data-act="menu-toggle" aria-label="${menuOpen ? "Close menu" : "Open menu"}" aria-expanded="${menuOpen}">
@@ -162,7 +164,7 @@ function render() {
       <div class="transport transport-3">
         <button type="button" class="btn ${engine.isPlaying ? "btn-ghost is-on" : "btn-primary"}" data-act="play">${engine.isPlaying ? "Pause" : "Play"}</button>
         <button type="button" class="btn btn-ghost" data-act="stop">Stop</button>
-        <button type="button" class="btn btn-ghost" data-act="scene-launch">Launch scene</button>
+        <button type="button" class="btn ${project.arrangementPlay ? "btn-primary" : "btn-ghost"}" data-act="arr-play-toggle" title="Follow Arrangement timeline">${project.arrangementPlay ? "Arr On" : "Arr Off"}</button>
       </div>
       <div class="transport-meta">
         <label><span>Tempo</span><input type="range" min="60" max="180" value="${project.tempoBpm}" data-act="tempo" /><span id="tempo-val">${project.tempoBpm}</span></label>
@@ -238,11 +240,10 @@ function renderSession(): string {
 }
 
 function renderArrangement(): string {
-  const totalBars = Math.max(
-    4,
-    ...project.arrangement.map((r) => r.startBar + r.lengthBars),
-    1,
-  );
+  const totalBars = arrangementLengthBars(project);
+  const playBar = engine.bar;
+  const active = regionAtBar(project, playBar);
+  const playheadPct = ((playBar % totalBars) / totalBars) * 100;
   // Label every bar when short; thin out labels so the ruler never overflows.
   const labelEvery = totalBars <= 8 ? 1 : totalBars <= 16 ? 2 : totalBars <= 32 ? 4 : 8;
   const regions = project.arrangement
@@ -250,7 +251,8 @@ function renderArrangement(): string {
       const scene = project.scenes[r.sceneIndex];
       const left = (r.startBar / totalBars) * 100;
       const width = Math.max(2, (r.lengthBars / totalBars) * 100);
-      return `<button type="button" class="arr-block" style="left:${left}%;width:${width}%;--clip:${scene?.color ?? "#b967ff"}" data-arr="${i}" title="${escapeAttr(scene?.name ?? "")}">
+      const on = active?.id === r.id ? "is-active" : "";
+      return `<button type="button" class="arr-block ${on}" style="left:${left}%;width:${width}%;--clip:${scene?.color ?? "#b967ff"}" data-arr="${i}" title="${escapeAttr(scene?.name ?? "")}">
         <strong>${escapeAttr(shortSceneName(scene?.name ?? `S${r.sceneIndex}`))}</strong>
         <span>${r.lengthBars}b</span>
       </button>`;
@@ -260,7 +262,8 @@ function renderArrangement(): string {
   const list = project.arrangement
     .map((r, i) => {
       const scene = project.scenes[r.sceneIndex];
-      return `<button type="button" class="arr-list-item" style="--clip:${scene?.color ?? "#b967ff"}" data-arr="${i}">
+      const on = active?.id === r.id ? "is-active" : "";
+      return `<button type="button" class="arr-list-item ${on}" style="--clip:${scene?.color ?? "#b967ff"}" data-arr="${i}">
         <strong>${escapeAttr(scene?.name ?? `Scene ${r.sceneIndex + 1}`)}</strong>
         <span>bar ${r.startBar + 1} · ${r.lengthBars} bars</span>
       </button>`;
@@ -269,7 +272,13 @@ function renderArrangement(): string {
 
   return `<section class="panel arr-panel">
     <h2>Arrangement</h2>
-    <p class="kicker">Timeline fits your screen · tap a block or list row to launch</p>
+    <p class="kicker">Arr Play follows the timeline and switches scenes like desktop</p>
+    <div class="editor-tools row arr-toggle-row">
+      <button type="button" class="btn ${project.arrangementPlay ? "btn-primary" : "btn-ghost"}" data-act="arr-play-toggle" aria-pressed="${project.arrangementPlay}">
+        Arr Play · ${project.arrangementPlay ? "On" : "Off"}
+      </button>
+      <button type="button" class="btn btn-ghost" data-act="arr-from-start">From start</button>
+    </div>
     <div class="arr-fit" style="--bars:${totalBars}">
       <div class="arr-ruler" aria-hidden="true">
         ${Array.from({ length: totalBars }, (_, i) => {
@@ -278,8 +287,12 @@ function renderArrangement(): string {
           return `<span class="${show ? "" : "is-tick"}">${show ? n : ""}</span>`;
         }).join("")}
       </div>
-      <div class="arr-lane">${regions || `<p class="status">No regions — rebuild from scenes.</p>`}</div>
+      <div class="arr-lane">
+        ${regions || `<p class="status">No regions — rebuild from scenes.</p>`}
+        <div class="arr-playhead" style="left:${playheadPct}%" data-playhead></div>
+      </div>
     </div>
+    <p class="kicker arr-pos">Bar ${Math.floor(playBar % totalBars) + 1} / ${totalBars}${active ? ` · ${escapeAttr(project.scenes[active.sceneIndex]?.name ?? "")}` : ""}</p>
     <div class="arr-list">${list}</div>
     <div class="editor-tools row">
       <button type="button" class="btn btn-ghost" data-act="arr-add">Append scene block</button>
@@ -677,7 +690,7 @@ function renderSettings(): string {
       </label>
       <div class="about-box">
         <p class="kicker">About</p>
-        <p>Neon Signal Records mobile v0.3.3 — Session, Arrangement, Generate (roles/styles/song), Piano guide, Virtual Push, Device rack, Levels, Settings, full instrument set, JSON export, WAV bounce.</p>
+        <p>Neon Signal Records mobile v0.3.4 — Session, Arrangement (Arr Play), Generate, Piano guide, Virtual Push, Device rack, Levels, Settings, full instrument set, JSON export, WAV bounce.</p>
         <p class="kicker">Desktop-only still: FluidR3 SoundFont engine, hardware MIDI ports, Push midir, Ableton-style clip record from controllers.</p>
       </div>
     </div>
@@ -809,9 +822,43 @@ function bind() {
       const region = project.arrangement[i];
       if (!region) return;
       selected = { track: selected?.track ?? 0, scene: region.sceneIndex };
+      engine.seekBeats(region.startBar * 4);
       engine.launchScene(region.sceneIndex);
+      if (project.arrangementPlay && !engine.isPlaying) await engine.play();
+      else if (!project.arrangementPlay && !engine.isPlaying) await engine.play();
+      setStatus(
+        project.arrangementPlay
+          ? `Arr Play → ${project.scenes[region.sceneIndex]?.name}`
+          : `Arrangement → ${project.scenes[region.sceneIndex]?.name}`,
+      );
+      render();
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>('[data-act="arr-play-toggle"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      project.arrangementPlay = !project.arrangementPlay;
+      engine.setProject(project);
+      if (project.arrangementPlay) {
+        engine.seekBeats(engine.beat);
+        if (!engine.isPlaying) await engine.play();
+        setStatus("Arr Play on — timeline drives scene switches.");
+      } else {
+        setStatus("Arr Play off — Session clip launches only.");
+      }
+      render();
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>('[data-act="arr-from-start"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      project.arrangementPlay = true;
+      engine.setProject(project);
+      engine.seekBeats(0);
       if (!engine.isPlaying) await engine.play();
-      setStatus(`Arrangement → ${project.scenes[region.sceneIndex]?.name}`);
+      setStatus("Arr Play from start.");
       render();
     });
   });
@@ -1226,7 +1273,7 @@ function bind() {
   });
 }
 
-engine.setOnStep((step) => {
+engine.setOnStep((step, beat) => {
   currentStep = step;
   if (tab === "editor") {
     root.querySelectorAll<HTMLElement>("[data-step]").forEach((el) => {
@@ -1239,6 +1286,29 @@ engine.setOnStep((step) => {
     const chips = root.querySelectorAll<HTMLElement>(".note-chip");
     const count = chips.length || 1;
     chips.forEach((el, i) => el.classList.toggle("is-now", step % count === i));
+  }
+  if (tab === "arrangement") {
+    const totalBars = arrangementLengthBars(project);
+    const bar = beat / 4;
+    const pct = ((bar % totalBars) / totalBars) * 100;
+    const head = root.querySelector<HTMLElement>("[data-playhead]");
+    if (head) head.style.left = `${pct}%`;
+    const active = regionAtBar(project, bar);
+    root.querySelectorAll<HTMLElement>("[data-arr]").forEach((el) => {
+      const i = Number(el.getAttribute("data-arr"));
+      const region = project.arrangement[i];
+      el.classList.toggle("is-active", !!active && region?.id === active.id);
+    });
+    const pos = root.querySelector(".arr-pos");
+    if (pos) {
+      const name = active ? project.scenes[active.sceneIndex]?.name ?? "" : "";
+      pos.textContent = `Bar ${Math.floor(bar % totalBars) + 1} / ${totalBars}${name ? ` · ${name}` : ""}`;
+    }
+    // Keep session grid clip highlights in sync while Arr Play advances scenes
+    if (project.arrangementPlay) {
+      // light session-cell refresh only when scene changes would need full paint —
+      // clip playing flags already updated by engine.launchScene
+    }
   }
 });
 

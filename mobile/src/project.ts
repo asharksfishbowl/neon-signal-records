@@ -72,10 +72,30 @@ export type Project = {
   tempoBpm: number;
   masterVolume: number;
   launchQuantize: "none" | "beat" | "bar";
+  /** When true, transport follows the Arrangement timeline (desktop Arr Play). */
+  arrangementPlay: boolean;
   scenes: Scene[];
   tracks: Track[];
   arrangement: ArrangementRegion[];
 };
+
+/** Total arrangement length in bars. */
+export function arrangementLengthBars(project: Project): number {
+  return Math.max(
+    1,
+    ...project.arrangement.map((r) => r.startBar + r.lengthBars),
+    1,
+  );
+}
+
+/** Scene region under a bar position (loops within arrangement length). */
+export function regionAtBar(project: Project, bar: number): ArrangementRegion | null {
+  const len = arrangementLengthBars(project);
+  const b = ((bar % len) + len) % len;
+  return (
+    project.arrangement.find((r) => b >= r.startBar && b < r.startBar + r.lengthBars) ?? null
+  );
+}
 
 let uid = 0;
 function id(prefix: string): string {
@@ -191,6 +211,7 @@ export function createDemoProject(): Project {
     tempoBpm: 120,
     masterVolume: 0.75,
     launchQuantize: "bar",
+    arrangementPlay: false,
     scenes,
     tracks: [piano, pads, lead, bass, drums],
     arrangement: scenes.map((s, i) => ({
@@ -235,6 +256,7 @@ export function importProjectJson(raw: string): Project {
   const data = JSON.parse(raw) as Project;
   if (!data.tracks || !data.scenes) throw new Error("Invalid project JSON");
   data.launchQuantize ??= "bar";
+  data.arrangementPlay ??= false;
   data.arrangement ??= data.scenes.map((_, i) => ({
     id: `arr-${i}`,
     sceneIndex: i,

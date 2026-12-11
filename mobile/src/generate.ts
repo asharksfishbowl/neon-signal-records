@@ -714,6 +714,7 @@ export function applyGenerateSong(project: Project, state: GenerateState) {
     writeTrackScenes(track, scenes);
   });
   syncArrangement(project, allChords.length, 2);
+  project.arrangementPlay = true;
   project.name = `Song · ${style.label} · ${NOTE_NAMES[s.root]}`;
 }
 

@@ -383,6 +383,10 @@ body {
   color: transparent;
 }
 
+.arr-toggle-row {
+  margin-bottom: 0.55rem;
+}
+
 .arr-lane {
   position: relative;
   width: 100%;
@@ -392,6 +396,22 @@ body {
   border: 1px solid var(--line);
   background: rgba(7, 1, 15, 0.65);
   overflow: hidden;
+}
+
+.arr-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--mint);
+  box-shadow: 0 0 8px rgba(5, 255, 161, 0.65);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.arr-pos {
+  margin: 0.45rem 0 0;
 }
 
 .arr-block {
@@ -409,6 +429,13 @@ body {
   cursor: pointer;
   overflow: hidden;
   min-width: 0;
+}
+
+.arr-block.is-active,
+.arr-list-item.is-active {
+  border-color: var(--pink);
+  box-shadow: 0 0 12px rgba(255, 43, 214, 0.35);
+  background: rgba(255, 43, 214, 0.18);
 }
 
 .arr-block strong {

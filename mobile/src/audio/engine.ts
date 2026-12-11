@@ -1,4 +1,11 @@
-import type { Clip, InstrumentKind, Project, Track } from "../project";
+import {
+  arrangementLengthBars,
+  regionAtBar,
+  type Clip,
+  type InstrumentKind,
+  type Project,
+  type Track,
+} from "../project";
 
 function midiToHz(note: number): number {
   return 440 * 2 ** ((note - 69) / 12);
@@ -13,6 +20,8 @@ export class MobileEngine {
   private playing = false;
   private project: Project;
   private onStep: ((step: number, beat: number) => void) | null = null;
+  /** Last scene launched by Arr Play (avoid re-firing every 16th). */
+  private arrScene: number | null = null;
 
   constructor(project: Project) {
     this.project = project;
@@ -31,6 +40,15 @@ export class MobileEngine {
     return this.playing;
   }
 
+  /** Current transport position in beats (16th grid). */
+  get beat(): number {
+    return this.step * 0.25;
+  }
+
+  get bar(): number {
+    return this.beat / 4;
+  }
+
   async ensure(): Promise<AudioContext> {
     if (!this.ctx) {
       this.ctx = new AudioContext();
@@ -42,9 +60,20 @@ export class MobileEngine {
     return this.ctx;
   }
 
+  /** Jump playhead to a beat (used when tapping an arrangement region). */
+  seekBeats(beats: number) {
+    this.step = Math.max(0, Math.floor(beats * 4));
+    this.arrScene = null;
+    this.tickArrangementFollow(true);
+    this.onStep?.(this.step, this.beat);
+  }
+
   async play() {
     const ctx = await this.ensure();
     this.playing = true;
+    if (this.project.arrangementPlay) {
+      this.tickArrangementFollow(true);
+    }
     this.nextNoteTime = ctx.currentTime + 0.05;
     this.scheduler();
   }
@@ -56,6 +85,7 @@ export class MobileEngine {
       this.timer = null;
     }
     this.step = 0;
+    this.arrScene = null;
     this.onStep?.(0, 0);
     for (const track of this.project.tracks) {
       for (const clip of track.clips) clip.playing = false;
@@ -66,12 +96,40 @@ export class MobileEngine {
     if (!this.playing || !this.ctx) return;
     const secondsPerBeat = 60 / this.project.tempoBpm;
     while (this.nextNoteTime < this.ctx.currentTime + 0.12) {
+      this.tickArrangementFollow(false);
       this.scheduleStep(this.step, this.nextNoteTime);
       this.onStep?.(this.step, this.step * 0.25);
       this.nextNoteTime += secondsPerBeat * 0.25; // 16th notes
       this.step += 1;
+      // Loop arrangement when Arr Play is on
+      if (this.project.arrangementPlay) {
+        const lenBars = arrangementLengthBars(this.project);
+        const lenSteps = Math.max(1, Math.floor(lenBars * 16));
+        if (this.step >= lenSteps) {
+          this.step = 0;
+          this.arrScene = null;
+        }
+      }
     }
     this.timer = window.setTimeout(() => this.scheduler(), 25);
+  }
+
+  /** Desktop Arr Play: launch the scene under the playhead. */
+  private tickArrangementFollow(force: boolean) {
+    if (!this.project.arrangementPlay || !this.project.arrangement.length) return;
+    const region = regionAtBar(this.project, this.bar);
+    if (!region) {
+      if (this.arrScene != null) {
+        for (const track of this.project.tracks) {
+          for (const clip of track.clips) clip.playing = false;
+        }
+        this.arrScene = null;
+      }
+      return;
+    }
+    if (!force && this.arrScene === region.sceneIndex) return;
+    this.arrScene = region.sceneIndex;
+    this.launchScene(region.sceneIndex);
   }
 
   /** Launch one clip on a track (stops other clips on that track). */
@@ -111,8 +169,12 @@ export class MobileEngine {
       for (const note of hits) {
         if (note > 0) this.playNote(track.instrument, note, when, vol, track.pan, track.fxDelay, track.fxReverb);
       }
-      // Follow action at end of clip loop
-      if (local === len - 1 && clip.followAction !== "none") {
+      // Follow action at end of clip loop (Session mode only — Arr Play owns scene changes)
+      if (
+        !this.project.arrangementPlay &&
+        local === len - 1 &&
+        clip.followAction !== "none"
+      ) {
         this.applyFollow(track, clip);
       }
     }
