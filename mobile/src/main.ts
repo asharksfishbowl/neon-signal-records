@@ -128,7 +128,7 @@ function render() {
   root.innerHTML = `
     <header class="topbar">
       <div class="topbar-brand">
-        <p class="kicker">Mobile DAW · v0.3.2 · ${TAB_LABEL[tab]}</p>
+        <p class="kicker">Mobile DAW · v0.3.3 · ${TAB_LABEL[tab]}</p>
         <h1>Neon Signal Records</h1>
       </div>
       <button type="button" class="menu-toggle ${menuOpen ? "is-open" : ""}" data-act="menu-toggle" aria-label="${menuOpen ? "Close menu" : "Open menu"}" aria-expanded="${menuOpen}">
@@ -239,27 +239,48 @@ function renderSession(): string {
 
 function renderArrangement(): string {
   const totalBars = Math.max(
-    8,
+    4,
     ...project.arrangement.map((r) => r.startBar + r.lengthBars),
     1,
   );
+  // Label every bar when short; thin out labels so the ruler never overflows.
+  const labelEvery = totalBars <= 8 ? 1 : totalBars <= 16 ? 2 : totalBars <= 32 ? 4 : 8;
   const regions = project.arrangement
     .map((r, i) => {
       const scene = project.scenes[r.sceneIndex];
       const left = (r.startBar / totalBars) * 100;
-      const width = (r.lengthBars / totalBars) * 100;
+      const width = Math.max(2, (r.lengthBars / totalBars) * 100);
       return `<button type="button" class="arr-block" style="left:${left}%;width:${width}%;--clip:${scene?.color ?? "#b967ff"}" data-arr="${i}" title="${escapeAttr(scene?.name ?? "")}">
         <strong>${escapeAttr(shortSceneName(scene?.name ?? `S${r.sceneIndex}`))}</strong>
-        <span>${r.lengthBars} bars</span>
+        <span>${r.lengthBars}b</span>
       </button>`;
     })
     .join("");
 
-  return `<section class="panel">
+  const list = project.arrangement
+    .map((r, i) => {
+      const scene = project.scenes[r.sceneIndex];
+      return `<button type="button" class="arr-list-item" style="--clip:${scene?.color ?? "#b967ff"}" data-arr="${i}">
+        <strong>${escapeAttr(scene?.name ?? `Scene ${r.sceneIndex + 1}`)}</strong>
+        <span>bar ${r.startBar + 1} · ${r.lengthBars} bars</span>
+      </button>`;
+    })
+    .join("");
+
+  return `<section class="panel arr-panel">
     <h2>Arrangement</h2>
-    <p class="kicker">Timeline of scene regions (tap to launch)</p>
-    <div class="arr-ruler">${Array.from({ length: totalBars }, (_, i) => `<span>${i + 1}</span>`).join("")}</div>
-    <div class="arr-lane">${regions}</div>
+    <p class="kicker">Timeline fits your screen · tap a block or list row to launch</p>
+    <div class="arr-fit" style="--bars:${totalBars}">
+      <div class="arr-ruler" aria-hidden="true">
+        ${Array.from({ length: totalBars }, (_, i) => {
+          const n = i + 1;
+          const show = n === 1 || n === totalBars || n % labelEvery === 0;
+          return `<span class="${show ? "" : "is-tick"}">${show ? n : ""}</span>`;
+        }).join("")}
+      </div>
+      <div class="arr-lane">${regions || `<p class="status">No regions — rebuild from scenes.</p>`}</div>
+    </div>
+    <div class="arr-list">${list}</div>
     <div class="editor-tools row">
       <button type="button" class="btn btn-ghost" data-act="arr-add">Append scene block</button>
       <button type="button" class="btn btn-ghost" data-act="arr-rebuild">Rebuild from scenes</button>
@@ -656,7 +677,7 @@ function renderSettings(): string {
       </label>
       <div class="about-box">
         <p class="kicker">About</p>
-        <p>Neon Signal Records mobile v0.3.2 — Session, Arrangement, Generate (roles/styles/song), Piano guide, Virtual Push, Device rack, Levels, Settings, full instrument set, JSON export, WAV bounce.</p>
+        <p>Neon Signal Records mobile v0.3.3 — Session, Arrangement, Generate (roles/styles/song), Piano guide, Virtual Push, Device rack, Levels, Settings, full instrument set, JSON export, WAV bounce.</p>
         <p class="kicker">Desktop-only still: FluidR3 SoundFont engine, hardware MIDI ports, Push midir, Ableton-style clip record from controllers.</p>
       </div>
     </div>

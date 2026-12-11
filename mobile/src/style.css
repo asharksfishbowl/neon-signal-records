@@ -346,24 +346,48 @@ body {
 }
 
 /* Arrangement */
+.arr-panel {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.arr-fit {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
 .arr-ruler {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(1.4rem, 1fr);
+  grid-template-columns: repeat(var(--bars, 8), minmax(0, 1fr));
+  width: 100%;
+  max-width: 100%;
   gap: 0;
   margin-bottom: 0.35rem;
   overflow: hidden;
 }
 
 .arr-ruler span {
-  font-size: 0.55rem;
+  min-width: 0;
+  font-size: clamp(0.42rem, 2vw, 0.55rem);
   color: var(--muted);
   text-align: center;
   border-left: 1px solid rgba(45, 226, 230, 0.2);
+  overflow: hidden;
+  line-height: 1.2;
+  padding: 0.1rem 0;
+}
+
+.arr-ruler span.is-tick {
+  color: transparent;
 }
 
 .arr-lane {
   position: relative;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   height: 4.5rem;
   border: 1px solid var(--line);
   background: rgba(7, 1, 15, 0.65);
@@ -374,12 +398,14 @@ body {
   position: absolute;
   top: 0.35rem;
   bottom: 0.35rem;
+  box-sizing: border-box;
+  max-width: 100%;
   border: 1px solid rgba(185, 103, 255, 0.45);
   border-left: 3px solid var(--clip, var(--lilac));
   background: rgba(185, 103, 255, 0.18);
   color: var(--text);
   text-align: left;
-  padding: 0.35rem 0.4rem;
+  padding: 0.3rem 0.35rem;
   cursor: pointer;
   overflow: hidden;
   min-width: 0;
@@ -387,14 +413,48 @@ body {
 
 .arr-block strong {
   display: block;
-  font-size: 0.68rem;
+  font-size: clamp(0.5rem, 2.5vw, 0.68rem);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .arr-block span {
-  font-size: 0.58rem;
+  font-size: clamp(0.45rem, 2.2vw, 0.58rem);
+  color: var(--muted);
+}
+
+.arr-list {
+  display: grid;
+  gap: 0.35rem;
+  margin-top: 0.75rem;
+  min-width: 0;
+}
+
+.arr-list-item {
+  display: grid;
+  gap: 0.15rem;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid rgba(185, 103, 255, 0.3);
+  border-left: 3px solid var(--clip, var(--lilac));
+  background: rgba(10, 2, 22, 0.65);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.arr-list-item strong {
+  font-size: 0.78rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.arr-list-item span {
+  font-size: 0.65rem;
   color: var(--muted);
 }
 
