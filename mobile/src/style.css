@@ -223,8 +223,11 @@ body {
 .drawer-note {
   margin: auto 0 0;
   color: var(--muted);
-  font-size: 0.85rem;
-  line-height: 1.4;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-width: 100%;
 }
 
 /* —— Main content —— */
@@ -337,69 +340,85 @@ body {
   color: #ff6b8a;
 }
 
-.session-scroll {
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  margin: 0 -0.25rem;
-  padding: 0 0.25rem 0.25rem;
-  overscroll-behavior-x: contain;
+.session-panel {
+  overflow: hidden;
+  min-width: 0;
+}
+
+.session-fit {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .session-grid {
   display: grid;
-  gap: 0.35rem;
-  min-width: max-content;
+  gap: 0.28rem;
+  width: 100%;
+  min-width: 0;
 }
 
 .session-row {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(4.6rem, 5.4rem);
-  gap: 0.35rem;
+  grid-template-columns: minmax(2.6rem, 3.4rem) repeat(var(--scene-count, 4), minmax(0, 1fr));
+  gap: 0.28rem;
   align-items: stretch;
+  width: 100%;
+  min-width: 0;
 }
 
 .track-label {
-  width: auto;
-  min-width: 4.6rem;
-  padding: 0.4rem;
+  min-width: 0;
+  padding: 0.3rem 0.2rem;
   border-left: 2px solid var(--lilac);
   background: linear-gradient(90deg, rgba(185, 103, 255, 0.12), transparent);
-  font-size: 0.7rem;
+  font-size: 0.62rem;
+  overflow: hidden;
 }
 
 .track-label strong {
   display: block;
   font-family: var(--font-display);
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
-  font-size: 0.62rem;
-}
-
-.track-label .meta {
-  color: var(--muted);
-  font-size: 0.65rem;
+  font-size: clamp(0.5rem, 2.6vw, 0.62rem);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .scene-head,
 .clip-cell {
-  min-height: 3.4rem;
+  min-width: 0;
+  min-height: 2.85rem;
   border: 1px solid rgba(185, 103, 255, 0.3);
   background: rgba(10, 2, 22, 0.65);
   color: var(--text);
   font: inherit;
   text-align: left;
-  padding: 0.35rem;
+  padding: 0.28rem 0.3rem;
   cursor: pointer;
+  overflow: hidden;
 }
 
 .scene-head {
   border-color: var(--cyan);
   font-family: var(--font-display);
-  font-size: 0.52rem;
-  letter-spacing: 0.06em;
+  font-size: clamp(0.48rem, 2.4vw, 0.58rem);
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--cyan);
+}
+
+.scene-head .scene-full {
+  display: none;
+}
+
+.scene-head .scene-short {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .clip-cell {
@@ -408,16 +427,20 @@ body {
 
 .clip-cell strong {
   display: block;
-  font-size: 0.68rem;
-  margin-bottom: 0.1rem;
+  font-size: clamp(0.52rem, 2.7vw, 0.68rem);
+  margin-bottom: 0.08rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .clip-cell span {
   color: var(--muted);
-  font-size: 0.62rem;
+  font-size: clamp(0.5rem, 2.3vw, 0.6rem);
 }
 
-.clip-cell.is-playing {
+.clip-cell.is-playing,
+.clip-cell.is-selected {
   box-shadow: 0 0 14px rgba(255, 43, 214, 0.35);
   border-color: var(--pink);
 }
@@ -530,7 +553,7 @@ body.menu-open {
 /* —— Wider phones / tablets —— */
 @media (min-width: 480px) {
   .transport {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .transport-meta {
@@ -553,6 +576,21 @@ body.menu-open {
   .level-actions {
     justify-content: flex-end;
   }
+
+  .session-row {
+    grid-template-columns: minmax(3.4rem, 4.2rem) repeat(var(--scene-count, 4), minmax(0, 1fr));
+  }
+
+  .scene-head .scene-short {
+    display: none;
+  }
+
+  .scene-head .scene-full {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 
 @media (min-width: 768px) {
@@ -562,11 +600,18 @@ body.menu-open {
   }
 
   .session-row {
-    grid-auto-columns: minmax(5.5rem, 6.5rem);
+    grid-template-columns: 5rem repeat(var(--scene-count, 4), minmax(0, 1fr));
+    gap: 0.4rem;
+  }
+
+  .scene-head,
+  .clip-cell {
+    min-height: 3.4rem;
+    padding: 0.4rem;
   }
 
   .drawer {
-    width: 20rem;
+    width: min(20rem, 40vw);
   }
 
   .app {

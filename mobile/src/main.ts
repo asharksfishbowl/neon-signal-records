@@ -55,7 +55,7 @@ function render() {
   root.innerHTML = `
     <header class="topbar">
       <div class="topbar-brand">
-        <p class="kicker">Mobile DAW · v0.2.1 · ${TAB_LABEL[tab]}</p>
+        <p class="kicker">Mobile DAW · v0.2.2 · ${TAB_LABEL[tab]}</p>
         <h1>Neon Signal Records</h1>
       </div>
       <button
@@ -91,7 +91,7 @@ function render() {
         <button type="button" class="btn btn-ghost" data-act="bounce">Bounce WAV</button>
         <button type="button" class="btn btn-ghost" data-act="reset-demo">Reset demo</button>
       </div>
-      <p class="drawer-note">Session · clip edit · levels · bounce — standalone on your phone. Desktop still has SoundFonts &amp; hardware MIDI.</p>
+      <p class="drawer-note">Session, clip edit, levels, and bounce run on your phone. Desktop still has SoundFonts and hardware MIDI.</p>
     </aside>
 
     <div class="transport-bar">
@@ -99,7 +99,6 @@ function render() {
         <button type="button" class="btn ${engine.isPlaying ? "btn-ghost is-on" : "btn-primary"}" data-act="play">${engine.isPlaying ? "Pause" : "Play"}</button>
         <button type="button" class="btn btn-ghost" data-act="stop">Stop</button>
         <button type="button" class="btn btn-ghost" data-act="scene-launch">Launch scene</button>
-        <button type="button" class="btn btn-ghost" data-act="menu-toggle">Menu</button>
       </div>
       <div class="transport-meta">
         <label><span>Tempo</span><input type="range" min="60" max="180" value="${project.tempoBpm}" data-act="tempo" /><span id="tempo-val">${project.tempoBpm}</span></label>
@@ -118,14 +117,25 @@ function render() {
   bind();
 }
 
+function shortSceneName(name: string): string {
+  // "Am — Intro" → "Am"
+  const part = name.split(/[—-]/)[0]?.trim();
+  return part || name;
+}
+
+function shortClipName(name: string): string {
+  return name.replace(/\s+/g, " ").trim();
+}
+
 function renderSession(): string {
+  const sceneCount = Math.max(1, project.scenes.length);
   const head = `
-    <div class="session-row">
-      <div class="track-label"><strong>Track</strong><div class="meta">scene →</div></div>
+    <div class="session-row" style="--scene-count:${sceneCount}">
+      <div class="track-label"><strong>Trk</strong></div>
       ${project.scenes
         .map(
           (s, si) =>
-            `<button type="button" class="scene-head" data-launch-scene="${si}">${s.name}</button>`,
+            `<button type="button" class="scene-head" data-launch-scene="${si}" title="${escapeAttr(s.name)}"><span class="scene-short">${escapeAttr(shortSceneName(s.name))}</span><span class="scene-full">${escapeAttr(s.name)}</span></button>`,
         )
         .join("")}
     </div>`;
@@ -135,26 +145,26 @@ function renderSession(): string {
       const cells = track.clips
         .map((clip, si) => {
           const selectedCls =
-            selected?.track === ti && selected?.scene === si ? "is-playing" : "";
+            selected?.track === ti && selected?.scene === si ? "is-selected" : "";
           const playingCls = clip.playing ? "is-playing" : "";
           const emptyCls = clip.kind === "empty" ? "is-empty" : "";
-          return `<button type="button" class="clip-cell ${playingCls} ${selectedCls} ${emptyCls}" style="--clip:${clip.color}" data-clip="${ti}:${si}">
-            <strong>${clip.name}</strong>
-            <span>${clip.kind === "empty" ? "empty" : `${clip.notes.length || clip.poly.length} steps`}</span>
+          const steps = clip.kind === "empty" ? "·" : String(clip.notes.length || clip.poly.length);
+          return `<button type="button" class="clip-cell ${playingCls} ${selectedCls} ${emptyCls}" style="--clip:${clip.color}" data-clip="${ti}:${si}" title="${escapeAttr(clip.name)}">
+            <strong>${escapeAttr(shortClipName(clip.name))}</strong>
+            <span>${steps}</span>
           </button>`;
         })
         .join("");
-      return `<div class="session-row">
-        <div class="track-label"><strong>${track.name}</strong><div class="meta">${track.instrument}</div></div>
+      return `<div class="session-row" style="--scene-count:${sceneCount}">
+        <div class="track-label" title="${escapeAttr(track.name)}"><strong>${escapeAttr(track.name)}</strong></div>
         ${cells}
       </div>`;
     })
     .join("");
 
-  return `<section class="panel">
+  return `<section class="panel session-panel">
     <h2>Session</h2>
-    <div class="session-scroll"><div class="session-grid">${head}${rows}</div></div>
-    <p class="kicker" style="margin-top:0.75rem">Swipe sideways for scenes · open Menu for project actions</p>
+    <div class="session-fit"><div class="session-grid">${head}${rows}</div></div>
   </section>`;
 }
 
