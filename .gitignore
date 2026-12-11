@@ -21,9 +21,11 @@ Thumbs.db
 # Mobile demo progression (rendered into the Capacitor app)
 !mobile/public/audio/progression.wav
 
-# Large SoundFonts (downloaded on first launch / packaging)
+# Large SoundFonts (downloaded / copied during packaging — not committed)
 assets/soundfonts/*.sf2
 assets/soundfonts/*.sf2.partial
+mobile/public/soundfonts/*.sf2
+mobile/public/soundfonts/*.sf2.partial
 
 # Packaged installers
 /dist/

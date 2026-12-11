@@ -154,7 +154,7 @@ function render() {
   root.innerHTML = `
     <header class="topbar">
       <div class="topbar-brand">
-        <p class="kicker">Mobile DAW · v0.3.7 · ${TAB_LABEL[tab]}</p>
+        <p class="kicker">Mobile DAW · v0.3.8 · ${TAB_LABEL[tab]}</p>
         <h1>Neon Signal Records</h1>
       </div>
       <button type="button" class="menu-toggle ${menuOpen ? "is-open" : ""}" data-act="menu-toggle" aria-label="${menuOpen ? "Close menu" : "Open menu"}" aria-expanded="${menuOpen}">
@@ -757,7 +757,7 @@ function renderSettings(): string {
       <div class="about-box">
         <p class="kicker">Real instruments (FluidR3 GM) — desktop default</p>
         <p>${escapeAttr(soundfontStatus())}</p>
-        <p class="kicker">Same SoundFont as desktop. Auto-loads on Play / Generate (~142 MB once, then cached). Without it, oscillators sound like video-game synths.</p>
+        <p class="kicker">Same FluidR3 SoundFont as desktop — packaged in the app (no network fetch). Loads on Play / Generate.</p>
         <div class="row" style="gap:0.5rem;flex-wrap:wrap;margin-top:0.5rem">
           <button type="button" class="btn ${sfOn ? "btn-ghost" : "btn-primary"}" data-act="sf-enable">${sfOn ? "SoundFont active" : soundfontPreferred() ? "Load FluidR3 now" : "Enable FluidR3 (desktop voices)"}</button>
           <button type="button" class="btn btn-ghost" data-act="sf-disable">Thin procedural synth</button>
@@ -765,7 +765,7 @@ function renderSettings(): string {
       </div>
       <div class="about-box">
         <p class="kicker">About</p>
-        <p>Neon Signal Records mobile v0.3.7 — Generate uses desktop theory banks + FluidR3 voices by default, Web MIDI, Session, Arrangement, Piano, Push, Devices, Levels.</p>
+        <p>Neon Signal Records mobile v0.3.8 — Generate uses desktop theory banks + packaged FluidR3 voices, Web MIDI, Session, Arrangement, Piano, Push, Devices, Levels.</p>
         <p class="kicker">Desktop-only still: Push midir LED feedback / MCU surfaces beyond Web MIDI note+CC.</p>
       </div>
     </div>

@@ -6,6 +6,8 @@
 import { Synthesizer, waitForReady } from "js-synthesizer";
 import type { InstrumentKind } from "../project";
 
+/** Packaged with the app (desktop does the same). Remote is last-resort only. */
+const SF2_BUNDLED = "/soundfonts/FluidR3_GM.sf2";
 const SF2_URL =
   "https://github.com/pianobooster/fluid-soundfont/releases/download/v3.1/FluidR3_GM.sf2";
 const SF2_CACHE_KEY = "nsr-fluidr3-gm-v3.1";
@@ -136,21 +138,9 @@ async function idbPut(buf: ArrayBuffer): Promise<void> {
   });
 }
 
-async function fetchSf2(onProgress?: (pct: number) => void): Promise<ArrayBuffer> {
-  const cached = await idbGet();
-  if (cached && cached.byteLength > 1_000_000) {
-    status = "SoundFont ready (cached FluidR3)";
-    return cached;
-  }
-  status = "Downloading FluidR3 GM (~142 MB, once)…";
-  const res = await fetch(SF2_URL);
-  if (!res.ok) throw new Error(`SF2 download failed (${res.status})`);
+async function readBody(res: Response, onProgress?: (pct: number) => void): Promise<ArrayBuffer> {
   const total = Number(res.headers.get("content-length") || 0);
-  if (!res.body) {
-    const buf = await res.arrayBuffer();
-    await idbPut(buf);
-    return buf;
-  }
+  if (!res.body) return res.arrayBuffer();
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let received = 0;
@@ -161,8 +151,8 @@ async function fetchSf2(onProgress?: (pct: number) => void): Promise<ArrayBuffer
     received += value.length;
     if (total) onProgress?.(received / total);
     status = total
-      ? `Downloading FluidR3… ${Math.round((received / total) * 100)}%`
-      : `Downloading FluidR3… ${(received / 1e6).toFixed(0)} MB`;
+      ? `Loading FluidR3… ${Math.round((received / total) * 100)}%`
+      : `Loading FluidR3… ${(received / 1e6).toFixed(0)} MB`;
   }
   const out = new Uint8Array(received);
   let off = 0;
@@ -170,7 +160,42 @@ async function fetchSf2(onProgress?: (pct: number) => void): Promise<ArrayBuffer
     out.set(c, off);
     off += c.length;
   }
-  const buf = out.buffer;
+  return out.buffer;
+}
+
+async function fetchSf2(onProgress?: (pct: number) => void): Promise<ArrayBuffer> {
+  // 1) Bundled with the APK / iOS / web package (preferred — offline, no GitHub)
+  status = "Loading packaged FluidR3…";
+  try {
+    const bundled = await fetch(SF2_BUNDLED);
+    if (bundled.ok) {
+      const buf = await readBody(bundled, onProgress);
+      if (buf.byteLength > 1_000_000) {
+        status = "SoundFont ready (packaged FluidR3)";
+        void idbPut(buf);
+        return buf;
+      }
+    }
+  } catch {
+    /* fall through */
+  }
+
+  // 2) IndexedDB from a previous successful load
+  const cached = await idbGet();
+  if (cached && cached.byteLength > 1_000_000) {
+    status = "SoundFont ready (cached FluidR3)";
+    return cached;
+  }
+
+  // 3) Last resort: download (dev builds without a packaged SF2)
+  status = "Packaged SoundFont missing — downloading FluidR3 (~142 MB)…";
+  const res = await fetch(SF2_URL);
+  if (!res.ok) {
+    throw new Error(
+      `FluidR3 not packaged and download failed (${res.status}). Rebuild with scripts/package-android.sh / package-ios.sh.`,
+    );
+  }
+  const buf = await readBody(res, onProgress);
   await idbPut(buf);
   return buf;
 }

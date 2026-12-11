@@ -19,6 +19,20 @@ ensure_soundfont() {
   printf '%s\n' "$sf2_src"
 }
 
+# Copy FluidR3 into the Capacitor web bundle so mobile never needs a runtime download.
+ensure_mobile_soundfont() {
+  local root="$1"
+  local sf2_src
+  sf2_src="$(ensure_soundfont "$root")"
+  local dest_dir="$root/mobile/public/soundfonts"
+  mkdir -p "$dest_dir"
+  if [[ ! -f "$dest_dir/FluidR3_GM.sf2" ]] || ! cmp -s "$sf2_src" "$dest_dir/FluidR3_GM.sf2"; then
+    echo "    bundling FluidR3 into mobile/public/soundfonts/…" >&2
+    cp -f "$sf2_src" "$dest_dir/FluidR3_GM.sf2"
+  fi
+  printf '%s\n' "$dest_dir/FluidR3_GM.sf2"
+}
+
 copy_bundle_assets() {
   local root="$1"
   local dest_assets="$2"
