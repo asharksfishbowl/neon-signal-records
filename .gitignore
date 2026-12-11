@@ -16,6 +16,8 @@ Thumbs.db
 *.aiff
 *.als
 *.nsrproj.bak
+# Bundled CC0 instrument samples ship with the app
+!assets/samples/**/*.wav
 
 # Large SoundFonts (downloaded on first launch / packaging)
 assets/soundfonts/*.sf2
