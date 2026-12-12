@@ -71,10 +71,18 @@ impl GrooveFamily {
     /// Suggested melodic rhythm feel when this style is selected.
     pub fn default_rhythm_label(self) -> &'static str {
         match self {
-            Self::BoomBap | Self::Funk | Self::JazzSwing | Self::Blues | Self::OneDrop => "Swing",
+            Self::BoomBap | Self::JazzSwing | Self::Blues => "Swing",
+            Self::Funk | Self::OneDrop => "Shuffle",
             Self::FourOnFloor | Self::Techno | Self::Trance | Self::Disco => "Straight",
             Self::Ambient => "Sparse",
             Self::Trap | Self::DnB | Self::Breakbeat => "Dense",
+            Self::Metal => "Gallop",
+            Self::Ska => "Offbeat",
+            Self::Clave32 | Self::Clave23 | Self::Afrobeat | Self::Cumbia | Self::Samba => "Clave",
+            Self::March | Self::Polka | Self::Country => "March",
+            Self::Waltz | Self::Triplet68 | Self::Bhangra => "Triplet",
+            Self::Bossa | Self::Highlife => "Pulse",
+            Self::Powwow | Self::Taiko => "Half-time",
             _ => "Syncopated",
         }
     }

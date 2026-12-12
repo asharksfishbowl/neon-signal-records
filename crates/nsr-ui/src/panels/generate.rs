@@ -197,6 +197,7 @@ pub enum ArpPattern {
     Up,
     Down,
     UpDown,
+    DownUp,
     Alberti,
     Broken,
     AsPlayed,
@@ -204,6 +205,14 @@ pub enum ArpPattern {
     Diverge,
     OctaveLeap,
     RandomWalk,
+    Pendulum,
+    Skip,
+    Thumb,
+    Cascade,
+    Tremolo,
+    PowerFifth,
+    Bounce,
+    InsideOut,
     Chaos,
     Mix,
 }
@@ -214,6 +223,7 @@ impl ArpPattern {
             Self::Up => "Arp up",
             Self::Down => "Arp down",
             Self::UpDown => "Arp up-down",
+            Self::DownUp => "Arp down-up",
             Self::Alberti => "Alberti",
             Self::Broken => "Broken chord",
             Self::AsPlayed => "As played",
@@ -221,16 +231,25 @@ impl ArpPattern {
             Self::Diverge => "Diverge",
             Self::OctaveLeap => "Octave leap",
             Self::RandomWalk => "Random walk",
+            Self::Pendulum => "Pendulum",
+            Self::Skip => "Skip tones",
+            Self::Thumb => "Thumb bass",
+            Self::Cascade => "Cascade",
+            Self::Tremolo => "Tremolo",
+            Self::PowerFifth => "Power fifths",
+            Self::Bounce => "Bounce",
+            Self::InsideOut => "Inside-out",
             Self::Chaos => "Chaos",
             Self::Mix => "Mix (per chord)",
         }
     }
 
-    fn all() -> [Self; 12] {
+    fn all() -> [Self; 21] {
         [
             Self::Up,
             Self::Down,
             Self::UpDown,
+            Self::DownUp,
             Self::Alberti,
             Self::Broken,
             Self::AsPlayed,
@@ -238,8 +257,41 @@ impl ArpPattern {
             Self::Diverge,
             Self::OctaveLeap,
             Self::RandomWalk,
+            Self::Pendulum,
+            Self::Skip,
+            Self::Thumb,
+            Self::Cascade,
+            Self::Tremolo,
+            Self::PowerFifth,
+            Self::Bounce,
+            Self::InsideOut,
             Self::Chaos,
             Self::Mix,
+        ]
+    }
+
+    /// Patterns Mix can pick per chord (excludes Mix itself).
+    fn mix_pool() -> [Self; 19] {
+        [
+            Self::Up,
+            Self::Down,
+            Self::UpDown,
+            Self::DownUp,
+            Self::Alberti,
+            Self::Broken,
+            Self::AsPlayed,
+            Self::Converge,
+            Self::Diverge,
+            Self::OctaveLeap,
+            Self::RandomWalk,
+            Self::Pendulum,
+            Self::Skip,
+            Self::Thumb,
+            Self::Cascade,
+            Self::Tremolo,
+            Self::PowerFifth,
+            Self::Bounce,
+            Self::InsideOut,
         ]
     }
 }
@@ -251,6 +303,16 @@ pub enum RhythmFeel {
     Syncopated,
     Sparse,
     Dense,
+    Swing,
+    Shuffle,
+    Gallop,
+    Offbeat,
+    HalfTime,
+    DoubleTime,
+    Pulse,
+    Clave,
+    March,
+    Triplet,
 }
 
 impl RhythmFeel {
@@ -260,7 +322,36 @@ impl RhythmFeel {
             Self::Syncopated => "Syncopated",
             Self::Sparse => "Sparse",
             Self::Dense => "Dense",
+            Self::Swing => "Swing",
+            Self::Shuffle => "Shuffle",
+            Self::Gallop => "Gallop",
+            Self::Offbeat => "Offbeat",
+            Self::HalfTime => "Half-time",
+            Self::DoubleTime => "Double-time",
+            Self::Pulse => "Pulse",
+            Self::Clave => "Clave",
+            Self::March => "March",
+            Self::Triplet => "Triplet",
         }
+    }
+
+    fn all() -> [Self; 14] {
+        [
+            Self::Straight,
+            Self::Syncopated,
+            Self::Sparse,
+            Self::Dense,
+            Self::Swing,
+            Self::Shuffle,
+            Self::Gallop,
+            Self::Offbeat,
+            Self::HalfTime,
+            Self::DoubleTime,
+            Self::Pulse,
+            Self::Clave,
+            Self::March,
+            Self::Triplet,
+        ]
     }
 }
 
@@ -525,12 +616,7 @@ pub fn draw_generate_view(
     });
     ui.horizontal_wrapped(|ui| {
         ui.label("Feel");
-        for r in [
-            RhythmFeel::Straight,
-            RhythmFeel::Syncopated,
-            RhythmFeel::Sparse,
-            RhythmFeel::Dense,
-        ] {
+        for r in RhythmFeel::all() {
             ui.selectable_value(&mut state.rhythm, r, r.label());
         }
     });
@@ -639,10 +725,19 @@ fn apply_style_timing_defaults(state: &mut GenerateState) {
     state.steps_per_chord = state.style.default_steps();
     state.length_beats = state.style.default_length_beats();
     state.rhythm = match state.style.family().default_rhythm_label() {
-        "Swing" => RhythmFeel::Syncopated,
+        "Swing" => RhythmFeel::Swing,
+        "Shuffle" => RhythmFeel::Shuffle,
         "Straight" => RhythmFeel::Straight,
         "Sparse" => RhythmFeel::Sparse,
         "Dense" => RhythmFeel::Dense,
+        "Gallop" => RhythmFeel::Gallop,
+        "Offbeat" => RhythmFeel::Offbeat,
+        "Clave" => RhythmFeel::Clave,
+        "March" => RhythmFeel::March,
+        "Triplet" => RhythmFeel::Triplet,
+        "Pulse" => RhythmFeel::Pulse,
+        "Half-time" => RhythmFeel::HalfTime,
+        "Double-time" => RhythmFeel::DoubleTime,
         _ => RhythmFeel::Syncopated,
     };
     // Two-bar clave / afrobeat need at least two scenes so bar 1 ≠ bar 2.
@@ -885,12 +980,7 @@ pub fn draw_generate_window(
                 });
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Feel");
-                    for r in [
-                        RhythmFeel::Straight,
-                        RhythmFeel::Syncopated,
-                        RhythmFeel::Sparse,
-                        RhythmFeel::Dense,
-                    ] {
+                    for r in RhythmFeel::all() {
                         ui.selectable_value(&mut state.rhythm, r, r.label());
                     }
                 });
@@ -1072,19 +1162,7 @@ fn chord_tones(root: u8, quality: Quality, inversion: usize, seed: &mut u32, wil
 fn pick_pattern(pattern: ArpPattern, seed: &mut u32) -> ArpPattern {
     match pattern {
         ArpPattern::Mix => {
-            let opts = [
-                ArpPattern::Up,
-                ArpPattern::Down,
-                ArpPattern::UpDown,
-                ArpPattern::Alberti,
-                ArpPattern::Broken,
-                ArpPattern::AsPlayed,
-                ArpPattern::Converge,
-                ArpPattern::Diverge,
-                ArpPattern::OctaveLeap,
-                ArpPattern::RandomWalk,
-                ArpPattern::Chaos,
-            ];
+            let opts = ArpPattern::mix_pool();
             opts[rng_usize(seed, opts.len())]
         }
         other => other,
@@ -1105,6 +1183,11 @@ fn render_arp(
     let mut seq = Vec::with_capacity(steps);
     let n = tones.len();
     let pattern = pick_pattern(pattern, seed);
+    let mid = n / 2;
+    let fifth_idx = tones
+        .iter()
+        .position(|&t| t.saturating_sub(tones[0]) % 12 == 7)
+        .unwrap_or((n.saturating_sub(1)).min(2));
 
     let sequence: Vec<u8> = match pattern {
         ArpPattern::Up => (0..steps).map(|i| tones[i % n]).collect(),
@@ -1116,11 +1199,18 @@ fn render_arp(
             }
             (0..steps).map(|i| updown[i % updown.len()]).collect()
         }
+        ArpPattern::DownUp => {
+            let mut downup: Vec<u8> = tones.iter().rev().copied().collect();
+            if n > 1 {
+                downup.extend(tones.iter().skip(1).take(n.saturating_sub(2)).copied());
+            }
+            (0..steps).map(|i| downup[i % downup.len()]).collect()
+        }
         ArpPattern::Alberti => {
             let low = tones[0];
-            let mid = tones[1 % n];
+            let mid_t = tones[1 % n];
             let high = tones[n - 1];
-            let pat = [low, high, mid, high];
+            let pat = [low, high, mid_t, high];
             (0..steps).map(|i| pat[i % 4]).collect()
         }
         ArpPattern::Broken => (0..steps)
@@ -1140,7 +1230,9 @@ fn render_arp(
                 .map(|_| {
                     let idx = if !toggle { lo } else { hi };
                     if toggle {
-                        if hi > lo { hi -= 1; }
+                        if hi > lo {
+                            hi -= 1;
+                        }
                     } else if lo < hi {
                         lo += 1;
                     }
@@ -1153,20 +1245,17 @@ fn render_arp(
                 })
                 .collect()
         }
-        ArpPattern::Diverge => {
-            let mid = n / 2;
-            (0..steps)
-                .map(|i| {
-                    let span = (i / 2) % (n.saturating_sub(mid).max(1) + 1);
-                    let idx = if i % 2 == 0 {
-                        mid.saturating_sub(span)
-                    } else {
-                        (mid + span).min(n - 1)
-                    };
-                    tones[idx]
-                })
-                .collect()
-        }
+        ArpPattern::Diverge => (0..steps)
+            .map(|i| {
+                let span = (i / 2) % (n.saturating_sub(mid).max(1) + 1);
+                let idx = if i % 2 == 0 {
+                    mid.saturating_sub(span)
+                } else {
+                    (mid + span).min(n - 1)
+                };
+                tones[idx]
+            })
+            .collect(),
         ArpPattern::OctaveLeap => (0..steps)
             .map(|i| {
                 let mut note = tones[i % n];
@@ -1186,12 +1275,95 @@ fn render_arp(
                         2 => idx,
                         _ => (idx + 1).min(n - 1),
                     };
-                    // Occasional octave jump of the walked tone.
                     let mut note = tones[idx];
                     if rng_f32(seed) < wild * 0.25 {
                         note = note.saturating_add(12).min(108);
                     }
                     note
+                })
+                .collect()
+        }
+        ArpPattern::Pendulum => {
+            let mut cycle: Vec<usize> = (0..n).collect();
+            if n > 1 {
+                cycle.extend((1..n - 1).rev());
+            }
+            (0..steps).map(|i| tones[cycle[i % cycle.len()]]).collect()
+        }
+        ArpPattern::Skip => {
+            let odds: Vec<usize> = (0..n).filter(|i| i % 2 == 1).collect();
+            let evens: Vec<usize> = (0..n).filter(|i| i % 2 == 0).collect();
+            let mut cycle = evens;
+            cycle.extend(odds);
+            if cycle.is_empty() {
+                cycle.push(0);
+            }
+            (0..steps).map(|i| tones[cycle[i % cycle.len()]]).collect()
+        }
+        ArpPattern::Thumb => (0..steps)
+            .map(|i| {
+                if i % 4 == 0 {
+                    tones[0]
+                } else {
+                    tones[1 + (i / 2) % (n.saturating_sub(1)).max(1)]
+                }
+            })
+            .collect(),
+        ArpPattern::Cascade => {
+            let mut hold = 0usize;
+            let mut idx = n - 1;
+            (0..steps)
+                .map(|_| {
+                    let note = tones[idx];
+                    if hold == 0 {
+                        idx = idx.saturating_sub(1);
+                        if idx == 0 && n > 1 {
+                            idx = n - 1;
+                        }
+                        hold = if rng_f32(seed) < 0.35 { 1 } else { 0 };
+                    } else {
+                        hold -= 1;
+                    }
+                    note
+                })
+                .collect()
+        }
+        ArpPattern::Tremolo => {
+            let a = tones[0];
+            let b = tones[n - 1];
+            (0..steps)
+                .map(|i| if i % 2 == 0 { a } else { b })
+                .collect()
+        }
+        ArpPattern::PowerFifth => {
+            let root = tones[0];
+            let fifth = tones[fifth_idx];
+            (0..steps)
+                .map(|i| if i % 2 == 0 { root } else { fifth })
+                .collect()
+        }
+        ArpPattern::Bounce => {
+            let pat = [tones[0], tones[n - 1], tones[0], tones[mid]];
+            (0..steps).map(|i| pat[i % 4]).collect()
+        }
+        ArpPattern::InsideOut => {
+            let mut lo = mid;
+            let mut hi = mid;
+            let mut toggle = false;
+            (0..steps)
+                .map(|_| {
+                    let idx = if !toggle { lo } else { hi };
+                    if toggle {
+                        hi = (hi + 1).min(n - 1);
+                    } else {
+                        lo = lo.saturating_sub(1);
+                    }
+                    if lo == 0 && hi == n - 1 {
+                        lo = mid;
+                        hi = mid;
+                    }
+                    toggle = !toggle;
+                    tones[idx]
                 })
                 .collect()
         }
@@ -1217,15 +1389,29 @@ fn render_arp(
     for (i, note) in sequence.into_iter().enumerate() {
         let mut gate = match rhythm {
             RhythmFeel::Straight => true,
-            RhythmFeel::Dense => true,
+            RhythmFeel::Dense | RhythmFeel::DoubleTime => true,
             RhythmFeel::Sparse => i % 2 == 0,
             RhythmFeel::Syncopated => i % 4 != 0,
+            // Swung 8ths on a 16th grid: downbeat + delayed offbeat.
+            RhythmFeel::Swing => i % 4 == 0 || i % 4 == 3,
+            RhythmFeel::Shuffle => i % 4 == 0 || i % 4 == 3 || (i % 8 == 6),
+            // Metal gallop: long-short-short → hit, rest, hit, hit.
+            RhythmFeel::Gallop => matches!(i % 4, 0 | 2 | 3),
+            RhythmFeel::Offbeat => i % 4 == 2,
+            RhythmFeel::HalfTime => i % 8 == 0 || i % 8 == 4,
+            RhythmFeel::Pulse => i % 4 == 0,
+            // Son clave 3-2 accents on a 16-step cycle.
+            RhythmFeel::Clave => matches!(i % 16, 0 | 3 | 6 | 8 | 10),
+            RhythmFeel::March => i % 4 == 0 || i % 8 == 4,
+            RhythmFeel::Triplet => i % 3 != 2,
         };
         // Wildness punches irregular holes / fills.
         if rng_f32(seed) < wild * 0.22 {
             gate = !gate;
         }
-        if rhythm == RhythmFeel::Dense && rng_f32(seed) < 0.2 + wild * 0.3 {
+        let dense_fill = matches!(rhythm, RhythmFeel::Dense | RhythmFeel::DoubleTime)
+            && rng_f32(seed) < 0.2 + wild * 0.3;
+        if dense_fill {
             seq.push(tones[rng_usize(seed, n)]);
         } else {
             seq.push(if gate { note } else { 0 });
@@ -1639,12 +1825,8 @@ fn apply_generate_with_role(
                 };
                 let tones = chord_tones(root, quality, inversion, &mut seed, wild);
                 let rhythm = if wild > 0.55 && rng_f32(&mut seed) < wild {
-                    [
-                        RhythmFeel::Straight,
-                        RhythmFeel::Syncopated,
-                        RhythmFeel::Sparse,
-                        RhythmFeel::Dense,
-                    ][rng_usize(&mut seed, 4)]
+                    let feels = RhythmFeel::all();
+                    feels[rng_usize(&mut seed, feels.len())]
                 } else {
                     state.rhythm
                 };

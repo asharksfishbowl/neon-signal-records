@@ -39,6 +39,7 @@ export type ArpPattern =
   | "up"
   | "down"
   | "upDown"
+  | "downUp"
   | "alberti"
   | "broken"
   | "asPlayed"
@@ -46,9 +47,31 @@ export type ArpPattern =
   | "diverge"
   | "octaveLeap"
   | "randomWalk"
+  | "pendulum"
+  | "skip"
+  | "thumb"
+  | "cascade"
+  | "tremolo"
+  | "powerFifth"
+  | "bounce"
+  | "insideOut"
   | "chaos"
   | "mix";
-export type RhythmFeel = "straight" | "syncopated" | "sparse" | "dense";
+export type RhythmFeel =
+  | "straight"
+  | "syncopated"
+  | "sparse"
+  | "dense"
+  | "swing"
+  | "shuffle"
+  | "gallop"
+  | "offbeat"
+  | "halfTime"
+  | "doubleTime"
+  | "pulse"
+  | "clave"
+  | "march"
+  | "triplet";
 
 export type GrooveFamily =
   | "fourOnFloor"
@@ -114,6 +137,7 @@ export const ARP_PATTERNS: { id: ArpPattern; label: string }[] = [
   { id: "up", label: "Arp up" },
   { id: "down", label: "Arp down" },
   { id: "upDown", label: "Arp up-down" },
+  { id: "downUp", label: "Arp down-up" },
   { id: "alberti", label: "Alberti" },
   { id: "broken", label: "Broken chord" },
   { id: "asPlayed", label: "As played" },
@@ -121,6 +145,14 @@ export const ARP_PATTERNS: { id: ArpPattern; label: string }[] = [
   { id: "diverge", label: "Diverge" },
   { id: "octaveLeap", label: "Octave leap" },
   { id: "randomWalk", label: "Random walk" },
+  { id: "pendulum", label: "Pendulum" },
+  { id: "skip", label: "Skip tones" },
+  { id: "thumb", label: "Thumb bass" },
+  { id: "cascade", label: "Cascade" },
+  { id: "tremolo", label: "Tremolo" },
+  { id: "powerFifth", label: "Power fifths" },
+  { id: "bounce", label: "Bounce" },
+  { id: "insideOut", label: "Inside-out" },
   { id: "chaos", label: "Chaos" },
   { id: "mix", label: "Mix (per chord)" },
 ];
@@ -130,6 +162,16 @@ export const RHYTHMS: { id: RhythmFeel; label: string }[] = [
   { id: "syncopated", label: "Syncopated" },
   { id: "sparse", label: "Sparse" },
   { id: "dense", label: "Dense" },
+  { id: "swing", label: "Swing" },
+  { id: "shuffle", label: "Shuffle" },
+  { id: "gallop", label: "Gallop" },
+  { id: "offbeat", label: "Offbeat" },
+  { id: "halfTime", label: "Half-time" },
+  { id: "doubleTime", label: "Double-time" },
+  { id: "pulse", label: "Pulse" },
+  { id: "clave", label: "Clave" },
+  { id: "march", label: "March" },
+  { id: "triplet", label: "Triplet" },
 ];
 
 export const GENERATE_PRESETS: {
@@ -598,7 +640,11 @@ export function applyStyleDefaults(state: GenerateState) {
       style.family === "ambient" || /Ballad|Adagio|Nocturne|Ambient|Chill|Sparse|Half-Time/.test(label)
         ? "sparse"
         : "syncopated";
-  } else if (style.family === "waltz" || style.family === "triplet" || style.family === "maqsum") {
+  } else if (style.family === "waltz" || style.family === "triplet" || style.family === "bhangra") {
+    state.stepsPerChord = 8;
+    state.lengthBeats = 6;
+    state.rhythm = "triplet";
+  } else if (style.family === "maqsum") {
     state.stepsPerChord = 8;
     state.lengthBeats = 6;
     state.rhythm = "syncopated";
@@ -613,16 +659,48 @@ export function applyStyleDefaults(state: GenerateState) {
     style.family === "oneDrop" ||
     style.family === "blues" ||
     style.family === "bossa" ||
-    style.family === "powwow"
+    style.family === "powwow" ||
+    style.family === "taiko"
   ) {
     state.stepsPerChord = 8;
     state.lengthBeats = 4;
-    state.rhythm = "syncopated";
+    if (style.family === "march" || style.family === "country" || style.family === "polka") {
+      state.rhythm = "march";
+    } else if (style.family === "oneDrop") {
+      state.rhythm = "shuffle";
+    } else if (style.family === "blues") {
+      state.rhythm = "swing";
+    } else if (style.family === "bossa") {
+      state.rhythm = "pulse";
+    } else {
+      state.rhythm = "halfTime";
+    }
     if (style.family === "blues" || style.family === "bossa") state.includeSevenths = true;
   } else if (style.family === "trap" || style.family === "breakbeat") {
     state.stepsPerChord = 16;
     state.lengthBeats = 4;
     state.rhythm = "dense";
+  } else if (style.family === "metal") {
+    state.stepsPerChord = 16;
+    state.lengthBeats = 4;
+    state.rhythm = "gallop";
+  } else if (style.family === "ska") {
+    state.stepsPerChord = 16;
+    state.lengthBeats = 4;
+    state.rhythm = "offbeat";
+  } else if (
+    style.family === "clave" ||
+    style.family === "afrobeat" ||
+    style.family === "cumbia" ||
+    style.family === "samba"
+  ) {
+    state.stepsPerChord = 16;
+    state.lengthBeats = 4;
+    state.rhythm = "clave";
+  } else if (style.family === "highlife") {
+    state.stepsPerChord = 16;
+    state.lengthBeats = 4;
+    state.rhythm = "pulse";
   } else if (
     style.family === "fourOnFloor" ||
     style.family === "techno" ||
@@ -635,7 +713,7 @@ export function applyStyleDefaults(state: GenerateState) {
   } else if (style.family === "jazz" || style.family === "funk" || style.family === "boomBap") {
     state.stepsPerChord = 16;
     state.lengthBeats = 4;
-    state.rhythm = "syncopated";
+    state.rhythm = style.family === "funk" ? "shuffle" : "swing";
     state.includeSevenths = true;
   } else {
     state.stepsPerChord = 8;
@@ -760,46 +838,73 @@ export function buildProgression(state: GenerateState): Chord[] {
 
 function rhythmMask(feel: RhythmFeel, steps: number, rand: () => number): boolean[] {
   return Array.from({ length: steps }, (_, i) => {
-    if (feel === "straight") return true;
-    if (feel === "dense") return rand() > 0.15;
-    if (feel === "sparse") return i % 2 === 0 && rand() > 0.25;
-    return i % 2 === 1 || i % 4 === 0;
+    let gate = true;
+    if (feel === "straight") gate = true;
+    else if (feel === "dense" || feel === "doubleTime") gate = rand() > 0.12;
+    else if (feel === "sparse") gate = i % 2 === 0 && rand() > 0.25;
+    else if (feel === "syncopated") gate = i % 2 === 1 || i % 4 === 0;
+    else if (feel === "swing") gate = i % 4 === 0 || i % 4 === 3;
+    else if (feel === "shuffle") gate = i % 4 === 0 || i % 4 === 3 || i % 8 === 6;
+    else if (feel === "gallop") gate = i % 4 === 0 || i % 4 === 2 || i % 4 === 3;
+    else if (feel === "offbeat") gate = i % 4 === 2;
+    else if (feel === "halfTime") gate = i % 8 === 0 || i % 8 === 4;
+    else if (feel === "pulse") gate = i % 4 === 0;
+    else if (feel === "clave") gate = [0, 3, 6, 8, 10].includes(i % 16);
+    else if (feel === "march") gate = i % 4 === 0 || i % 8 === 4;
+    else if (feel === "triplet") gate = i % 3 !== 2;
+    else gate = i % 2 === 1 || i % 4 === 0;
+    return gate;
   });
 }
+
+const MIX_PATTERNS: ArpPattern[] = [
+  "up",
+  "down",
+  "upDown",
+  "downUp",
+  "alberti",
+  "broken",
+  "asPlayed",
+  "converge",
+  "diverge",
+  "octaveLeap",
+  "randomWalk",
+  "pendulum",
+  "skip",
+  "thumb",
+  "cascade",
+  "tremolo",
+  "powerFifth",
+  "bounce",
+  "insideOut",
+];
 
 function arpNotes(chord: number[], pattern: ArpPattern, steps: number, rand: () => number, wildness: number): number[] {
   const tones = [...chord];
   if (!tones.length) return Array(steps).fill(0);
+  const n = tones.length;
+  const mid = Math.floor(n / 2);
   const up = [...tones];
   const down = [...tones].reverse();
   const alberti = [tones[0]!, tones[2] ?? tones[0]!, tones[1] ?? tones[0]!, tones[2] ?? tones[0]!];
   const broken = [tones[0]!, tones[1] ?? tones[0]!, tones[2] ?? tones[0]!, tones[1] ?? tones[0]!];
+  const fifthIdx =
+    tones.findIndex((t) => (t - tones[0]!) % 12 === 7) >= 0
+      ? tones.findIndex((t) => (t - tones[0]!) % 12 === 7)
+      : Math.min(n - 1, 2);
 
   let seq: number[] = up;
-  const pat =
-    pattern === "mix"
-      ? pick(rand, [
-          "up",
-          "down",
-          "upDown",
-          "alberti",
-          "broken",
-          "asPlayed",
-          "converge",
-          "diverge",
-          "octaveLeap",
-          "randomWalk",
-        ] as ArpPattern[])
-      : pattern;
+  const pat = pattern === "mix" ? pick(rand, MIX_PATTERNS) : pattern;
   if (pat === "down") seq = down;
   else if (pat === "upDown") seq = [...up, ...down.slice(1, -1)];
+  else if (pat === "downUp") seq = [...down, ...up.slice(1, -1)];
   else if (pat === "alberti") seq = alberti;
   else if (pat === "broken") seq = broken;
   else if (pat === "asPlayed") seq = up;
   else if (pat === "converge") {
     const out: number[] = [];
     let lo = 0;
-    let hi = tones.length - 1;
+    let hi = n - 1;
     let toggle = false;
     for (let i = 0; i < steps; i++) {
       const idx = toggle ? hi : lo;
@@ -809,38 +914,88 @@ function arpNotes(chord: number[], pattern: ArpPattern, steps: number, rand: () 
       } else if (lo < hi) lo += 1;
       if (lo >= hi) {
         lo = 0;
-        hi = tones.length - 1;
+        hi = n - 1;
       }
       toggle = !toggle;
     }
-    return out.map((n) => (rand() < wildness * 0.2 ? n + 12 : n));
+    return out.map((note) => (rand() < wildness * 0.2 ? note + 12 : note));
   } else if (pat === "diverge") {
-    const mid = Math.floor(tones.length / 2);
     return Array.from({ length: steps }, (_, i) => {
-      const span = Math.floor(i / 2) % (Math.max(tones.length - mid, 1) + 1);
-      const idx = i % 2 === 0 ? Math.max(0, mid - span) : Math.min(tones.length - 1, mid + span);
-      let n = tones[idx]!;
-      if (rand() < wildness * 0.2) n += 12;
-      return n;
+      const span = Math.floor(i / 2) % (Math.max(n - mid, 1) + 1);
+      const idx = i % 2 === 0 ? Math.max(0, mid - span) : Math.min(n - 1, mid + span);
+      let note = tones[idx]!;
+      if (rand() < wildness * 0.2) note += 12;
+      return note;
     });
   } else if (pat === "octaveLeap") {
     return Array.from({ length: steps }, (_, i) => {
-      let n = tones[i % tones.length]!;
-      if (i % 2 === 1) n += 12;
-      return n;
+      let note = tones[i % n]!;
+      if (i % 2 === 1) note += 12;
+      return note;
     });
   } else if (pat === "randomWalk" || pat === "chaos") {
     return Array.from({ length: steps }, () => {
-      let n = pick(rand, tones);
-      if (pat === "chaos" || rand() < wildness) n += pick(rand, [0, 0, 12, -12]);
-      return n;
+      let note = pick(rand, tones);
+      if (pat === "chaos" || rand() < wildness) note += pick(rand, [0, 0, 12, -12]);
+      return note;
+    });
+  } else if (pat === "pendulum") {
+    const cycle = [...Array.from({ length: n }, (_, i) => i)];
+    if (n > 1) for (let i = n - 2; i >= 1; i--) cycle.push(i);
+    seq = cycle.map((i) => tones[i]!);
+  } else if (pat === "skip") {
+    const cycle = [
+      ...Array.from({ length: n }, (_, i) => i).filter((i) => i % 2 === 0),
+      ...Array.from({ length: n }, (_, i) => i).filter((i) => i % 2 === 1),
+    ];
+    seq = cycle.map((i) => tones[i]!);
+  } else if (pat === "thumb") {
+    return Array.from({ length: steps }, (_, i) =>
+      i % 4 === 0 ? tones[0]! : tones[1 + (Math.floor(i / 2) % Math.max(n - 1, 1))]!,
+    );
+  } else if (pat === "cascade") {
+    let hold = 0;
+    let idx = n - 1;
+    return Array.from({ length: steps }, () => {
+      const note = tones[idx]!;
+      if (hold === 0) {
+        idx = Math.max(0, idx - 1);
+        if (idx === 0 && n > 1) idx = n - 1;
+        hold = rand() < 0.35 ? 1 : 0;
+      } else {
+        hold -= 1;
+      }
+      return note;
+    });
+  } else if (pat === "tremolo") {
+    return Array.from({ length: steps }, (_, i) => (i % 2 === 0 ? tones[0]! : tones[n - 1]!));
+  } else if (pat === "powerFifth") {
+    const root = tones[0]!;
+    const fifth = tones[fifthIdx]!;
+    return Array.from({ length: steps }, (_, i) => (i % 2 === 0 ? root : fifth));
+  } else if (pat === "bounce") {
+    seq = [tones[0]!, tones[n - 1]!, tones[0]!, tones[mid]!];
+  } else if (pat === "insideOut") {
+    let lo = mid;
+    let hi = mid;
+    let toggle = false;
+    return Array.from({ length: steps }, () => {
+      const idx = toggle ? hi : lo;
+      if (toggle) hi = Math.min(n - 1, hi + 1);
+      else lo = Math.max(0, lo - 1);
+      if (lo === 0 && hi === n - 1) {
+        lo = mid;
+        hi = mid;
+      }
+      toggle = !toggle;
+      return tones[idx]!;
     });
   }
 
   return Array.from({ length: steps }, (_, i) => {
-    let n = seq[i % seq.length]!;
-    if (rand() < wildness * 0.2) n += 12;
-    return n;
+    let note = seq[i % seq.length]!;
+    if (rand() < wildness * 0.2) note += 12;
+    return note;
   });
 }
 
