@@ -587,8 +587,8 @@ pub fn draw_generate_view(
             }
             action.apply = true;
         }
-        if icon_button(ui, IconKind::Generate, "Random band (all tracks)", NEON_CYAN)
-            .on_hover_text("Auto-assign roles from instruments and fill every track")
+        if icon_button(ui, IconKind::Generate, "Random band (4–20 tracks)", NEON_CYAN)
+            .on_hover_text("Build a 4–20 track ensemble with mixed roles and fill every track")
             .clicked()
         {
             state.seed = fresh_seed();
@@ -600,7 +600,7 @@ pub fn draw_generate_view(
     ui.add_space(8.0);
     ui.label(
         RichText::new(
-            "Tip: set Role per track, then Generate — or Random band for a full arrangement.",
+            "Tip: Random band / Random song build 4–20 tracks with mixed roles — or set Role and Generate one track.",
         )
         .small()
         .weak(),
@@ -1688,40 +1688,27 @@ fn apply_generate_with_role(
     ))
 }
 
-/// Fill every track with an auto role — random band arrangement.
+/// Grow/shrink to a 4–20 track ensemble, then fill every MIDI track.
 pub fn apply_generate_band(
     project: &mut Project,
     state: &GenerateState,
 ) -> Result<String, String> {
-    if project.tracks.is_empty() {
-        return Err("no tracks".into());
-    }
+    use super::generate_song::{pick_ensemble_size, resize_ensemble_for_band};
+    use super::generate_theory::{genre_for, Rng};
+
+    let mut rng = Rng::new(state.seed ^ 0xB4_51_7E);
+    let target = pick_ensemble_size(&mut rng);
+    let genre = genre_for(state.style);
+    let roles = resize_ensemble_for_band(project, target, genre, state.style, &mut rng);
+
     let mut parts = Vec::new();
-    for t in 0..project.tracks.len() {
-        let role = auto_role_for_track(project, t);
-        // Avoid everyone becoming drums — force diversity when many tracks.
-        let role = if project.tracks.len() >= 3 {
-            match t % 4 {
-                0 => {
-                    if matches!(role, TrackRole::Drums) {
-                        TrackRole::Harmony
-                    } else {
-                        role
-                    }
-                }
-                1 => TrackRole::Melody,
-                2 => TrackRole::Bass,
-                _ => TrackRole::Drums,
-            }
-        } else {
-            role
-        };
+    for &(t, role) in &roles {
         let msg = apply_generate_with_role(project, t, state, role)?;
         parts.push(msg);
     }
     Ok(format!(
         "Random band · {} tracks · {} {}",
-        project.tracks.len(),
+        roles.len(),
         NOTE_NAMES[state.root as usize % 12],
         state.style.label()
     ))

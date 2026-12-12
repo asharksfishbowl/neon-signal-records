@@ -7,7 +7,7 @@
 
 use nsr_core::{ArrangementRegion, Clip, InstrumentId, InstrumentKind, Project, TrackKind};
 
-use super::generate::{auto_role_for_track, prefer_drum_kit, GenerateState, TrackRole};
+use super::generate::{prefer_drum_kit, GenerateState, TrackRole};
 use super::generate_styles::GenerateStyle;
 use super::generate_theory::{
     apply_dynamics, cadence_name, dynamics_label, genre_for, pick_song_progressions, render_bass,
@@ -477,44 +477,125 @@ fn role_track_name(role: TrackRole, dup: usize, orchestral: bool) -> &'static st
     }
 }
 
-/// Decide a role for every MIDI track, reusing duplicate-role empty tracks for
-/// missing roles and adding new tracks when needed. Concert genres also get a
-/// sustained string layer. With `reinstrument`, every role track gets a sound
-/// that fits the genre; otherwise only tracks without one do.
-fn assign_roles(
+
+/// Prefer mid-sized bands; still reach up to 20 for big ensembles.
+pub fn pick_ensemble_size(rng: &mut Rng) -> usize {
+    let roll = rng.range(100);
+    if roll < 35 {
+        4 + rng.range(3) // 4–6
+    } else if roll < 70 {
+        7 + rng.range(4) // 7–10
+    } else if roll < 90 {
+        11 + rng.range(5) // 11–15
+    } else {
+        16 + rng.range(5) // 16–20
+    }
+}
+
+fn role_plan(n: usize, rng: &mut Rng) -> Vec<TrackRole> {
+    let n = n.clamp(4, 20);
+    let mut roles = vec![
+        TrackRole::Drums,
+        TrackRole::Bass,
+        TrackRole::Harmony,
+        TrackRole::Melody,
+    ];
+    let extras = [
+        TrackRole::Harmony,
+        TrackRole::Melody,
+        TrackRole::Melody,
+        TrackRole::Harmony,
+        TrackRole::Bass,
+        TrackRole::Melody,
+        TrackRole::Harmony,
+        TrackRole::Melody,
+        TrackRole::Harmony,
+        TrackRole::Drums,
+    ];
+    while roles.len() < n {
+        let mut r = *rng.pick(&extras);
+        let drums = roles.iter().filter(|x| **x == TrackRole::Drums).count();
+        let bass = roles.iter().filter(|x| **x == TrackRole::Bass).count();
+        if r == TrackRole::Drums && drums >= 2 {
+            r = TrackRole::Harmony;
+        }
+        if r == TrackRole::Bass && bass >= 2 {
+            r = TrackRole::Melody;
+        }
+        roles.push(r);
+    }
+    // Light shuffle of extras only (keep first four anchors stable).
+    if roles.len() > 5 {
+        for i in (4..roles.len()).rev() {
+            let j = 4 + rng.range(i - 3);
+            roles.swap(i, j);
+        }
+    }
+    roles
+}
+
+/// Grow / shrink MIDI tracks to `target` (4–20) and return role assignments.
+pub fn resize_ensemble_for_band(
     project: &mut Project,
+    target: usize,
+    genre: Genre,
+    style: GenerateStyle,
+    rng: &mut Rng,
+) -> Vec<(usize, TrackRole)> {
+    resize_ensemble(project, target, genre, style, true, rng)
+}
+
+fn resize_ensemble(
+    project: &mut Project,
+    target: usize,
     genre: Genre,
     style: GenerateStyle,
     reinstrument: bool,
+    rng: &mut Rng,
 ) -> Vec<(usize, TrackRole)> {
+    let target = target.clamp(4, 20);
     let orchestral = genre.is_orchestral();
-    let mut roles: Vec<(usize, TrackRole)> = (0..project.tracks.len())
-        .filter(|&t| project.tracks[t].kind == TrackKind::Midi)
-        .map(|t| (t, auto_role_for_track(project, t)))
+    let plan = role_plan(target, rng);
+
+    // MIDI track indices (preserve Return / Group / Audio at the end).
+    let mut midi: Vec<usize> = project
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.kind == TrackKind::Midi)
+        .map(|(i, _)| i)
         .collect();
-    let wanted = [TrackRole::Drums, TrackRole::Bass, TrackRole::Harmony, TrackRole::Melody];
-    for role in wanted {
-        if roles.iter().any(|(_, r)| *r == role) {
-            continue;
-        }
-        let spare = roles.iter().position(|(t, r)| {
-            let dupes = roles.iter().filter(|(_, x)| x == r).count();
-            let empty = project.tracks[*t].clips.iter().all(|c| c.is_empty());
-            let no_inst = project.tracks[*t].instrument.is_none();
-            dupes > 1 && (empty || no_inst)
-        });
-        match spare {
-            Some(i) => roles[i].1 = role,
-            None => {
-                let t = project.add_midi_track(role_track_name(role, 0, orchestral));
-                roles.push((t, role));
-            }
-        }
+
+    while midi.len() < target {
+        let dup = midi.len();
+        let role = plan[dup.min(plan.len() - 1)];
+        let name = role_track_name(role, dup.saturating_sub(4), orchestral);
+        let t = project.add_midi_track(name);
+        midi.push(t);
     }
-    if orchestral && roles.iter().filter(|(_, r)| *r == TrackRole::Harmony).count() < 2 {
-        let t = project.add_midi_track(role_track_name(TrackRole::Harmony, 1, true));
-        roles.push((t, TrackRole::Harmony));
+    while midi.len() > target {
+        let idx = *midi.last().unwrap();
+        // Never delete the last track overall.
+        if project.tracks.len() <= 1 {
+            break;
+        }
+        let _ = project.remove_track(idx);
+        midi.pop();
+        // Indices after `idx` shifted — rebuild midi list.
+        midi = project
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.kind == TrackKind::Midi)
+            .map(|(i, _)| i)
+            .collect();
     }
+
+    let roles: Vec<(usize, TrackRole)> = midi
+        .iter()
+        .enumerate()
+        .map(|(i, &t)| (t, plan[i.min(plan.len() - 1)]))
+        .collect();
 
     let mut seen = [0usize; 4];
     for &(t, role) in &roles {
@@ -531,12 +612,21 @@ fn assign_roles(
                 let _ = project.assign_instrument(t, inst);
             }
         }
-        // Keep the role stable for the next song when the new sound would read differently.
-        if auto_role_for_track(project, t) != role {
-            project.tracks[t].name = role_track_name(role, dup, orchestral).to_string();
-        }
+        project.tracks[t].name = role_track_name(role, dup, orchestral).to_string();
     }
     roles
+}
+
+/// Build a 4–20 track ensemble with mixed roles and genre-fit instruments.
+fn assign_roles(
+    project: &mut Project,
+    genre: Genre,
+    style: GenerateStyle,
+    reinstrument: bool,
+    rng: &mut Rng,
+) -> Vec<(usize, TrackRole)> {
+    let target = pick_ensemble_size(rng);
+    resize_ensemble(project, target, genre, style, reinstrument, rng)
 }
 
 fn mono_clip(name: String, inst: InstrumentId, part: Part, color: [u8; 3]) -> Clip {
@@ -610,7 +700,7 @@ pub fn apply_generate_song(project: &mut Project, state: &mut GenerateState, sur
     let bpm = (style.bpm() + rng.range(7) as f32 - 3.0).max(40.0);
     project.set_tempo(bpm);
 
-    let roles = assign_roles(project, genre, style, surprise);
+    let roles = assign_roles(project, genre, style, surprise, &mut rng);
 
     // One scene per unique section, in order of first appearance.
     let mut unique: Vec<(Section, usize)> = Vec::new();
@@ -813,7 +903,8 @@ pub fn apply_generate_song(project: &mut Project, state: &mut GenerateState, sur
     let total_bars: usize = form.iter().map(|(_, b)| b).sum();
     let form_text: Vec<&str> = form.iter().map(|(s, _)| s.label()).collect();
     let mut msg = format!(
-        "Random song · {} ({}) · {} {} · {:.0} BPM · {} bars · {}",
+        "Random song · {} tracks · {} ({}) · {} {} · {:.0} BPM · {} bars · {}",
+        roles.len(),
         style.label(),
         genre.label(),
         NOTE_NAMES[key as usize],

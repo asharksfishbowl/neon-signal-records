@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build Neon Signal Records.app and wrap it in a drag-to-Applications DMG.
+# Build Neon Signal Records.app (universal Intel + Apple Silicon) and wrap it
+# in a drag-to-Applications DMG.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -24,10 +25,43 @@ SF2_NAME="FluidR3_GM.sf2"
 SF2_URL="https://github.com/pianobooster/fluid-soundfont/releases/download/v3.1/FluidR3_GM.sf2"
 SF2_SRC="$ROOT/assets/soundfonts/$SF2_NAME"
 
-echo "==> Building release binary"
-cargo build -p nsr-app --release --bin nsr-app
+TARGET_ARM="aarch64-apple-darwin"
+TARGET_X86="x86_64-apple-darwin"
+# Set NSR_MAC_UNIVERSAL=0 to build host-arch only (faster local iteration).
+NSR_MAC_UNIVERSAL="${NSR_MAC_UNIVERSAL:-1}"
 
-BIN="$ROOT/target/release/nsr-app"
+build_one_target() {
+  local triple="$1"
+  echo "    cargo build --release --target ${triple}"
+  cargo build -p nsr-app --release --bin nsr-app --target "$triple"
+  local bin="$ROOT/target/${triple}/release/nsr-app"
+  if [[ ! -x "$bin" ]]; then
+    echo "error: missing $bin" >&2
+    exit 1
+  fi
+}
+
+echo "==> Building release binary"
+UNIVERSAL_BIN="$ROOT/target/universal-apple-darwin/release/nsr-app"
+mkdir -p "$(dirname "$UNIVERSAL_BIN")"
+
+if [[ "$NSR_MAC_UNIVERSAL" == "1" ]]; then
+  echo "    universal (arm64 + x86_64)"
+  rustup target add "$TARGET_ARM" "$TARGET_X86" >/dev/null
+  build_one_target "$TARGET_ARM"
+  build_one_target "$TARGET_X86"
+  lipo -create -output "$UNIVERSAL_BIN" \
+    "$ROOT/target/${TARGET_ARM}/release/nsr-app" \
+    "$ROOT/target/${TARGET_X86}/release/nsr-app"
+  lipo -info "$UNIVERSAL_BIN"
+  BIN="$UNIVERSAL_BIN"
+else
+  HOST="$(rustc -vV | awk '/^host:/ {print $2}')"
+  echo "    host-only (${HOST})"
+  build_one_target "$HOST"
+  BIN="$ROOT/target/${HOST}/release/nsr-app"
+fi
+
 if [[ ! -x "$BIN" ]]; then
   echo "error: missing $BIN" >&2
   exit 1
@@ -108,5 +142,6 @@ echo
 echo "Packed:"
 echo "  $DMG_PATH"
 echo "  $DIST_DIR/${APP_NAME}.app"
+file "$DIST_DIR/${APP_NAME}.app/Contents/MacOS/nsr-app" || true
 echo
 echo "Open with:  open \"$DMG_PATH\""

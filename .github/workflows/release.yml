@@ -123,11 +123,12 @@ jobs:
             libgl1-mesa-dev \
             pkg-config
 
-      - name: Package macOS DMG
+      - name: Package macOS DMG (universal arm64 + x86_64)
         if: matrix.name == 'macos'
         run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
           chmod +x scripts/package-macos.sh scripts/package-common.sh
-          ./scripts/package-macos.sh
+          NSR_MAC_UNIVERSAL=1 ./scripts/package-macos.sh
 
       - name: Package Windows zip
         if: matrix.name == 'windows'
@@ -231,7 +232,7 @@ jobs:
             ### Desktop DAW
             | Platform | File |
             |----------|------|
-            | macOS | `NeonSignalRecords-${{ needs.version.outputs.version }}-macos.dmg` |
+            | macOS (universal Intel + Apple Silicon) | `NeonSignalRecords-${{ needs.version.outputs.version }}-macos.dmg` |
             | Windows x64 | `NeonSignalRecords-${{ needs.version.outputs.version }}-windows-x64.zip` |
             | Linux x86_64 | `NeonSignalRecords-${{ needs.version.outputs.version }}-linux-x86_64.tar.gz` |
 

@@ -176,7 +176,14 @@ function render() {
   root.innerHTML = `
     <header class="topbar">
       <div class="topbar-brand">
-        <img class="brand-logo" src="/brand/nsr-logo.png" alt="" width="40" height="40" />
+        <img
+          class="brand-logo"
+          src="/brand/nsr-logo-40.png"
+          srcset="/brand/nsr-logo-40.png 1x, /brand/nsr-logo-80.png 2x, /brand/nsr-logo-120.png 3x"
+          alt=""
+          width="40"
+          height="40"
+        />
         <div class="topbar-titles">
           <p class="kicker">Mobile DAW · v0.3.11 · ${TAB_LABEL[tab]}</p>
           <h1>Neon Signal Records</h1>
@@ -516,11 +523,11 @@ function renderGenerate(): string {
 
     <div class="editor-tools gen-actions">
       <button type="button" class="btn btn-primary" data-act="gen-track">Generate ${ROLES.find((r) => r.id === gen.role)?.label ?? "role"} on track</button>
-      <button type="button" class="btn btn-ghost" data-act="gen-band">Random band (all tracks)</button>
+      <button type="button" class="btn btn-ghost" data-act="gen-band">Random band (4–20 tracks)</button>
       <button type="button" class="btn btn-ghost" data-act="gen-song">Random song</button>
       <label class="check"><input type="checkbox" data-act="gen-surprise" ${gen.songSurprise ? "checked" : ""} /> Surprise (random style &amp; key)</label>
     </div>
-    <p class="kicker">Tip: set Role per track, then Generate — or Random band / Random song for a full arrangement.</p>
+    <p class="kicker">Tip: Random band / Random song build 4–20 tracks with mixed roles — or set Role and Generate one track.</p>
   </section>`;
 }
 

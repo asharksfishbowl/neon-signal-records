@@ -43,8 +43,16 @@ copy_bundle_assets() {
   cp "$sf2_src" "$dest_assets/soundfonts/FluidR3_GM.sf2"
   cp -R "$root/assets/samples/bass" "$dest_assets/samples/bass"
   mkdir -p "$dest_assets/brand"
-  if [[ -f "$root/assets/brand/nsr-logo-synthwave.png" ]]; then
-    cp "$root/assets/brand/nsr-logo-synthwave.png" "$dest_assets/brand/"
+  # Sized logos for in-app UI + window icon (avoid shipping only the 1024 master).
+  for f in nsr-logo-synthwave.png nsr-logo-1024.png \
+    nsr-icon-16.png nsr-icon-24.png nsr-icon-32.png nsr-icon-48.png \
+    nsr-icon-64.png nsr-icon-128.png nsr-icon-256.png nsr-icon-512.png; do
+    if [[ -f "$root/assets/brand/$f" ]]; then
+      cp "$root/assets/brand/$f" "$dest_assets/brand/"
+    fi
+  done
+  if [[ -d "$root/assets/brand/linux" ]]; then
+    cp -R "$root/assets/brand/linux" "$dest_assets/brand/"
   fi
   cp "$root/packaging/licenses/FluidR3-MIT.txt" "$dest_licenses/"
   cp "$root/packaging/licenses/FreePats-Bass-CC0.txt" "$dest_licenses/"

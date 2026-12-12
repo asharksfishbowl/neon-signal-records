@@ -3,8 +3,11 @@
 use nsr_ui::NeonSignalApp;
 
 fn load_window_icon() -> Option<eframe::egui::IconData> {
+    // Prefer mid-size icons so the window/taskbar stays sharp without loading the 1024 master.
     let candidates = [
         std::path::PathBuf::from("assets/brand/nsr-icon-256.png"),
+        std::path::PathBuf::from("assets/brand/nsr-icon-128.png"),
+        std::path::PathBuf::from("assets/brand/nsr-icon-512.png"),
         std::path::PathBuf::from("assets/brand/nsr-logo-synthwave.png"),
     ];
     for path in candidates {

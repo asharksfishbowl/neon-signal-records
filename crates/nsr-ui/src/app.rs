@@ -2500,6 +2500,8 @@ impl eframe::App for NeonSignalApp {
 
 fn load_brand_logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     let candidates = [
+        std::path::PathBuf::from("assets/brand/nsr-icon-64.png"),
+        std::path::PathBuf::from("assets/brand/nsr-icon-128.png"),
         std::path::PathBuf::from("assets/brand/nsr-logo-synthwave.png"),
         std::path::PathBuf::from("assets/brand/nsr-icon-256.png"),
     ];
