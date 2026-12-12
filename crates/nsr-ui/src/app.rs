@@ -19,6 +19,9 @@ use crate::crash_report::{
     clear_pending, draw_crash_dialog, open_github_issue, panic_payload_message, save_pending,
     take_pending, CrashDialogAction, CrashReport,
 };
+use crate::update_check::{
+    SemVer, UpdateCheckResult, UpdateChecker, UpdateDownloadResult, UpdateEvent, UpdateInfo,
+};
 use crate::panels::{
     apply_generate, apply_generate_band, apply_generate_song, auto_role_for_track, clamp_piano_low, clip_step_at,
     collapsible_panel_header, draw_arrangement_view, draw_device_rack, draw_file_menu, draw_save_button, draw_generate_window,
@@ -170,6 +173,10 @@ pub struct NeonSignalApp {
     splash_secs_left: Option<f32>,
     /// Pending crash / Generate failure → GitHub issue dialog.
     pending_crash: Option<CrashReport>,
+    /// GitHub releases/latest — notify when a newer build is pushed.
+    updates: UpdateChecker,
+    /// Cached newer release (for Download / Release notes actions).
+    pending_update: Option<UpdateInfo>,
 }
 
 
@@ -279,6 +286,12 @@ impl NeonSignalApp {
             toasts: ToastQueue::default(),
             splash_secs_left: Some(2.0),
             pending_crash: take_pending(),
+            updates: {
+                let mut u = UpdateChecker::new();
+                u.ensure_started();
+                u
+            },
+            pending_update: None,
         }
     }
 
@@ -304,6 +317,67 @@ impl NeonSignalApp {
         self.status_message = report.summary.clone();
         self.toast_err(report.summary.clone());
         self.pending_crash = Some(report);
+    }
+
+    fn update_status_line(&self) -> String {
+        if self.updates.downloading {
+            return "Downloading installer…".into();
+        }
+        match &self.updates.last {
+            None => format!("v{} — checking GitHub…", SemVer::current()),
+            Some(UpdateCheckResult::UpToDate { current, latest }) => {
+                format!("v{current} — up to date (latest {latest})")
+            }
+            Some(UpdateCheckResult::Available(info)) => {
+                let mb = info.asset_bytes as f64 / (1024.0 * 1024.0);
+                format!(
+                    "v{} → {} available ({}, {:.1} MB)",
+                    SemVer::current(),
+                    info.tag,
+                    info.asset_name,
+                    mb
+                )
+            }
+            Some(UpdateCheckResult::Failed(e)) => {
+                format!("v{} — check failed: {e}", SemVer::current())
+            }
+        }
+    }
+
+    fn poll_updates(&mut self) {
+        let Some(ev) = self.updates.poll() else {
+            return;
+        };
+        match ev {
+            UpdateEvent::Check(UpdateCheckResult::Available(info)) => {
+                self.pending_update = Some(info.clone());
+                self.toast_ok(format!(
+                    "Update {} available — Settings → About to download",
+                    info.tag
+                ));
+                self.status_message = format!("Update {} available", info.tag);
+            }
+            UpdateEvent::Check(UpdateCheckResult::UpToDate { .. }) => {
+                self.pending_update = None;
+                // Silent when already current — About status line still updates.
+            }
+            UpdateEvent::Check(UpdateCheckResult::Failed(e)) => {
+                self.status_message = format!("Update check: {e}");
+            }
+            UpdateEvent::Download(UpdateDownloadResult::Saved { path, bytes }) => {
+                let mb = bytes as f64 / (1024.0 * 1024.0);
+                self.toast_ok(format!(
+                    "Saved {:.1} MB — install from {}",
+                    mb,
+                    path.display()
+                ));
+                self.status_message = format!("Update downloaded to {}", path.display());
+            }
+            UpdateEvent::Download(UpdateDownloadResult::Failed(e)) => {
+                self.toast_err(format!("Download failed: {e}"));
+                self.status_message = format!("Update download failed: {e}");
+            }
+        }
     }
 
     fn handle_crash_dialog(&mut self, ctx: &egui::Context) {
@@ -2146,6 +2220,7 @@ impl eframe::App for NeonSignalApp {
         }
         self.handle_controller_events();
         self.handle_push_events();
+        self.poll_updates();
         self.handle_computer_keyboard(ctx);
         self.handle_file_shortcuts(ctx);
         self.sync_mixer_levels();
@@ -2298,6 +2373,7 @@ impl eframe::App for NeonSignalApp {
         );
         self.run_generate_action(gen_action);
 
+        let update_status = self.update_status_line();
         let settings_action = draw_settings(
             ctx,
             &mut self.settings,
@@ -2319,6 +2395,9 @@ impl eframe::App for NeonSignalApp {
                 show_piano_guide: &mut self.show_piano_guide,
                 show_devices: &mut self.show_devices,
                 show_levels: &mut self.show_levels,
+                update_status: &update_status,
+                update_available: self.pending_update.is_some(),
+                update_downloading: self.updates.downloading,
             },
         );
         self.apply_midi_port_action(settings_action.midi);
@@ -2328,6 +2407,24 @@ impl eframe::App for NeonSignalApp {
                 self.generate_context_line(),
             );
             self.offer_crash_report(report);
+        }
+        if settings_action.check_updates {
+            self.status_message = "Checking GitHub for a newer build…".into();
+            self.updates.start_check();
+        }
+        if settings_action.download_update {
+            if let Some(info) = self.pending_update.clone() {
+                self.status_message = format!("Downloading {}…", info.asset_name);
+                self.toast_ok(format!("Downloading {}…", info.tag));
+                self.updates.start_download(info);
+            }
+        }
+        if settings_action.open_update_page {
+            if let Some(info) = &self.pending_update {
+                self.updates.open_release_page(info);
+            } else {
+                UpdateChecker::open_releases_list();
+            }
         }
         if settings_action.audio_refresh {
             self.audio_devices = list_output_devices();

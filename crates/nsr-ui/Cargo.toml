@@ -16,3 +16,7 @@ egui = { workspace = true }
 log = { workspace = true }
 rfd = { workspace = true }
 image = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+ureq = { workspace = true }
+parking_lot = { workspace = true }

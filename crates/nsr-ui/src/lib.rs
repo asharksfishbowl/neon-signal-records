@@ -6,6 +6,7 @@ mod app;
 mod crash_report;
 mod panels;
 mod theme;
+mod update_check;
 
 pub use app::NeonSignalApp;
 pub use crash_report::install_panic_hook;

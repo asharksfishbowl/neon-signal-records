@@ -130,7 +130,7 @@ GitHub Actions builds and tests on **ubuntu-latest**, **macos-latest**, and **wi
 - Device rack with instrument picker + built-in FX stubs
 - Teach mode lesson steps for music production
 - **Levels** — per-track + master faders (wired into the realtime mixer)
-- **Settings** — Audio / MIDI / Push / Interface / About (shows buffer + latency)
+- **Settings** — Audio / MIDI / Push / Interface / About (buffer + latency; Check for updates reads GitHub `releases/latest` and can download the installer)
 - **Low-latency audio** — requests 128-frame buffers via cpal / Core Audio
 - **Grand Piano** + Neon Rhodes (polyphonic additive keys)
 - Device rack FX: Gain, Soft Clip, Delay, **Reverb**, **Chorus**

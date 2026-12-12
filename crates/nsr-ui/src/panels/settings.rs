@@ -66,6 +66,12 @@ pub struct SettingsAction {
     pub audio_select: Option<String>,
     /// Open a prefilled GitHub issue (crash / bug report).
     pub report_bug: bool,
+    /// Query GitHub releases/latest.
+    pub check_updates: bool,
+    /// Download the platform installer for the known newer release.
+    pub download_update: bool,
+    /// Open the release page in a browser.
+    pub open_update_page: bool,
 }
 
 /// Snapshot of live values the Settings page needs to render.
@@ -87,6 +93,10 @@ pub struct SettingsView<'a> {
     pub show_piano_guide: &'a mut bool,
     pub show_devices: &'a mut bool,
     pub show_levels: &'a mut bool,
+    /// Last GitHub update-check result (for About).
+    pub update_status: &'a str,
+    pub update_available: bool,
+    pub update_downloading: bool,
 }
 
 /// Draw the Settings window. Returns actions for the app to apply.
@@ -118,6 +128,9 @@ pub fn draw_settings(
         show_piano_guide,
         show_devices,
         show_levels,
+        update_status,
+        update_available,
+        update_downloading,
     } = view;
 
     let mut open = state.open;
@@ -198,9 +211,16 @@ pub fn draw_settings(
                             );
                         }
                         SettingsTab::About => {
-                            if draw_about_tab(ui) {
-                                action.report_bug = true;
-                            }
+                            let about = draw_about_tab(
+                                ui,
+                                update_status,
+                                update_available,
+                                update_downloading,
+                            );
+                            action.report_bug = about.report_bug;
+                            action.check_updates = about.check_updates;
+                            action.download_update = about.download_update;
+                            action.open_update_page = about.open_update_page;
                         }
                     }
                 });
@@ -436,8 +456,21 @@ fn draw_interface_tab(
     );
 }
 
-/// Returns true when the user clicks “Report a problem”.
-fn draw_about_tab(ui: &mut Ui) -> bool {
+#[derive(Debug, Clone, Default)]
+struct AboutTabAction {
+    report_bug: bool,
+    check_updates: bool,
+    download_update: bool,
+    open_update_page: bool,
+}
+
+fn draw_about_tab(
+    ui: &mut Ui,
+    update_status: &str,
+    update_available: bool,
+    update_downloading: bool,
+) -> AboutTabAction {
+    let mut action = AboutTabAction::default();
     ui.label(
         RichText::new("Neon Signal Records")
             .strong()
@@ -446,20 +479,74 @@ fn draw_about_tab(ui: &mut Ui) -> bool {
     );
     ui.label("Desktop music creation + teaching tool");
     ui.add_space(6.0);
-    ui.label(RichText::new("v0.3.16 · MIT").weak());
+    ui.label(
+        RichText::new(format!("v{} · MIT", env!("CARGO_PKG_VERSION")))
+            .weak(),
+    );
     ui.add_space(8.0);
     ui.label(
         RichText::new("Native app — Rust, egui, cpal, midir. Not a web build.")
             .small()
             .weak(),
     );
+
+    ui.add_space(14.0);
+    ui.label(
+        RichText::new("Updates")
+            .strong()
+            .color(BRAND_PURPLE_EGUI),
+    );
+    ui.label(
+        RichText::new(
+            "When a new GitHub release is pushed, Check for updates downloads the installer for this OS.",
+        )
+        .small()
+        .weak(),
+    );
+    ui.add_space(4.0);
+    ui.label(RichText::new(update_status).small());
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        if ui
+            .button("Check for updates")
+            .on_hover_text("Reads github.com/…/releases/latest")
+            .clicked()
+        {
+            action.check_updates = true;
+        }
+        if update_available {
+            if ui
+                .add_enabled(
+                    !update_downloading,
+                    egui::Button::new(if update_downloading {
+                        "Downloading…"
+                    } else {
+                        "Download update"
+                    }),
+                )
+                .on_hover_text("Saves the installer to Downloads and opens it")
+                .clicked()
+            {
+                action.download_update = true;
+            }
+            if ui.button("Release notes").clicked() {
+                action.open_update_page = true;
+            }
+        }
+    });
+
     ui.add_space(12.0);
     ui.label(
         RichText::new("Crashes and Generate failures can open a GitHub issue with details filled in.")
             .small()
             .weak(),
     );
-    ui.button("Report a problem…")
+    if ui
+        .button("Report a problem…")
         .on_hover_text("Opens GitHub issues/new in your browser")
         .clicked()
+    {
+        action.report_bug = true;
+    }
+    action
 }
