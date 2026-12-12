@@ -336,24 +336,52 @@ impl NeonSignalApp {
             if self.midi_input_index.is_none() {
                 self.midi_input_index = self.midi.default_input_index(None);
             }
+            // Listing a port ≠ hearing keys. Auto-open the best playable input after Refresh
+            // so Donner / USB class keyboards work without a second Connect click.
+            if !self.controller.is_connected() {
+                if let Some(port) = self.midi.best_playable_input() {
+                    self.midi_input_index = Some(port.index);
+                    self.connect_controller();
+                    return;
+                }
+            } else if let Some(want) = self.controller.port_name().map(|s| s.to_string()) {
+                // Re-bind after unplug/replug when the same name reappears under a new index.
+                if !self.midi.inputs.iter().any(|p| {
+                    Some(p.index) == self.midi_input_index && p.name == want
+                }) && self.midi.inputs.iter().any(|p| p.name == want)
+                {
+                    if let Some(p) = self.midi.inputs.iter().find(|p| p.name == want) {
+                        self.midi_input_index = Some(p.index);
+                    }
+                    self.connect_controller();
+                    return;
+                }
+            }
             let best = self
                 .midi
                 .best_playable_input()
-                .map(|p| format!(" — try “{}”", p.name))
+                .map(|p| format!(" — try “{}” then Connect if silent", p.name))
                 .unwrap_or_default();
+            let linked = if self.controller.is_connected() {
+                format!(
+                    " · listening on {}",
+                    self.controller.port_name().unwrap_or("MIDI")
+                )
+            } else {
+                " · not listening yet — pick a port / Connect".into()
+            };
             self.status_message = format!(
-                "MIDI ports: {} in / {} out{best}",
+                "MIDI ports: {} in / {} out{best}{linked}",
                 self.midi.inputs.len(),
                 self.midi.outputs.len()
             );
         }
         if let Some(i) = action.select_index {
+            // Always open the selected port — dropdown selection used to only store the
+            // index when disconnected, so Donner looked “recognized” but keys were mute.
             self.midi_input_index = Some(i);
-            if self.controller.is_connected() {
-                self.controller.disconnect();
-                self.audio.live_all_notes_off();
-                self.connect_controller();
-            }
+            self.audio.live_all_notes_off();
+            self.connect_controller();
         }
         if action.connect {
             self.connect_controller();
@@ -2152,6 +2180,7 @@ impl eframe::App for NeonSignalApp {
             || self.project.transport == TransportState::Recording
             || !self.pending_launches.is_empty()
             || self.controller.is_connected()
+            || self.controller.has_pending_events()
             || self.show_levels
             || self.view == AppView::Arrangement
             || self.show_piano_guide
@@ -2160,6 +2189,8 @@ impl eframe::App for NeonSignalApp {
             || self.pad_glow.iter().any(|g| *g > 0.01)
         {
             // Keep meters / piano + push glow / live MIDI animating smoothly.
+            // Always repaint while a controller is open so WinMM note callbacks aren't
+            // stuck until the next mouse move.
             ctx.request_repaint();
         }
 

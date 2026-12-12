@@ -35,7 +35,7 @@ pub struct MidiController {
     port_name: Option<String>,
     port_index: Option<usize>,
     events: Arc<Mutex<Vec<ControllerEvent>>>,
-    /// Running-status state shared with the midir callback.
+    /// Running-status + partial-message state shared with the midir callback.
     parse_state: Arc<Mutex<ParseState>>,
     _input: Option<MidiInputConnection<()>>,
 }
@@ -43,6 +43,8 @@ pub struct MidiController {
 #[derive(Debug, Default)]
 struct ParseState {
     running_status: u8,
+    /// Leftover bytes when WinMM / drivers deliver a short message across callbacks.
+    pending: Vec<u8>,
 }
 
 impl Default for MidiController {
@@ -81,7 +83,8 @@ impl MidiController {
 
         let mut midi_in = MidiInput::new("neon-signal-controller-in")
             .map_err(|e| MidiError::Init(e.to_string()))?;
-        midi_in.ignore(Ignore::None);
+        // Drop active-sensing chatter; keep notes/CC/sysex. Helps flaky USB class keyboards.
+        midi_in.ignore(Ignore::ActiveSense);
         let ports = midi_in.ports();
         let port = ports.get(index).cloned().ok_or(MidiError::NoPorts)?;
         let name = midi_in
@@ -97,7 +100,7 @@ impl MidiController {
 
         let mut midi_in = MidiInput::new("neon-signal-controller-in")
             .map_err(|e| MidiError::Init(e.to_string()))?;
-        midi_in.ignore(Ignore::None);
+        midi_in.ignore(Ignore::ActiveSense);
         let ports = midi_in.ports();
 
         let mut found: Option<(usize, midir::MidiInputPort, String)> = None;
@@ -134,7 +137,11 @@ impl MidiController {
     ) -> Result<(), MidiError> {
         let events = Arc::clone(&self.events);
         let parse_state = Arc::clone(&self.parse_state);
-        parse_state.lock().running_status = 0;
+        {
+            let mut state = parse_state.lock();
+            state.running_status = 0;
+            state.pending.clear();
+        }
 
         let conn = midi_in
             .connect(
@@ -163,7 +170,7 @@ impl MidiController {
     pub fn connect_named_or_first(&mut self, hint: Option<&str>) -> Result<(), MidiError> {
         let mut midi_in = MidiInput::new("neon-signal-controller-scan")
             .map_err(|e| MidiError::Init(e.to_string()))?;
-        midi_in.ignore(Ignore::None);
+        midi_in.ignore(Ignore::ActiveSense);
         let ports = midi_in.ports();
         if ports.is_empty() {
             return Err(MidiError::NoPorts);
@@ -195,11 +202,18 @@ impl MidiController {
         self.connected = false;
         self.port_name = None;
         self.port_index = None;
-        self.parse_state.lock().running_status = 0;
+        let mut state = self.parse_state.lock();
+        state.running_status = 0;
+        state.pending.clear();
     }
 
     pub fn poll(&mut self) -> Vec<ControllerEvent> {
         std::mem::take(&mut *self.events.lock())
+    }
+
+    /// True when the event queue has unconsumed controller activity (for UI repaint).
+    pub fn has_pending_events(&self) -> bool {
+        !self.events.lock().is_empty()
     }
 }
 
@@ -217,9 +231,12 @@ fn status_data_len(status: u8) -> usize {
 
 fn parse_midi_stream(message: &[u8], state: &mut ParseState) -> Vec<ControllerEvent> {
     let mut out = Vec::new();
+    // WinMM sometimes splits a 3-byte note across callbacks — stitch with pending.
+    let mut bytes = std::mem::take(&mut state.pending);
+    bytes.extend_from_slice(message);
     let mut i = 0;
-    while i < message.len() {
-        let mut status = message[i];
+    while i < bytes.len() {
+        let mut status = bytes[i];
         if status < 0x80 {
             // Running status — reuse previous channel voice status.
             if state.running_status == 0 {
@@ -229,24 +246,43 @@ fn parse_midi_stream(message: &[u8], state: &mut ParseState) -> Vec<ControllerEv
             status = state.running_status;
         } else {
             i += 1;
+            // Active sensing / clock / realtime — skip, keep running status.
+            if (0xF8..=0xFF).contains(&status) {
+                if status == 0xFF || status == 0xF7 {
+                    state.running_status = 0;
+                }
+                continue;
+            }
             if status < 0xF0 {
                 state.running_status = status;
-            } else if status == 0xFF || status == 0xF7 {
+            } else if status == 0xF0 {
+                // SysEx start — skip until F7 or end of buffer (carry remainder).
                 state.running_status = 0;
-            }
-            // Real-time messages (0xF8–0xFD) don't clear running status.
-            if (0xF8..=0xFD).contains(&status) {
+                while i < bytes.len() && bytes[i] != 0xF7 {
+                    i += 1;
+                }
+                if i < bytes.len() && bytes[i] == 0xF7 {
+                    i += 1;
+                } else {
+                    // Incomplete SysEx — drop; next packet usually starts fresh.
+                    break;
+                }
                 continue;
             }
         }
 
         let need = status_data_len(status);
-        if i + need > message.len() {
+        if i + need > bytes.len() {
+            // Incomplete short message — keep status + remaining data for next callback.
+            let mut carry = Vec::with_capacity(1 + bytes.len().saturating_sub(i));
+            carry.push(status);
+            carry.extend_from_slice(&bytes[i..]);
+            state.pending = carry;
             break;
         }
         let mut buf = Vec::with_capacity(1 + need);
         buf.push(status);
-        buf.extend_from_slice(&message[i..i + need]);
+        buf.extend_from_slice(&bytes[i..i + need]);
         i += need;
 
         if let Some(ev) = event_from_complete(&buf) {
@@ -354,5 +390,23 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn stitches_fragmented_note_across_callbacks() {
+        // WinMM / USB class keyboards (Donner etc.) can split a short message.
+        let mut state = ParseState::default();
+        assert!(parse_midi_stream(&[0x90, 60], &mut state).is_empty());
+        assert!(!state.pending.is_empty());
+        let events = parse_midi_stream(&[100], &mut state);
+        assert_eq!(
+            events,
+            vec![ControllerEvent::NoteOn {
+                channel: 0,
+                note: 60,
+                velocity: 100
+            }]
+        );
+        assert!(state.pending.is_empty());
     }
 }

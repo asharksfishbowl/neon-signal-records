@@ -39,6 +39,13 @@ pub fn draw_midi_ports(
             .small()
             .weak(),
     );
+    ui.label(
+        RichText::new(
+            "Donner / USB keys (Windows): pick the MIDIIN… port, then confirm status says Connected — listed ≠ listening.",
+        )
+        .small()
+        .weak(),
+    );
     ui.add_space(4.0);
 
     let selected_label = selected_index
@@ -63,7 +70,12 @@ pub fn draw_midi_ports(
                 let n = port.name.to_lowercase();
                 let hint = if n.contains("mcu") || n.contains("hui") {
                     " (DAW control — skip)"
-                } else if n.contains("midi") && !n.contains("thru") {
+                } else if n.contains("midiout") {
+                    " (output — skip)"
+                } else if n.contains("donner")
+                    || n.contains("midiin")
+                    || (n.contains("midi") && !n.contains("thru"))
+                {
                     " ← keys/pads"
                 } else {
                     ""

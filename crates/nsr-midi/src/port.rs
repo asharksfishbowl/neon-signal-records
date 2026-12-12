@@ -28,7 +28,7 @@ impl MidiHub {
     pub fn scan() -> Result<Self, MidiError> {
         let mut input = MidiInput::new("neon-signal-records in")
             .map_err(|e| MidiError::Init(e.to_string()))?;
-        input.ignore(Ignore::None);
+        input.ignore(Ignore::ActiveSense);
         let output = MidiOutput::new("neon-signal-records out")
             .map_err(|e| MidiError::Init(e.to_string()))?;
 
@@ -106,6 +106,7 @@ impl MidiHub {
     ///
     /// Arturia MiniLab 3 exposes several ports (`MIDI`, `MCU/HUI`, `DIN THRU`, `ALV`).
     /// Keys/pads live on the plain `MIDI` port — MCU/HUI is DAW control only.
+    /// Donner / generic USB class keyboards often show as `MIDIIN2 (DONNER …)` on Windows.
     pub fn best_playable_input(&self) -> Option<&MidiPortInfo> {
         let scored = |name: &str| -> i32 {
             let n = name.to_lowercase();
@@ -118,14 +119,33 @@ impl MidiHub {
             if n.contains("alv") || n.contains("daw") {
                 return -40;
             }
+            // Windows GS / mapper outs sometimes appear in odd lists — never prefer them.
+            if n.contains("wavetable") || n.contains("microsoft gs") || n.contains("mapper") {
+                return -80;
+            }
             let mut score = 0;
             if n.contains("midi") && !n.contains("thru") {
                 score += 40;
             }
+            // Prefer MIDIIN* over MIDIOUT* style WinMM names when both exist.
+            if n.contains("midiin") {
+                score += 25;
+            }
+            if n.contains("midiout") {
+                score -= 30;
+            }
             if n.contains("minilab") || n.contains("arturia") || n.contains("keystep") {
                 score += 20;
             }
-            if n.contains("keyboard") || n.contains("keys") {
+            if n.contains("donner")
+                || n.contains("m-audio")
+                || n.contains("akai")
+                || n.contains("novation")
+                || n.contains("native instruments")
+            {
+                score += 25;
+            }
+            if n.contains("keyboard") || n.contains("keys") || n.contains("piano") {
                 score += 15;
             }
             score
