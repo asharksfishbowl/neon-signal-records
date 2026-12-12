@@ -1729,14 +1729,15 @@ pub fn randomize_phrase_timing(
         _ => beat_unit * bars_per as f32,
     };
 
-    // Sequencer steps: ~16 sixteenths per 4/4 bar.
-    let steps_per_bar = match family {
-        GrooveFamily::Ambient => 8,
-        GrooveFamily::Waltz | GrooveFamily::Triplet68 => 12,
-        GrooveFamily::Aksak7 => 14,
-        _ => 16,
+    // Keep the style's grid (4 / 8 / 16) as the base; only stretch for multi-bar holds
+    // when the grid is already dense enough that doubling still reads cleanly.
+    let grid = state.style.default_steps().clamp(4, 16);
+    state.steps_per_chord = if grid <= 8 {
+        // Sparse styles stay sparse even on longer clips.
+        grid
+    } else {
+        (grid * bars_per).clamp(4, 64)
     };
-    state.steps_per_chord = (steps_per_bar * bars_per).clamp(4, 64);
 }
 
 /// Grow/shrink to a style-sized ensemble, then fill every MIDI track.
