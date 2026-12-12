@@ -2,15 +2,32 @@
 
 use nsr_ui::NeonSignalApp;
 
-fn load_window_icon() -> Option<eframe::egui::IconData> {
-    // Prefer mid-size icons so the window/taskbar stays sharp without loading the 1024 master.
-    let candidates = [
+fn window_icon_candidates() -> Vec<std::path::PathBuf> {
+    let mut paths = vec![
         std::path::PathBuf::from("assets/brand/nsr-icon-256.png"),
-        std::path::PathBuf::from("assets/brand/nsr-icon-128.png"),
         std::path::PathBuf::from("assets/brand/nsr-icon-512.png"),
         std::path::PathBuf::from("assets/brand/nsr-logo-synthwave.png"),
     ];
-    for path in candidates {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(macos) = exe.parent() {
+            if let Some(contents) = macos.parent() {
+                let brand = contents.join("Resources/assets/brand");
+                paths.push(brand.join("nsr-icon-256.png"));
+                paths.push(brand.join("nsr-icon-512.png"));
+                paths.push(brand.join("nsr-logo-synthwave.png"));
+            }
+        }
+    }
+    if let Ok(dir) = std::env::var("NSR_ASSETS_DIR") {
+        let brand = std::path::PathBuf::from(dir).join("brand");
+        paths.push(brand.join("nsr-icon-256.png"));
+        paths.push(brand.join("nsr-logo-synthwave.png"));
+    }
+    paths
+}
+
+fn load_window_icon() -> Option<eframe::egui::IconData> {
+    for path in window_icon_candidates() {
         let Ok(bytes) = std::fs::read(&path) else { continue };
         let Ok(img) = image::load_from_memory(&bytes) else { continue };
         let rgba = img.to_rgba8();

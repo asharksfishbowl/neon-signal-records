@@ -1,4 +1,4 @@
-//! File menu — New / Open / Save / Save As for `.nsrproj` sessions.
+//! File menu — New / Open / Save / Save As / Export for `.nsrproj` sessions.
 
 use egui::{RichText, Ui};
 use std::path::{Path, PathBuf};
@@ -13,13 +13,14 @@ pub enum FileAction {
     Open,
     Save,
     SaveAs,
+    Export,
 }
 
 /// Draw a macOS-style File menu. Returns the chosen action.
 pub fn draw_file_menu(ui: &mut Ui, project_path: Option<&Path>, dirty: bool) -> FileAction {
     let mut action = FileAction::None;
     ui.menu_button(RichText::new("File").strong().color(NEON_CYAN), |ui| {
-        ui.set_min_width(180.0);
+        ui.set_min_width(200.0);
         if ui
             .add(egui::Button::new("New Project").shortcut_text(shortcut_label("N")))
             .clicked()
@@ -52,6 +53,15 @@ pub fn draw_file_menu(ui: &mut Ui, project_path: Option<&Path>, dirty: bool) -> 
             .clicked()
         {
             action = FileAction::SaveAs;
+            ui.close_menu();
+        }
+        ui.separator();
+        if ui
+            .add(egui::Button::new("Export JSON…").shortcut_text(shortcut_label("E")))
+            .on_hover_text("Shareable project JSON bundle")
+            .clicked()
+        {
+            action = FileAction::Export;
             ui.close_menu();
         }
         if let Some(path) = project_path {
@@ -118,6 +128,30 @@ pub fn pick_save_path(suggested: Option<&Path>) -> Option<PathBuf> {
     Some(path)
 }
 
+/// Native export dialog for shareable JSON.
+pub fn pick_export_path(project_name: &str) -> Option<PathBuf> {
+    let stem = project_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string();
+    let name = if stem.is_empty() {
+        "neon-signal.nsrshare.json".into()
+    } else {
+        format!("{stem}.nsrshare.json")
+    };
+    let mut path = rfd::FileDialog::new()
+        .set_title("Export Neon Signal JSON")
+        .add_filter("NSR Share JSON", &["json"])
+        .set_file_name(&name)
+        .save_file()?;
+    if path.extension().is_none() {
+        path.set_extension("json");
+    }
+    Some(path)
+}
+
 /// Ask before discarding unsaved work. Returns true if it's OK to proceed.
 pub fn confirm_discard_unsaved() -> bool {
     rfd::MessageDialog::new()
@@ -127,4 +161,18 @@ pub fn confirm_discard_unsaved() -> bool {
         .set_level(rfd::MessageLevel::Warning)
         .show()
         == rfd::MessageDialogResult::Ok
+}
+
+/// Compact Save button for the transport bar (same action as File → Save).
+pub fn draw_save_button(ui: &mut Ui, dirty: bool) -> FileAction {
+    let label = if dirty { "Save •" } else { "Save" };
+    if ui
+        .add(egui::Button::new(RichText::new(label).color(NEON_CYAN)))
+        .on_hover_text(format!("Save project ({})", shortcut_label("S")))
+        .clicked()
+    {
+        FileAction::Save
+    } else {
+        FileAction::None
+    }
 }

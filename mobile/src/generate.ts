@@ -468,6 +468,31 @@ export const STYLES: StyleInfo[] = (
     ["Piano Étude", "Classical & Orchestral", 100, "ambient"],
     ["Choir Hymn", "Classical & Orchestral", 70, "ambient"],
     ["Fanfare", "Classical & Orchestral", 120, "march"],
+    ["Quarter Pulse 4st", "Sparse Grids", 120, "fourOnFloor"],
+    ["Whole-Note Pads 4st", "Sparse Grids", 80, "ambient"],
+    ["Pad Drone 4st", "Sparse Grids", 70, "ambient"],
+    ["Quarter-Note March 4st", "Sparse Grids", 110, "march"],
+    ["Drone Hymn 4st", "Sparse Grids", 60, "ambient"],
+    ["Sparse Techno 8st", "Sparse Grids", 128, "techno"],
+    ["Eighth-Note House 8st", "Sparse Grids", 122, "fourOnFloor"],
+    ["Half-Time Hip-Hop 8st", "Sparse Grids", 70, "boomBap"],
+    ["Half-Time Trap 8st", "Sparse Grids", 70, "trap"],
+    ["Half-Time Rock 8st", "Sparse Grids", 75, "rock"],
+    ["Sparse Ambient 8st", "Sparse Grids", 72, "ambient"],
+    ["Folk Strum 8st", "Sparse Grids", 95, "country"],
+    ["Reggae Skank 8st", "Sparse Grids", 78, "oneDrop"],
+    ["Ballad 8st", "Sparse Grids", 72, "ambient"],
+    ["Blues Shuffle 8st", "Sparse Grids", 80, "blues"],
+    ["Bossa 8st", "Sparse Grids", 110, "bossa"],
+    ["Waltz 8st", "Sparse Grids", 90, "waltz"],
+    ["Gospel Pulse 8st", "Sparse Grids", 88, "rock"],
+    ["Minimal Pulse 8st", "Sparse Grids", 100, "ambient"],
+    ["Dub Half-Time 8st", "Sparse Grids", 68, "oneDrop"],
+    ["Chillwave 8st", "Sparse Grids", 85, "ambient"],
+    ["Quarter Choir 4st", "Sparse Grids", 66, "ambient"],
+    ["Sparse Disco 8st", "Sparse Grids", 110, "disco"],
+    ["Country Ballad 8st", "Sparse Grids", 78, "country"],
+    ["Industrial 4st", "Sparse Grids", 100, "techno"],
   ] as const
 ).map(([label, region, bpm, family]) => ({
   id: slug(label),
@@ -548,16 +573,31 @@ export function styleGenre(style: StyleInfo): Genre {
 export function applyStyleDefaults(state: GenerateState) {
   const style = styleById(state.styleId);
   const genre = styleGenre(style);
-  const longPhrase =
-    /Ballad|Nocturne|Adagio|Ambient|Shoegaze|Post-Rock|Chill|Downtempo|Vaporwave|Lo-Fi|Quiet Storm|Slow Jam|Chopped|Doom|Stoner|Dream Pop|Singer-Songwriter|Gregorian|Hymn|Chant|Horror|Étude|String Quartet|Opera|Fado|Bolero|Enka|Shamisen|Corsican|Trailer|Epic Orchestral|Film Action|Progressive Rock/.test(
-      style.label,
+  const label = style.label;
+  const is4 =
+    /4st|Whole-Note|Quarter-Note|Quarter Pulse|Pad Drone|Gregorian|Chant|Drone|Industrial 4st|Quarter Choir/.test(
+      label,
     );
-  if (style.family === "ambient" || longPhrase) {
-    state.stepsPerChord = longPhrase && style.family !== "ambient" ? 32 : 8;
-    state.lengthBeats = 8;
-    state.rhythm = style.family === "ambient" || /Ballad|Adagio|Nocturne|Ambient|Chill/.test(style.label)
-      ? "sparse"
-      : "syncopated";
+  const is8 =
+    /8st|Half-Time|Eighth|Sparse|Ballad|Ambient|Downtempo|Chill|Vaporwave|Lo-Fi|Nocturne|Adagio|Quiet Storm|Slow Jam|Singer-Songwriter|Hymn|Shoegaze|Post-Rock|Dream Pop|Doom|Stoner|Chopped|Fado|Bolero|Enka|Opera|Horror|Étude|String Quartet|Shamisen|Corsican|Power Ballad/.test(
+      label,
+    );
+  const longPhrase =
+    /Ballad|Nocturne|Adagio|Ambient|Shoegaze|Post-Rock|Chill|Downtempo|Vaporwave|Lo-Fi|Quiet Storm|Slow Jam|Chopped|Doom|Stoner|Dream Pop|Singer-Songwriter|Gregorian|Hymn|Chant|Horror|Étude|String Quartet|Opera|Fado|Bolero|Enka|Shamisen|Corsican|Half-Time|Pad Drone|Drone|Whole-Note|Trailer|Epic Orchestral|Film Action|Progressive Rock/.test(
+      label,
+    );
+
+  if (is4) {
+    state.stepsPerChord = 4;
+    state.lengthBeats = /Half-Time|Pad Drone|Drone|Whole-Note|Hymn|Choir|Gregorian/.test(label) ? 8 : 4;
+    state.rhythm = "sparse";
+  } else if (is8 || style.family === "ambient") {
+    state.stepsPerChord = 8;
+    state.lengthBeats = longPhrase ? 8 : style.family === "waltz" || style.family === "triplet" ? 6 : 4;
+    state.rhythm =
+      style.family === "ambient" || /Ballad|Adagio|Nocturne|Ambient|Chill|Sparse|Half-Time/.test(label)
+        ? "sparse"
+        : "syncopated";
   } else if (style.family === "waltz" || style.family === "triplet" || style.family === "maqsum") {
     state.stepsPerChord = 8;
     state.lengthBeats = 6;
@@ -566,6 +606,19 @@ export function applyStyleDefaults(state: GenerateState) {
     state.stepsPerChord = 14;
     state.lengthBeats = 7;
     state.rhythm = "syncopated";
+  } else if (
+    style.family === "march" ||
+    style.family === "country" ||
+    style.family === "polka" ||
+    style.family === "oneDrop" ||
+    style.family === "blues" ||
+    style.family === "bossa" ||
+    style.family === "powwow"
+  ) {
+    state.stepsPerChord = 8;
+    state.lengthBeats = 4;
+    state.rhythm = "syncopated";
+    if (style.family === "blues" || style.family === "bossa") state.includeSevenths = true;
   } else if (style.family === "trap" || style.family === "breakbeat") {
     state.stepsPerChord = 16;
     state.lengthBeats = 4;
@@ -579,13 +632,7 @@ export function applyStyleDefaults(state: GenerateState) {
     state.stepsPerChord = 16;
     state.lengthBeats = 4;
     state.rhythm = "straight";
-  } else if (
-    style.family === "jazz" ||
-    style.family === "funk" ||
-    style.family === "boomBap" ||
-    style.family === "blues" ||
-    style.family === "bossa"
-  ) {
+  } else if (style.family === "jazz" || style.family === "funk" || style.family === "boomBap") {
     state.stepsPerChord = 16;
     state.lengthBeats = 4;
     state.rhythm = "syncopated";

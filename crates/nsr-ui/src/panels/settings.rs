@@ -441,7 +441,7 @@ fn draw_about_tab(ui: &mut Ui) {
     );
     ui.label("Desktop music creation + teaching tool");
     ui.add_space(6.0);
-    ui.label(RichText::new("v0.3.10 · MIT").weak());
+    ui.label(RichText::new("v0.3.15 · MIT").weak());
     ui.add_space(8.0);
     ui.label(
         RichText::new("Native app — Rust, egui, cpal, midir. Not a web build.")

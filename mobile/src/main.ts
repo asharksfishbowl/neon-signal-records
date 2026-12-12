@@ -153,6 +153,25 @@ function selectedClip(): Clip | null {
   return project.tracks[selected.track]?.clips[selected.scene] ?? null;
 }
 
+function showToast(msg: string, error = false) {
+  const host = document.getElementById("toast-host") ?? (() => {
+    const el = document.createElement("div");
+    el.id = "toast-host";
+    el.className = "toast-host";
+    document.body.appendChild(el);
+    return el;
+  })();
+  const t = document.createElement("div");
+  t.className = `toast${error ? " toast-error" : ""}`;
+  t.textContent = msg;
+  host.appendChild(t);
+  requestAnimationFrame(() => t.classList.add("is-on"));
+  window.setTimeout(() => {
+    t.classList.remove("is-on");
+    window.setTimeout(() => t.remove(), 280);
+  }, 3200);
+}
+
 function setStatus(msg: string, error = false) {
   statusMsg = msg;
   statusError = error;
@@ -185,7 +204,7 @@ function render() {
           height="40"
         />
         <div class="topbar-titles">
-          <p class="kicker">Mobile DAW · v0.3.11 · ${TAB_LABEL[tab]}</p>
+          <p class="kicker">Mobile DAW · v0.3.15 · ${TAB_LABEL[tab]}</p>
           <h1>Neon Signal Records</h1>
         </div>
       </div>
@@ -210,6 +229,7 @@ function render() {
         <button type="button" class="btn btn-ghost" data-act="file-open">Open…</button>
         <button type="button" class="btn btn-primary" data-act="file-save">Save</button>
         <button type="button" class="btn btn-ghost" data-act="file-save-as">Save As…</button>
+        <button type="button" class="btn btn-ghost" data-act="file-export">Export JSON…</button>
       </div>
       <div class="drawer-section project-actions">
         <h2>Project</h2>
@@ -523,11 +543,11 @@ function renderGenerate(): string {
 
     <div class="editor-tools gen-actions">
       <button type="button" class="btn btn-primary" data-act="gen-track">Generate ${ROLES.find((r) => r.id === gen.role)?.label ?? "role"} on track</button>
-      <button type="button" class="btn btn-ghost" data-act="gen-band">Random band (4–20 tracks)</button>
+      <button type="button" class="btn btn-ghost" data-act="gen-band">Random band</button>
       <button type="button" class="btn btn-ghost" data-act="gen-song">Random song</button>
       <label class="check"><input type="checkbox" data-act="gen-surprise" ${gen.songSurprise ? "checked" : ""} /> Surprise (random style &amp; key)</label>
     </div>
-    <p class="kicker">Tip: Random band / Random song build 4–20 tracks with mixed roles — or set Role and Generate one track.</p>
+    <p class="kicker">Tip: Random band / song size the ensemble to the style and balance levels — or Generate one track.</p>
   </section>`;
 }
 
@@ -802,7 +822,7 @@ function renderSettings(): string {
       </div>
       <div class="about-box">
         <p class="kicker">About</p>
-        <p>Neon Signal Records mobile v0.3.11 — Generate uses desktop grooves (clave/house/boom-bap…), motif melodies, voice-led harmony, bass idioms, FluidSynth-timed FluidR3, Web MIDI, Session, Arrangement, Piano, Push, Devices, Levels.</p>
+        <p>Neon Signal Records mobile v0.3.15 — Generate uses desktop grooves (clave/house/boom-bap…), motif melodies, voice-led harmony, bass idioms, FluidSynth-timed FluidR3, Web MIDI, Session, Arrangement, Piano, Push, Devices, Levels.</p>
         <p class="kicker">Desktop-only still: Push midir LED feedback / MCU surfaces beyond Web MIDI note+CC.</p>
       </div>
     </div>
@@ -1028,6 +1048,7 @@ function bind() {
       saveProjectLocal(project);
       closeMenu();
       tab = "session";
+      showToast("New project");
       setStatus("New project.");
       render();
     });
@@ -1044,6 +1065,7 @@ function bind() {
       await tap();
       persistProject(false);
       closeMenu();
+      showToast(`Saved “${project.name}”`);
       setStatus(`Saved “${project.name}” on this device.`);
       render();
     });
@@ -1055,7 +1077,18 @@ function bind() {
       if (name && name.trim()) project.name = name.trim();
       persistProject(true);
       closeMenu();
+      showToast(`Saved “${project.name}”`);
       setStatus(`Saved “${project.name}”.`);
+      render();
+    });
+  });
+  root.querySelectorAll<HTMLElement>('[data-act="file-export"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      persistProject(true);
+      closeMenu();
+      showToast(`Exported “${project.name}”`);
+      setStatus(`Exported “${project.name}”.`);
       render();
     });
   });
@@ -1073,10 +1106,13 @@ function bind() {
       projectDirty = false;
       saveProjectLocal(project);
       closeMenu();
+      showToast(`Opened ${project.name}`);
       setStatus(`Opened ${project.name}`);
       render();
     } catch (e) {
-      setStatus(e instanceof Error ? e.message : "Open failed", true);
+      const msg = e instanceof Error ? e.message : "Open failed";
+      showToast(msg, true);
+      setStatus(msg, true);
       render();
     }
     (ev.target as HTMLInputElement).value = "";

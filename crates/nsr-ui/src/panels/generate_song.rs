@@ -316,7 +316,23 @@ fn timpani_plays(sec: Section, genre: Genre, crescendo: bool) -> bool {
     }
 }
 
-/// Chords for one section's clip (one per bar, at least 4 bars, ≤ section bars).
+/// Stretch / shrink section lengths so songs aren't locked to the same bar grid.
+fn vary_form_bars(form: Vec<(Section, usize)>, rng: &mut Rng) -> Vec<(Section, usize)> {
+    form
+        .into_iter()
+        .map(|(sec, bars)| {
+            let bars = bars.max(2);
+            let next = if matches!(sec, Section::Intro | Section::Outro | Section::Coda | Section::Break) {
+                *rng.pick(&[bars / 2, bars, bars, bars * 2])
+            } else {
+                *rng.pick(&[bars, bars, bars * 2, (bars * 3) / 2, bars / 2])
+            };
+            (sec, next.clamp(2, 32))
+        })
+        .collect()
+}
+
+/// Chords for one section's clip (one chord per bar, up to section length).
 fn section_progression(
     section: Section,
     bars: usize,
@@ -328,11 +344,18 @@ fn section_progression(
     if chords.is_empty() {
         chords.push(tonic_chord(genre, minor));
     }
-    while chords.len() < 4 {
+    let want = bars.max(1);
+    // Don't force a 4-chord pad when the section is only 2 bars.
+    let min_loop = want.min(4).max(1);
+    while chords.len() < min_loop {
         let again = chords.clone();
         chords.extend(again);
     }
-    chords.truncate(bars.max(1));
+    while chords.len() < want {
+        let again = chords.clone();
+        chords.extend(again);
+    }
+    chords.truncate(want);
     if matches!(section, Section::Outro | Section::Coda) {
         if let Some(last) = chords.last_mut() {
             *last = tonic_chord(genre, minor);
@@ -478,48 +501,111 @@ fn role_track_name(role: TrackRole, dup: usize, orchestral: bool) -> &'static st
 }
 
 
-/// Prefer mid-sized bands; still reach up to 20 for big ensembles.
-pub fn pick_ensemble_size(rng: &mut Rng) -> usize {
+/// Pick a track count inside the style's comfortable range (avoids muddy overstacking).
+pub fn pick_ensemble_size(rng: &mut Rng, genre: Genre) -> usize {
+    let (lo, hi) = genre.ensemble_range();
+    if hi <= lo {
+        return lo.clamp(4, 20);
+    }
+    // Bias toward the lower half of the range — clearer mixes.
+    let span = hi - lo;
     let roll = rng.range(100);
-    if roll < 35 {
-        4 + rng.range(3) // 4–6
-    } else if roll < 70 {
-        7 + rng.range(4) // 7–10
-    } else if roll < 90 {
-        11 + rng.range(5) // 11–15
+    let offset = if roll < 55 {
+        rng.range(span / 2 + 1)
+    } else if roll < 88 {
+        span / 2 + rng.range(span.saturating_sub(span / 2).max(1))
     } else {
-        16 + rng.range(5) // 16–20
+        span // rare top of range
+    };
+    (lo + offset.min(span)).clamp(4, 20)
+}
+
+/// Set track + master levels so stacked generates don't clip or wash out.
+pub fn balance_ensemble_levels(project: &mut Project, roles: &[(usize, TrackRole)]) {
+    let n = roles.len().max(1) as f32;
+    // Uncorrelated voices grow ~sqrt(N); keep headroom as the band grows.
+    let headroom = (4.5 / n.sqrt()).clamp(0.32, 1.0);
+    let master = match roles.len() {
+        0..=5 => 0.72,
+        6..=8 => 0.62,
+        9..=12 => 0.52,
+        _ => 0.44,
+    };
+    project.master_volume = master;
+
+    let mut seen = [0usize; 4];
+    for &(t, role) in roles {
+        let dup = seen[role as usize];
+        seen[role as usize] += 1;
+        let base = match role {
+            TrackRole::Drums => 0.70,
+            TrackRole::Bass => 0.66,
+            TrackRole::Harmony => {
+                if dup == 0 {
+                    0.42
+                } else {
+                    0.28
+                }
+            }
+            TrackRole::Melody => {
+                if dup == 0 {
+                    0.52
+                } else {
+                    0.36
+                }
+            }
+        };
+        if let Some(track) = project.tracks.get_mut(t) {
+            track.volume = (base * headroom).clamp(0.12, 0.85);
+        }
     }
 }
 
-fn role_plan(n: usize, rng: &mut Rng) -> Vec<TrackRole> {
-    let n = n.clamp(4, 20);
+fn role_plan(n: usize, rng: &mut Rng, genre: Genre) -> Vec<TrackRole> {
+    let (_, hi) = genre.ensemble_range();
+    let n = n.clamp(4, hi.min(20));
     let mut roles = vec![
         TrackRole::Drums,
         TrackRole::Bass,
         TrackRole::Harmony,
         TrackRole::Melody,
     ];
-    let extras = [
-        TrackRole::Harmony,
-        TrackRole::Melody,
-        TrackRole::Melody,
-        TrackRole::Harmony,
-        TrackRole::Bass,
-        TrackRole::Melody,
-        TrackRole::Harmony,
-        TrackRole::Melody,
-        TrackRole::Harmony,
-        TrackRole::Drums,
-    ];
+    // Non-orchestral styles: favor counter-melodies over stacked pads (mud).
+    let extras: &[TrackRole] = if genre.is_orchestral() {
+        &[
+            TrackRole::Harmony,
+            TrackRole::Melody,
+            TrackRole::Harmony,
+            TrackRole::Melody,
+            TrackRole::Bass,
+            TrackRole::Melody,
+            TrackRole::Harmony,
+            TrackRole::Drums,
+        ]
+    } else {
+        &[
+            TrackRole::Melody,
+            TrackRole::Melody,
+            TrackRole::Harmony,
+            TrackRole::Melody,
+            TrackRole::Bass,
+            TrackRole::Melody,
+        ]
+    };
     while roles.len() < n {
-        let mut r = *rng.pick(&extras);
+        let mut r = *rng.pick(extras);
         let drums = roles.iter().filter(|x| **x == TrackRole::Drums).count();
         let bass = roles.iter().filter(|x| **x == TrackRole::Bass).count();
-        if r == TrackRole::Drums && drums >= 2 {
-            r = TrackRole::Harmony;
+        let harm = roles.iter().filter(|x| **x == TrackRole::Harmony).count();
+        if r == TrackRole::Drums && drums >= (if genre.is_orchestral() { 2 } else { 1 }) {
+            r = TrackRole::Melody;
         }
         if r == TrackRole::Bass && bass >= 2 {
+            r = TrackRole::Melody;
+        }
+        // Cap pad/chord layers hard for electronic / small bands.
+        let harm_cap = if genre.is_orchestral() { 5 } else { 2 };
+        if r == TrackRole::Harmony && harm >= harm_cap {
             r = TrackRole::Melody;
         }
         roles.push(r);
@@ -555,7 +641,7 @@ fn resize_ensemble(
 ) -> Vec<(usize, TrackRole)> {
     let target = target.clamp(4, 20);
     let orchestral = genre.is_orchestral();
-    let plan = role_plan(target, rng);
+    let plan = role_plan(target, rng, genre);
 
     // MIDI track indices (preserve Return / Group / Audio at the end).
     let mut midi: Vec<usize> = project
@@ -614,6 +700,7 @@ fn resize_ensemble(
         }
         project.tracks[t].name = role_track_name(role, dup, orchestral).to_string();
     }
+    balance_ensemble_levels(project, &roles);
     roles
 }
 
@@ -625,7 +712,7 @@ fn assign_roles(
     reinstrument: bool,
     rng: &mut Rng,
 ) -> Vec<(usize, TrackRole)> {
-    let target = pick_ensemble_size(rng);
+    let target = pick_ensemble_size(rng, genre);
     resize_ensemble(project, target, genre, style, reinstrument, rng)
 }
 
@@ -689,6 +776,7 @@ pub fn apply_generate_song(project: &mut Project, state: &mut GenerateState, sur
     let key = state.root % 12;
     let progs = pick_song_progressions(genre, minor, &mut rng);
     let (form, form_name) = song_form(genre, style, &mut rng);
+    let form = vary_form_bars(form, &mut rng);
     let (swing, swing_unit) = swing_for(style);
     let orchestral = genre.is_orchestral();
     let (main_tex, alt_tex) = {
