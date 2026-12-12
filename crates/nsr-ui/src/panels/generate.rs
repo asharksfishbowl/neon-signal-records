@@ -1748,6 +1748,7 @@ pub fn apply_generate_band(
     use super::generate_song::{pick_ensemble_size, resize_ensemble_for_band};
     use super::generate_theory::{genre_for, Rng};
 
+    project.merge_factory_instruments();
     let mut rng = Rng::new(state.seed ^ 0xB4_51_7E);
     let genre = genre_for(state.style);
     randomize_phrase_timing(state, &mut rng, genre);

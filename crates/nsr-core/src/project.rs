@@ -477,7 +477,20 @@ impl Project {
     }
 
     pub fn from_json(s: &str) -> Result<Self, ProjectError> {
-        Ok(serde_json::from_str(s)?)
+        let mut p: Self = serde_json::from_str(s)?;
+        p.merge_factory_instruments();
+        Ok(p)
+    }
+
+    /// Append any factory presets missing by name (keeps existing IDs / assignments).
+    pub fn merge_factory_instruments(&mut self) {
+        let have: std::collections::HashSet<String> =
+            self.instruments.iter().map(|i| i.name.clone()).collect();
+        for preset in InstrumentPreset::factory_bank() {
+            if !have.contains(&preset.name) {
+                self.instruments.push(preset);
+            }
+        }
     }
 
     pub fn instrument(&self, id: InstrumentId) -> Option<&InstrumentPreset> {

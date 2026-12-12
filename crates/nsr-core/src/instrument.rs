@@ -440,21 +440,66 @@ impl InstrumentPreset {
         out.push(Self::strings_sf("Solo Viola Live", 41));
         out.push(Self::strings_sf("Solo Cello Live", 42));
         out.push(Self::strings_sf("Contrabass Live", 43));
-        // ── Drum kits (channel 10) ───────────────────────
+        // ── Drum kits (channel 10) — GM banks + style aliases ─
         out.push(Self::drum_kit("Standard Kit", 0));
+        out.push(Self::drum_kit("Pop Kit", 0));
+        out.push(Self::drum_kit("Boom-Bap Kit", 0));
+        out.push(Self::drum_kit("Funk Kit", 0));
+        out.push(Self::drum_kit("Tight Studio Kit", 0));
         out.push(Self::drum_kit("Room Kit", 8));
+        out.push(Self::drum_kit("Live Room Kit", 8));
+        out.push(Self::drum_kit("Latin Kit", 8));
+        out.push(Self::drum_kit("Reggae Kit", 8));
         out.push(Self::drum_kit("Power Kit", 16));
+        out.push(Self::drum_kit("Rock Kit", 16));
+        out.push(Self::drum_kit("Metal Kit", 16));
+        out.push(Self::drum_kit("Arena Kit", 16));
+        out.push(Self::drum_kit("Breakbeat Kit", 16));
         out.push(Self::drum_kit("Electronic Kit", 24));
+        out.push(Self::drum_kit("House Kit", 24));
+        out.push(Self::drum_kit("Techno Kit", 24));
+        out.push(Self::drum_kit("DnB Kit", 24));
+        out.push(Self::drum_kit("Amapiano Kit", 24));
         out.push(Self::drum_kit("Analog 808 Kit", 25));
+        out.push(Self::drum_kit("Trap Kit", 25));
+        out.push(Self::drum_kit("Phonk Kit", 25));
+        out.push(Self::drum_kit("Drill Kit", 25));
+        out.push(Self::drum_kit("Dancehall Kit", 25));
         out.push(Self::drum_kit("Jazz Kit", 32));
+        out.push(Self::drum_kit("Vintage Jazz Kit", 32));
         out.push(Self::drum_kit("Brush Kit", 40));
+        out.push(Self::drum_kit("Brush Jazz Kit", 40));
+        out.push(Self::drum_kit("Lo-Fi Kit", 40));
         out.push(Self::drum_kit("Orchestra Kit", 48));
+        out.push(Self::drum_kit("Concert Perc Kit", 48));
+        out.push(Self::drum_kit("Cinema Perc Kit", 48));
+        out.push(Self::drum_kit("Marching Kit", 48));
         out.push(Self::drum_kit("SFX Kit", 56));
-        out.push(Self::perc_tuned("Timpani"));
-        out.push(Self::perc_tuned("Deep Tom"));
-        out.push(Self::sampler_stub("Kick Stub"));
-        out.push(Self::sampler_stub("Snare Stub"));
-        out.push(Self::sampler_stub("Hat Stub"));
+        out.push(Self::drum_kit("World Perc Kit", 56));
+        out.push(Self::drum_kit("Cinematic Hits Kit", 56));
+        // Tuned / stub hits (also under Drums)
+        let mut timp = Self::perc_tuned("Timpani");
+        timp.category = "Drums".into();
+        out.push(timp);
+        let mut tom = Self::perc_tuned("Deep Tom");
+        tom.category = "Drums".into();
+        out.push(tom);
+        let mut kick = Self::sampler_stub("Kick Stub");
+        kick.category = "Drums".into();
+        out.push(kick);
+        let mut snare = Self::sampler_stub("Snare Stub");
+        snare.category = "Drums".into();
+        out.push(snare);
+        let mut hat = Self::sampler_stub("Hat Stub");
+        hat.category = "Drums".into();
+        out.push(hat);
+        // Melodic percussion that reads as drums in the rack
+        out.push(Self::melodic_sf("Steel Pan Kit", "Drums", 114, 0.58));
+        out.push(Self::melodic_sf("Taiko Ensemble", "Drums", 116, 0.58));
+        out.push(Self::melodic_sf("Melodic Toms", "Drums", 117, 0.58));
+        out.push(Self::melodic_sf("Synth Perc", "Drums", 118, 0.58));
+        out.push(Self::melodic_sf("Agogo Bells", "Drums", 113, 0.58));
+        out.push(Self::melodic_sf("Woodblock Hits", "Drums", 115, 0.58));
         out
     }
 

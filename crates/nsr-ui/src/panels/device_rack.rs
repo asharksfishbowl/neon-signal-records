@@ -38,7 +38,10 @@ fn draw_device_rack_inner(
             .color(NEON_CYAN),
     );
 
-    // Instrument picker
+    // Keep factory bank complete even on older projects.
+    project.merge_factory_instruments();
+
+    // Instrument picker — grouped by category with filter (flat lists hide the bank).
     let current_id = project.tracks[selected_track].instrument;
     let current_label = current_id
         .and_then(|id| {
@@ -46,22 +49,81 @@ fn draw_device_rack_inner(
                 .instruments
                 .iter()
                 .find(|i| i.id == id)
-                .map(|i| format!("{} ({:?})", i.name, i.kind))
+                .map(|i| format!("{} · {}", i.category, i.name))
         })
         .unwrap_or_else(|| "No instrument".into());
 
+    let filter_id = egui::Id::new(("inst_filter", selected_track));
+    let mut filter = ui
+        .ctx()
+        .data_mut(|d| d.get_temp::<String>(filter_id).unwrap_or_default());
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Instrument").strong().color(NEON_CYAN));
+        ui.label(
+            RichText::new(format!("{} in bank", project.instruments.len()))
+                .small()
+                .weak(),
+        );
+    });
+    ui.add(
+        egui::TextEdit::singleline(&mut filter)
+            .desired_width(220.0)
+            .hint_text("filter: drums, sax, piano…"),
+    );
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(filter_id, filter.clone()));
+
     let mut assign_id = None;
     egui::ComboBox::from_id_salt(("track_instrument", selected_track))
-        .selected_text(current_label)
+        .selected_text(&current_label)
+        .width(280.0)
         .show_ui(ui, |ui| {
+            ui.set_min_width(280.0);
+            let filter_l = filter.to_lowercase();
+            let mut categories: Vec<String> = Vec::new();
             for inst in &project.instruments {
-                let selected = current_id == Some(inst.id);
-                if ui
-                    .selectable_label(selected, format!("{} ({:?})", inst.name, inst.kind))
-                    .clicked()
-                {
-                    assign_id = Some(inst.id);
+                if !categories.iter().any(|c| c == &inst.category) {
+                    categories.push(inst.category.clone());
                 }
+            }
+            // Put Drums near the top so kits are easy to find.
+            categories.sort_by(|a, b| {
+                let rank = |c: &str| match c {
+                    "Drums" => 0,
+                    "Keys" => 1,
+                    "Bass" => 2,
+                    "Guitars" => 3,
+                    _ => 10,
+                };
+                rank(a).cmp(&rank(b)).then_with(|| a.cmp(b))
+            });
+            for cat in categories {
+                let items: Vec<_> = project
+                    .instruments
+                    .iter()
+                    .filter(|i| i.category == cat)
+                    .filter(|i| {
+                        filter_l.is_empty()
+                            || i.name.to_lowercase().contains(&filter_l)
+                            || i.category.to_lowercase().contains(&filter_l)
+                    })
+                    .collect();
+                if items.is_empty() {
+                    continue;
+                }
+                ui.label(
+                    RichText::new(format!("{cat} ({})", items.len()))
+                        .small()
+                        .strong()
+                        .color(BRAND_PURPLE_EGUI),
+                );
+                for inst in items {
+                    let selected = current_id == Some(inst.id);
+                    if ui.selectable_label(selected, &inst.name).clicked() {
+                        assign_id = Some(inst.id);
+                    }
+                }
+                ui.add_space(4.0);
             }
         });
     let mut changed = None;
@@ -84,13 +146,7 @@ fn draw_device_rack_inner(
 
     ui.add_space(10.0);
     ui.label(
-        RichText::new("Instrument")
-            .small()
-            .strong()
-            .color(NEON_CYAN),
-    );
-    ui.label(
-        RichText::new("Drag dials up/down · double-click to reset")
+        RichText::new("Tone · drag dials · double-click to reset")
             .small()
             .weak(),
     );

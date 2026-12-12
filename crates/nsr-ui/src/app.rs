@@ -178,7 +178,8 @@ impl NeonSignalApp {
         cc.egui_ctx.set_visuals(neon_visuals());
         let brand_logo = load_brand_logo(&cc.egui_ctx);
 
-        let project = Project::blank();
+        let mut project = Project::blank();
+        project.merge_factory_instruments();
         let tracks = project.tracks.len();
         let audio = AudioEngine::start_or_stub(tracks);
         let audio_devices = list_output_devices();
@@ -187,7 +188,6 @@ impl NeonSignalApp {
         let mut midi_input_index = midi.default_input_index(None);
 
         // Arm first track so live MIDI has a clear target.
-        let mut project = project;
         if let Some(t) = project.tracks.get_mut(0) {
             t.armed = true;
         }

@@ -156,13 +156,13 @@ function selectedClip(): Clip | null {
 function openGenerateGithubIssue(kind: string, err: unknown) {
   const detail = err instanceof Error ? `${err.name}: ${err.message}\n${err.stack ?? ""}` : String(err);
   const style = STYLES.find((s) => s.id === gen.styleId);
-  const title = encodeURIComponent(`Generate crash (${kind}) — mobile v0.3.15`);
+  const title = encodeURIComponent(`Generate crash (${kind}) — mobile v0.3.16`);
   const body = encodeURIComponent(
     [
       "### Generate crash (mobile)",
       "",
       `**Kind:** \`${kind}\``,
-      "**App:** Neon Signal Records mobile v0.3.15",
+      "**App:** Neon Signal Records mobile v0.3.16",
       `**UA:** ${navigator.userAgent}`,
       "",
       "#### Generate context",
@@ -247,7 +247,7 @@ function render() {
           height="40"
         />
         <div class="topbar-titles">
-          <p class="kicker">Mobile DAW · v0.3.15 · ${TAB_LABEL[tab]}</p>
+          <p class="kicker">Mobile DAW · v0.3.16 · ${TAB_LABEL[tab]}</p>
           <h1>Neon Signal Records</h1>
         </div>
       </div>
@@ -865,7 +865,7 @@ function renderSettings(): string {
       </div>
       <div class="about-box">
         <p class="kicker">About</p>
-        <p>Neon Signal Records mobile v0.3.15 — Generate uses desktop grooves (clave/house/boom-bap…), motif melodies, voice-led harmony, bass idioms, FluidSynth-timed FluidR3, Web MIDI, Session, Arrangement, Piano, Push, Devices, Levels.</p>
+        <p>Neon Signal Records mobile v0.3.16 — Generate uses desktop grooves (clave/house/boom-bap…), motif melodies, voice-led harmony, bass idioms, FluidSynth-timed FluidR3, Web MIDI, Session, Arrangement, Piano, Push, Devices, Levels.</p>
         <p class="kicker">Desktop-only still: Push midir LED feedback / MCU surfaces beyond Web MIDI note+CC.</p>
         <p style="margin-top:0.75rem">
           <button type="button" class="btn btn-ghost" data-act="report-bug">Report a problem on GitHub</button>

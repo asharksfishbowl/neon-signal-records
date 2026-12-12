@@ -936,6 +936,7 @@ fn section_color(section: Section) -> [u8; 3] {
 /// Generate a full song into the project: scenes per section + arrangement.
 /// With `surprise`, picks a random style and key first (written back to `state`).
 pub fn apply_generate_song(project: &mut Project, state: &mut GenerateState, surprise: bool) -> Result<String, String> {
+    project.merge_factory_instruments();
     let mut rng = Rng::new(state.seed ^ 0x5049_4E47);
     if surprise {
         let styles: Vec<GenerateStyle> = GenerateStyle::all().collect();
