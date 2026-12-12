@@ -15,11 +15,12 @@ use nsr_midi::{
 
 use crate::panels::{
     apply_generate, apply_generate_band, apply_generate_song, auto_role_for_track, clamp_piano_low, clip_step_at,
-    collapsible_panel_header, draw_arrangement_view, draw_device_rack, draw_file_menu, draw_generate_window,
+    collapsible_panel_header, draw_arrangement_view, draw_device_rack, draw_file_menu, draw_save_button, draw_generate_window,
     draw_levels, draw_midi_editor, draw_note_guide, draw_piano_overlay, draw_session_view,
     draw_settings, draw_transport, draw_view_switcher, draw_virtual_push, ensure_note_visible,
     glow_from_clip_notes, next_from_clip_notes, icon_button, PianoGuide, note_glow_off, note_glow_on, pad_glow_on, tick_note_glow,
     tick_pad_glow, AppView, ArrangementAction, FileAction, GenerateAction, GenerateState, IconKind,
+    ToastQueue,
     MidiPortAction, SessionAction, SessionLaunch, SettingsState, SettingsView, TransportAction,
     PIANO_DEFAULT_LOW,
 };
@@ -156,6 +157,11 @@ pub struct NeonSignalApp {
     /// Synthwave NSR logo (optional — missing file is fine).
     brand_logo: Option<egui::TextureHandle>,
     pending_window_title: Option<String>,
+    /// Deferred so native dialogs run outside egui paint (macOS).
+    pending_file_action: Option<FileAction>,
+    toasts: ToastQueue,
+    /// Splash overlay countdown (seconds). None = done.
+    splash_secs_left: Option<f32>,
 }
 
 
@@ -261,6 +267,9 @@ impl NeonSignalApp {
             project_dirty: false,
             brand_logo,
             pending_window_title: None,
+            pending_file_action: None,
+            toasts: ToastQueue::default(),
+            splash_secs_left: Some(2.0),
         }
     }
 
@@ -1812,6 +1821,14 @@ impl NeonSignalApp {
         }
     }
 
+    fn toast_ok(&mut self, msg: impl Into<String>) {
+        self.toasts.push_ok(msg);
+    }
+
+    fn toast_err(&mut self, msg: impl Into<String>) {
+        self.toasts.push_err(msg);
+    }
+
     fn apply_file_action(&mut self, action: FileAction) {
         match action {
             FileAction::None => {}
@@ -1819,6 +1836,7 @@ impl NeonSignalApp {
             FileAction::Open => self.file_open(),
             FileAction::Save => self.file_save(false),
             FileAction::SaveAs => self.file_save(true),
+            FileAction::Export => self.file_export(),
         }
     }
 
@@ -1841,7 +1859,7 @@ impl NeonSignalApp {
         self.reset_ui_after_project_load();
         self.project_path = None;
         self.project_dirty = false;
-        self.status_message = "New project".into();
+        self.toast_ok("New project");
         self.refresh_window_title();
     }
 
@@ -1850,6 +1868,7 @@ impl NeonSignalApp {
             return;
         }
         let Some(path) = crate::panels::file_menu::pick_open_path() else {
+            self.toast_ok("Open cancelled");
             return;
         };
         match std::fs::read_to_string(&path) {
@@ -1860,12 +1879,12 @@ impl NeonSignalApp {
                     self.reset_ui_after_project_load();
                     self.project_path = Some(path.clone());
                     self.project_dirty = false;
-                    self.status_message = format!("Opened {}", path.display());
+                    self.toast_ok(format!("Opened {}", path.display()));
                     self.refresh_window_title();
                 }
-                Err(e) => self.status_message = format!("Open failed: {e}"),
+                Err(e) => self.toast_err(format!("Open failed: {e}")),
             },
-            Err(e) => self.status_message = format!("Open failed: {e}"),
+            Err(e) => self.toast_err(format!("Open failed: {e}")),
         }
     }
 
@@ -1873,7 +1892,10 @@ impl NeonSignalApp {
         let path = if save_as || self.project_path.is_none() {
             match crate::panels::file_menu::pick_save_path(self.project_path.as_deref()) {
                 Some(p) => p,
-                None => return,
+                None => {
+                    self.toast_ok("Save cancelled");
+                    return;
+                }
             }
         } else {
             self.project_path.clone().unwrap()
@@ -1889,12 +1911,23 @@ impl NeonSignalApp {
                 Ok(()) => {
                     self.project_path = Some(path.clone());
                     self.project_dirty = false;
-                    self.status_message = format!("Saved {}", path.display());
+                    self.toast_ok(format!("Saved {}", path.display()));
                     self.refresh_window_title();
                 }
-                Err(e) => self.status_message = format!("Save failed: {e}"),
+                Err(e) => self.toast_err(format!("Save failed: {e}")),
             },
-            Err(e) => self.status_message = format!("Save failed: {e}"),
+            Err(e) => self.toast_err(format!("Save failed: {e}")),
+        }
+    }
+
+    fn file_export(&mut self) {
+        let Some(path) = crate::panels::file_menu::pick_export_path(&self.project.name) else {
+            self.toast_ok("Export cancelled");
+            return;
+        };
+        match nsr_collab::export_project(&self.project, &path) {
+            Ok(_) => self.toast_ok(format!("Exported {}", path.display())),
+            Err(e) => self.toast_err(format!("Export failed: {e}")),
         }
     }
 
@@ -1956,9 +1989,13 @@ impl NeonSignalApp {
                 } else {
                     FileAction::Save
                 };
+            } else if input.key_pressed(egui::Key::E) {
+                action = FileAction::Export;
             }
         });
-        self.apply_file_action(action);
+        if action != FileAction::None {
+            self.pending_file_action = Some(action);
+        }
     }
 
 
@@ -1998,6 +2035,9 @@ impl eframe::App for NeonSignalApp {
         if let Some(title) = self.pending_window_title.take() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
         }
+        if let Some(action) = self.pending_file_action.take() {
+            self.apply_file_action(action);
+        }
         self.handle_controller_events();
         self.handle_push_events();
         self.handle_computer_keyboard(ctx);
@@ -2023,6 +2063,7 @@ impl eframe::App for NeonSignalApp {
         }
 
         let dt = ctx.input(|i| i.stable_dt).clamp(1.0 / 120.0, 0.05);
+        self.toasts.tick(dt);
         tick_note_glow(&mut self.note_glow, &self.notes_held, dt);
         tick_note_glow(&mut self.guide_glow, &[false; 128], dt * 2.0);
         self.sync_clip_note_glow();
@@ -2047,13 +2088,22 @@ impl eframe::App for NeonSignalApp {
         egui::TopBottomPanel::top("transport").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 if let Some(tex) = &self.brand_logo {
-                    let side = 28.0;
-                    ui.add(egui::Image::new(tex).fit_to_exact_size(egui::vec2(side, side)));
+                    let side = 36.0;
+                    ui.add(
+                        egui::Image::new(tex)
+                            .fit_to_exact_size(egui::vec2(side, side))
+                            .rounding(6.0),
+                    );
                 } else {
-                    paint_nsr_monogram(ui, 28.0);
+                    paint_nsr_monogram(ui, 36.0);
                 }
-                let file_action = draw_file_menu(ui, self.project_path.as_deref(), self.project_dirty);
-                self.apply_file_action(file_action);
+                let mut file_action = draw_file_menu(ui, self.project_path.as_deref(), self.project_dirty);
+                if file_action == FileAction::None {
+                    file_action = draw_save_button(ui, self.project_dirty);
+                }
+                if file_action != FileAction::None {
+                    self.pending_file_action = Some(file_action);
+                }
                 ui.separator();
                 ui.vertical(|ui| {
                     let action = draw_transport(ui, &mut self.project);
@@ -2117,20 +2167,12 @@ impl eframe::App for NeonSignalApp {
                     ui.checkbox(&mut self.show_piano_guide, "Keys");
                     ui.checkbox(&mut self.show_virtual_push, "Push");
                     ui.checkbox(&mut self.show_midi_editor, "MIDI");
-                    if ui.button("Export JSON").clicked() {
-                        let path = std::env::temp_dir().join("neon-signal-demo.nsrshare.json");
-                        match nsr_collab::export_project(&self.project, &path) {
-                            Ok(_) => {
-                                self.status_message = format!("Exported → {}", path.display());
-                            }
-                            Err(e) => {
-                                self.status_message = format!("Export failed: {e}");
-                            }
-                        }
-                    }
                 });
             });
         });
+
+        self.toasts.draw(ctx);
+        self.draw_splash(ctx, dt);
 
         let push_connected = match &self.push {
             PushBackend::Stub(s) => s.is_connected(),
@@ -2498,28 +2540,112 @@ impl eframe::App for NeonSignalApp {
     }
 }
 
-fn load_brand_logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
-    let candidates = [
-        std::path::PathBuf::from("assets/brand/nsr-icon-64.png"),
-        std::path::PathBuf::from("assets/brand/nsr-icon-128.png"),
+fn brand_logo_candidates() -> Vec<std::path::PathBuf> {
+    let mut paths = vec![
+        // Full art first — hot bar + splash look best with the synthwave master.
         std::path::PathBuf::from("assets/brand/nsr-logo-synthwave.png"),
+        std::path::PathBuf::from("assets/brand/nsr-logo-1024.png"),
+        std::path::PathBuf::from("assets/brand/nsr-icon-512.png"),
         std::path::PathBuf::from("assets/brand/nsr-icon-256.png"),
+        std::path::PathBuf::from("assets/brand/nsr-icon-128.png"),
     ];
-    // Packaged app: Resources/assets/brand next to the executable.
-    let mut paths = candidates.to_vec();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(macos) = exe.parent() {
-            // .../App.app/Contents/MacOS/nsr-app → Resources/assets/brand
             if let Some(contents) = macos.parent() {
-                paths.push(contents.join("Resources/assets/brand/nsr-logo-synthwave.png"));
+                let brand = contents.join("Resources/assets/brand");
+                for name in [
+                    "nsr-logo-synthwave.png",
+                    "nsr-logo-1024.png",
+                    "nsr-icon-512.png",
+                    "nsr-icon-256.png",
+                ] {
+                    paths.push(brand.join(name));
+                }
             }
             paths.push(macos.join("assets/brand/nsr-logo-synthwave.png"));
         }
     }
     if let Ok(dir) = std::env::var("NSR_ASSETS_DIR") {
-        paths.push(std::path::PathBuf::from(dir).join("brand/nsr-logo-synthwave.png"));
+        let brand = std::path::PathBuf::from(dir).join("brand");
+        paths.push(brand.join("nsr-logo-synthwave.png"));
+        paths.push(brand.join("nsr-icon-256.png"));
     }
-    for path in paths {
+    paths
+}
+
+impl NeonSignalApp {
+    fn draw_splash(&mut self, ctx: &egui::Context, dt: f32) {
+        let Some(left) = self.splash_secs_left else {
+            return;
+        };
+        let next = left - dt;
+        if next <= 0.0 {
+            self.splash_secs_left = None;
+            return;
+        }
+        self.splash_secs_left = Some(next);
+        ctx.request_repaint();
+
+        let total = 2.0_f32;
+        let t = (next / total).clamp(0.0, 1.0);
+        // Fade in first 20%, hold, fade out last 35%.
+        let alpha = if t > 0.8 {
+            ((1.0 - t) / 0.2).clamp(0.0, 1.0)
+        } else if t < 0.35 {
+            (t / 0.35).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+
+        egui::Area::new(egui::Id::new("nsr_splash"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2(0.0, 0.0))
+            .interactable(false)
+            .show(ctx, |ui| {
+                let screen = ctx.screen_rect();
+                ui.set_min_size(screen.size());
+                let painter = ui.painter();
+                let bg = egui::Color32::from_rgba_unmultiplied(7, 1, 15, (245.0 * alpha) as u8);
+                painter.rect_filled(screen, 0.0, bg);
+
+                // Soft neon wash
+                let glow = egui::Color32::from_rgba_unmultiplied(185, 103, 255, (40.0 * alpha) as u8);
+                painter.circle_filled(screen.center(), screen.height() * 0.28, glow);
+
+                let logo_side = (screen.height() * 0.42).clamp(180.0, 360.0);
+                let logo_rect = egui::Rect::from_center_size(
+                    screen.center() - egui::vec2(0.0, 24.0),
+                    egui::vec2(logo_side, logo_side),
+                );
+                if let Some(tex) = &self.brand_logo {
+                    let tint = egui::Color32::from_rgba_unmultiplied(255, 255, 255, (255.0 * alpha) as u8);
+                    egui::Image::new(tex)
+                        .fit_to_exact_size(logo_rect.size())
+                        .tint(tint)
+                        .paint_at(ui, logo_rect);
+                }
+
+                let title_alpha = (alpha * 255.0) as u8;
+                painter.text(
+                    screen.center() + egui::vec2(0.0, logo_side * 0.58),
+                    egui::Align2::CENTER_CENTER,
+                    "NEON SIGNAL RECORDS",
+                    egui::FontId::proportional(22.0),
+                    egui::Color32::from_rgba_unmultiplied(244, 236, 255, title_alpha),
+                );
+                painter.text(
+                    screen.center() + egui::vec2(0.0, logo_side * 0.58 + 26.0),
+                    egui::Align2::CENTER_CENTER,
+                    format!("v{}", env!("CARGO_PKG_VERSION")),
+                    egui::FontId::proportional(13.0),
+                    egui::Color32::from_rgba_unmultiplied(45, 226, 230, title_alpha),
+                );
+            });
+    }
+}
+
+fn load_brand_logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    for path in brand_logo_candidates() {
         let Ok(bytes) = std::fs::read(&path) else { continue };
         let Ok(img) = image::load_from_memory(&bytes) else { continue };
         let rgba = img.to_rgba8();
