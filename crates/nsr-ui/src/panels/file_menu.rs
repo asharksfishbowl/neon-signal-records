@@ -1,0 +1,130 @@
+//! File menu — New / Open / Save / Save As for `.nsrproj` sessions.
+
+use egui::{RichText, Ui};
+use std::path::{Path, PathBuf};
+
+use crate::theme::NEON_CYAN;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FileAction {
+    #[default]
+    None,
+    New,
+    Open,
+    Save,
+    SaveAs,
+}
+
+/// Draw a macOS-style File menu. Returns the chosen action.
+pub fn draw_file_menu(ui: &mut Ui, project_path: Option<&Path>, dirty: bool) -> FileAction {
+    let mut action = FileAction::None;
+    ui.menu_button(RichText::new("File").strong().color(NEON_CYAN), |ui| {
+        ui.set_min_width(180.0);
+        if ui
+            .add(egui::Button::new("New Project").shortcut_text(shortcut_label("N")))
+            .clicked()
+        {
+            action = FileAction::New;
+            ui.close_menu();
+        }
+        if ui
+            .add(egui::Button::new("Open…").shortcut_text(shortcut_label("O")))
+            .clicked()
+        {
+            action = FileAction::Open;
+            ui.close_menu();
+        }
+        ui.separator();
+        let save_label = if project_path.is_some() {
+            "Save"
+        } else {
+            "Save…"
+        };
+        if ui
+            .add(egui::Button::new(save_label).shortcut_text(shortcut_label("S")))
+            .clicked()
+        {
+            action = FileAction::Save;
+            ui.close_menu();
+        }
+        if ui
+            .add(egui::Button::new("Save As…").shortcut_text(shortcut_label_shift("S")))
+            .clicked()
+        {
+            action = FileAction::SaveAs;
+            ui.close_menu();
+        }
+        if let Some(path) = project_path {
+            ui.separator();
+            ui.label(
+                RichText::new(format!(
+                    "{}{}",
+                    if dirty { "• " } else { "" },
+                    path.file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("project")
+                ))
+                .small()
+                .weak(),
+            );
+        }
+    });
+    action
+}
+
+fn shortcut_label(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("⌘{key}")
+    } else {
+        format!("Ctrl+{key}")
+    }
+}
+
+fn shortcut_label_shift(key: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("⇧⌘{key}")
+    } else {
+        format!("Ctrl+Shift+{key}")
+    }
+}
+
+/// Native open dialog for `.nsrproj` / `.json` project files.
+pub fn pick_open_path() -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Open Neon Signal Project")
+        .add_filter("Neon Signal Project", &["nsrproj", "json"])
+        .pick_file()
+}
+
+/// Native save dialog. Suggests `Untitled.nsrproj` or the current file name.
+pub fn pick_save_path(suggested: Option<&Path>) -> Option<PathBuf> {
+    let mut dlg = rfd::FileDialog::new()
+        .set_title("Save Neon Signal Project")
+        .add_filter("Neon Signal Project", &["nsrproj"]);
+    if let Some(path) = suggested {
+        if let Some(name) = path.file_name() {
+            dlg = dlg.set_file_name(name.to_string_lossy());
+        }
+        if let Some(parent) = path.parent() {
+            dlg = dlg.set_directory(parent);
+        }
+    } else {
+        dlg = dlg.set_file_name("Untitled.nsrproj");
+    }
+    let mut path = dlg.save_file()?;
+    if path.extension().is_none() {
+        path.set_extension("nsrproj");
+    }
+    Some(path)
+}
+
+/// Ask before discarding unsaved work. Returns true if it's OK to proceed.
+pub fn confirm_discard_unsaved() -> bool {
+    rfd::MessageDialog::new()
+        .set_title("Unsaved changes")
+        .set_description("This project has unsaved changes. Discard them?")
+        .set_buttons(rfd::MessageButtons::OkCancel)
+        .set_level(rfd::MessageLevel::Warning)
+        .show()
+        == rfd::MessageDialogResult::Ok
+}

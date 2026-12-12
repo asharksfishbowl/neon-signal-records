@@ -54,10 +54,13 @@ import {
   addTrack,
   arrangementLengthBars,
   createDemoProject,
+  createEmptyProject,
   exportProjectJson,
   importProjectJson,
   instrumentOptionsHtml,
+  loadProjectLocal,
   regionAtBar,
+  saveProjectLocal,
   type Clip,
   type FollowAction,
   type InstrumentKind,
@@ -65,7 +68,8 @@ import {
 } from "./project";
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
-let project: Project = createDemoProject();
+let project: Project = loadProjectLocal() ?? createDemoProject();
+let projectDirty = false;
 const engine = new MobileEngine(project);
 
 type TabId =
@@ -93,6 +97,24 @@ let pianoGuidePin: number | null = null;
 let pianoRecord = true;
 let pianoHeld: number | null = null;
 let settingsQuantize = project.launchQuantize;
+
+function markDirty() {
+  projectDirty = true;
+}
+
+function persistProject(download: boolean) {
+  saveProjectLocal(project);
+  if (download) {
+    const blob = new Blob([exportProjectJson(project)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${project.name.replace(/\s+/g, "-").toLowerCase() || "untitled"}.nsr.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+  projectDirty = false;
+}
 
 const TAB_LABEL: Record<TabId, string> = {
   session: "Session",
@@ -154,8 +176,11 @@ function render() {
   root.innerHTML = `
     <header class="topbar">
       <div class="topbar-brand">
-        <p class="kicker">Mobile DAW · v0.3.10 · ${TAB_LABEL[tab]}</p>
-        <h1>Neon Signal Records</h1>
+        <img class="brand-logo" src="/brand/nsr-logo.png" alt="" width="40" height="40" />
+        <div class="topbar-titles">
+          <p class="kicker">Mobile DAW · v0.3.11 · ${TAB_LABEL[tab]}</p>
+          <h1>Neon Signal Records</h1>
+        </div>
       </div>
       <button type="button" class="menu-toggle ${menuOpen ? "is-open" : ""}" data-act="menu-toggle" aria-label="${menuOpen ? "Close menu" : "Open menu"}" aria-expanded="${menuOpen}">
         <span></span><span></span><span></span>
@@ -173,12 +198,17 @@ function render() {
       </div>
       ${renderDrawerNav()}
       <div class="drawer-section project-actions">
+        <h2>File</h2>
+        <button type="button" class="btn btn-ghost" data-act="file-new">New</button>
+        <button type="button" class="btn btn-ghost" data-act="file-open">Open…</button>
+        <button type="button" class="btn btn-primary" data-act="file-save">Save</button>
+        <button type="button" class="btn btn-ghost" data-act="file-save-as">Save As…</button>
+      </div>
+      <div class="drawer-section project-actions">
         <h2>Project</h2>
         <button type="button" class="btn btn-ghost" data-act="add-track">Add track</button>
         <button type="button" class="btn btn-ghost" data-act="add-scene">Add scene</button>
         <button type="button" class="btn btn-ghost" data-act="bounce">Bounce WAV</button>
-        <button type="button" class="btn btn-ghost" data-act="export-json">Export JSON</button>
-        <button type="button" class="btn btn-ghost" data-act="import-json">Import JSON</button>
         <button type="button" class="btn btn-ghost" data-act="reset-demo">Reset demo</button>
       </div>
       <p class="drawer-note">Session, Arrangement, Generate (desktop motifs / voice-led harmony / bass idioms), Piano, Push, Devices, Levels, Settings — FluidR3 packaged; Web MIDI for controllers.</p>
@@ -208,7 +238,7 @@ function render() {
       ${tab === "levels" ? renderLevels() : ""}
       ${tab === "settings" ? renderSettings() : ""}
     </main>
-    <input type="file" accept="application/json,.json" data-act="import-file" hidden />
+    <input type="file" accept="application/json,.json,.nsrproj,.nsr.json" data-act="import-file" hidden />
   `;
   bind();
 }
@@ -765,7 +795,7 @@ function renderSettings(): string {
       </div>
       <div class="about-box">
         <p class="kicker">About</p>
-        <p>Neon Signal Records mobile v0.3.10 — Generate uses desktop grooves (clave/house/boom-bap…), motif melodies, voice-led harmony, bass idioms, FluidSynth-timed FluidR3, Web MIDI, Session, Arrangement, Piano, Push, Devices, Levels.</p>
+        <p>Neon Signal Records mobile v0.3.11 — Generate uses desktop grooves (clave/house/boom-bap…), motif melodies, voice-led harmony, bass idioms, FluidSynth-timed FluidR3, Web MIDI, Session, Arrangement, Piano, Push, Devices, Levels.</p>
         <p class="kicker">Desktop-only still: Push midir LED feedback / MCU surfaces beyond Web MIDI note+CC.</p>
       </div>
     </div>
@@ -946,6 +976,7 @@ function bind() {
       engine.setProject(project);
       closeMenu();
       tab = "session";
+      markDirty();
       setStatus("Track added.");
       render();
     });
@@ -957,6 +988,7 @@ function bind() {
       engine.setProject(project);
       closeMenu();
       tab = "session";
+      markDirty();
       setStatus("Scene added.");
       render();
     });
@@ -968,6 +1000,8 @@ function bind() {
       project = createDemoProject();
       engine.setProject(project);
       selected = { track: 0, scene: 0 };
+      projectDirty = false;
+      saveProjectLocal(project);
       closeMenu();
       tab = "session";
       setStatus("Demo restored.");
@@ -975,25 +1009,47 @@ function bind() {
     });
   });
 
-  root.querySelectorAll<HTMLElement>('[data-act="export-json"]').forEach((el) => {
+  root.querySelectorAll<HTMLElement>('[data-act="file-new"]').forEach((el) => {
     el.addEventListener("click", async () => {
       await tap();
-      const blob = new Blob([exportProjectJson(project)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${project.name.replace(/\s+/g, "-").toLowerCase()}.nsr.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      if (projectDirty && !confirm("Discard unsaved changes?")) return;
+      engine.stop();
+      project = createEmptyProject();
+      engine.setProject(project);
+      selected = { track: 0, scene: 0 };
+      projectDirty = false;
+      saveProjectLocal(project);
       closeMenu();
-      setStatus("Project JSON exported.");
+      tab = "session";
+      setStatus("New project.");
       render();
     });
   });
-  root.querySelectorAll<HTMLElement>('[data-act="import-json"]').forEach((el) => {
+  root.querySelectorAll<HTMLElement>('[data-act="file-open"]').forEach((el) => {
     el.addEventListener("click", async () => {
       await tap();
+      if (projectDirty && !confirm("Discard unsaved changes?")) return;
       root.querySelector<HTMLInputElement>('[data-act="import-file"]')?.click();
+    });
+  });
+  root.querySelectorAll<HTMLElement>('[data-act="file-save"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      persistProject(false);
+      closeMenu();
+      setStatus(`Saved “${project.name}” on this device.`);
+      render();
+    });
+  });
+  root.querySelectorAll<HTMLElement>('[data-act="file-save-as"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      const name = prompt("Project name", project.name);
+      if (name && name.trim()) project.name = name.trim();
+      persistProject(true);
+      closeMenu();
+      setStatus(`Saved “${project.name}”.`);
+      render();
     });
   });
   root.querySelector<HTMLInputElement>('[data-act="import-file"]')?.addEventListener("change", async (ev) => {
@@ -1002,15 +1058,21 @@ function bind() {
     try {
       const text = await file.text();
       project = importProjectJson(text);
+      if (!project.name || project.name === "Untitled") {
+        project.name = file.name.replace(/\.(nsr\.)?json$/i, "").replace(/\.nsrproj$/i, "") || "Untitled";
+      }
       engine.setProject(project);
       selected = { track: 0, scene: 0 };
+      projectDirty = false;
+      saveProjectLocal(project);
       closeMenu();
-      setStatus(`Imported ${project.name}`);
+      setStatus(`Opened ${project.name}`);
       render();
     } catch (e) {
-      setStatus(e instanceof Error ? e.message : "Import failed", true);
+      setStatus(e instanceof Error ? e.message : "Open failed", true);
       render();
     }
+    (ev.target as HTMLInputElement).value = "";
   });
 
   root.querySelectorAll<HTMLElement>("[data-step]").forEach((el) => {

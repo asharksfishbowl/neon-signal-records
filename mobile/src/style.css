@@ -85,6 +85,22 @@ body {
 .topbar-brand {
   min-width: 0;
   flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.brand-logo {
+  flex-shrink: 0;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 0.35rem;
+  object-fit: cover;
+  box-shadow: 0 0 16px rgba(255, 43, 214, 0.35);
+}
+
+.topbar-titles {
+  min-width: 0;
 }
 
 .topbar h1 {

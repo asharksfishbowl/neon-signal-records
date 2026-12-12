@@ -8,7 +8,7 @@ pub use catalog::{
     catalog, db_to_lin, default_params, lin_to_db, plugin_info, ParamSpec, ParamUnit, PluginInfo,
 };
 pub use dsp::{
-    Compressor, DspPlugin, EqThree, GainPlugin, Limiter, SimpleChorus, SimpleDelay, SimpleReverb,
-    SoftClip, SvFilter,
+    Arpeggiator, Compressor, DspPlugin, EqThree, Flanger, GainPlugin, Limiter, MidiFxEvent, Phaser,
+    SimpleChorus, SimpleDelay, SimpleReverb, SoftClip, SvFilter, Tremolo,
 };
 pub use host::{PluginHost, PluginHostError, GeneratedPlugin};

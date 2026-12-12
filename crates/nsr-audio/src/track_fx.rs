@@ -1,6 +1,6 @@
 //! Per-track device-rack FX chains running on the audio thread.
 
-use nsr_plugins::PluginHost;
+use nsr_plugins::{MidiFxEvent, PluginHost};
 
 /// Snapshot of one plugin slot for syncing UI → audio.
 #[derive(Debug, Clone)]
@@ -75,6 +75,57 @@ impl TrackFxRack {
             .collect()
     }
 
+
+    pub fn has_midi_fx(&self) -> bool {
+        (0..self.host.len()).any(|i| {
+            !self.bypassed.get(i).copied().unwrap_or(false)
+                && self.host.get(i).map(|p| p.is_midi_fx()).unwrap_or(false)
+        })
+    }
+
+    pub fn midi_note_on(&mut self, note: u8, velocity: f32) {
+        for i in 0..self.host.len() {
+            if self.bypassed.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            if let Some(p) = self.host.get_mut(i) {
+                if p.is_midi_fx() {
+                    p.midi_note_on(note, velocity);
+                }
+            }
+        }
+    }
+
+    pub fn midi_note_off(&mut self, note: u8) {
+        for i in 0..self.host.len() {
+            if self.bypassed.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            if let Some(p) = self.host.get_mut(i) {
+                if p.is_midi_fx() {
+                    p.midi_note_off(note);
+                }
+            }
+        }
+    }
+
+    pub fn midi_tick(&mut self, beat: f64, tempo_bpm: f32) -> MidiFxEvent {
+        for i in 0..self.host.len() {
+            if self.bypassed.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            if let Some(p) = self.host.get_mut(i) {
+                if p.is_midi_fx() {
+                    let ev = p.midi_tick(beat, tempo_bpm);
+                    if ev != MidiFxEvent::None {
+                        return ev;
+                    }
+                }
+            }
+        }
+        MidiFxEvent::None
+    }
+
     /// Process a mono frame (single sample) through the rack.
     pub fn process_sample(&mut self, sample: f32) -> f32 {
         if self.host.is_empty() {
@@ -125,6 +176,31 @@ impl TrackFxBank {
 
     pub fn meters(&self, track: usize) -> Vec<f32> {
         self.racks.get(track).map(|r| r.meters()).unwrap_or_default()
+    }
+
+
+    pub fn has_midi_fx(&self, track: usize) -> bool {
+        self.racks.get(track).map(|r| r.has_midi_fx()).unwrap_or(false)
+    }
+
+    pub fn midi_note_on(&mut self, track: usize, note: u8, velocity: f32) {
+        self.ensure_tracks(track + 1);
+        if let Some(r) = self.racks.get_mut(track) {
+            r.midi_note_on(note, velocity);
+        }
+    }
+
+    pub fn midi_note_off(&mut self, track: usize, note: u8) {
+        if let Some(r) = self.racks.get_mut(track) {
+            r.midi_note_off(note);
+        }
+    }
+
+    pub fn midi_tick(&mut self, track: usize, beat: f64, tempo_bpm: f32) -> MidiFxEvent {
+        self.racks
+            .get_mut(track)
+            .map(|r| r.midi_tick(beat, tempo_bpm))
+            .unwrap_or(MidiFxEvent::None)
     }
 
     pub fn process_tracks(&mut self, samples: &mut [f32]) {

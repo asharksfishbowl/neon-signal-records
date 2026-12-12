@@ -14,3 +14,5 @@ nsr-collab = { workspace = true }
 eframe = { workspace = true }
 egui = { workspace = true }
 log = { workspace = true }
+rfd = { workspace = true }
+image = { workspace = true }

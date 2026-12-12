@@ -20,3 +20,5 @@ nsr-audio = { workspace = true }
 eframe = { workspace = true }
 env_logger = { workspace = true }
 log = { workspace = true }
+image = { workspace = true }
+

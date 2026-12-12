@@ -54,10 +54,15 @@ mkdir -p "$MACOS_DIR" "$RESOURCES/assets/soundfonts" "$RESOURCES/assets/samples"
 cp "$BIN" "$MACOS_DIR/nsr-app"
 chmod +x "$MACOS_DIR/nsr-app"
 cp "$ROOT/packaging/macos/Info.plist" "$CONTENTS/Info.plist"
+if [[ -f "$ROOT/packaging/macos/AppIcon.icns" ]]; then
+  cp "$ROOT/packaging/macos/AppIcon.icns" "$RESOURCES/AppIcon.icns"
+fi
 
 # Bundle assets next to the executable's Resources tree.
 cp "$SF2_SRC" "$RESOURCES/assets/soundfonts/$SF2_NAME"
 cp -R "$ROOT/assets/samples/bass" "$RESOURCES/assets/samples/bass"
+mkdir -p "$RESOURCES/assets/brand"
+cp "$ROOT/assets/brand/nsr-logo-synthwave.png" "$RESOURCES/assets/brand/" 2>/dev/null || true
 cp "$ROOT/packaging/licenses/FluidR3-MIT.txt" "$RESOURCES/licenses/"
 cp "$ROOT/packaging/licenses/FreePats-Bass-CC0.txt" "$RESOURCES/licenses/"
 cp "$ROOT/packaging/licenses/oxisynth-LGPL-2.1.txt" "$RESOURCES/licenses/"

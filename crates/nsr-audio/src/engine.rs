@@ -1,5 +1,6 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use nsr_core::InstrumentKind;
+use nsr_plugins::MidiFxEvent;
 use parking_lot::Mutex;
 use std::sync::Arc;
 use thiserror::Error;
@@ -51,6 +52,8 @@ pub struct EngineShared {
     pub send_matrix: Vec<Vec<(usize, f32)>>,
     /// Return track indices (FX after sends).
     pub return_indices: Vec<usize>,
+    /// Instrument context for MIDI FX (arpeggiator) output per track.
+    pub midi_voice: Vec<Option<(InstrumentKind, f32)>>,
 }
 
 impl EngineShared {
@@ -71,6 +74,7 @@ impl EngineShared {
             audio_clips: AudioClipPlayer::new(),
             send_matrix: vec![Vec::new(); tracks],
             return_indices: Vec::new(),
+            midi_voice: vec![None; tracks],
         }
     }
 }
@@ -499,40 +503,13 @@ impl AudioEngine {
         gain: f32,
     ) {
         let mut s = self.shared.lock();
-        s.live.ensure_tracks(track + 1);
-        s.mixer.ensure_channels(track + 1);
-        if s.track_scratch.len() <= track {
-            s.track_scratch.resize(track + 1, 0.0);
-        }
-        // Real electric-bass samples (not FluidR3 GM).
-        if matches!(kind, InstrumentKind::ElectricBass) && s.sampled_bass.is_ready() {
-            let vel = (velocity * gain.max(0.4)).clamp(0.2, 1.0);
-            s.sampled_bass.note_on(
-                track,
-                note,
-                vel,
-                BassArticulation::from_sf_program(kind.default_sf_program()),
-            );
+        ensure_midi_voice(&mut s, track + 1);
+        if s.track_fx.has_midi_fx(track) {
+            s.midi_voice[track] = Some((kind, gain));
+            s.track_fx.midi_note_on(track, note, velocity);
             return;
         }
-        // Sampled FluidR3 melodic / drums — faders control level via CC7.
-        if s.sampled_piano.is_ready() {
-            let vel = (velocity * gain.max(0.35) * 1.2).clamp(0.18, 1.0);
-            if matches!(kind, InstrumentKind::DrumKit) {
-                s.sampled_piano.note_on_drum(track, note, vel);
-                return;
-            }
-            if kind.uses_sf_melodic() {
-                let prog = if matches!(kind, InstrumentKind::GrandPiano) {
-                    0
-                } else {
-                    kind.default_sf_program()
-                };
-                s.sampled_piano.note_on_melodic(track, prog, note, vel);
-                return;
-            }
-        }
-        s.live.note_on(track, note, velocity, kind, gain);
+        play_engine_note(&mut s, track, note, velocity, kind, gain);
     }
 
     /// Live electric bass with explicit GM program → finger/pick articulation.
@@ -663,12 +640,10 @@ impl AudioEngine {
 
     pub fn live_note_off(&self, track: usize, note: u8) {
         let mut s = self.shared.lock();
-        if s.sampled_piano.is_ready() {
-            s.sampled_piano.note_off_melodic(track, note);
-            s.sampled_piano.note_off_drum(note);
+        if s.track_fx.has_midi_fx(track) {
+            s.track_fx.midi_note_off(track, note);
         }
-        s.sampled_bass.note_off(track, note);
-        s.live.note_off(track, note);
+        release_engine_note(&mut s, track, note);
     }
 
     pub fn live_all_notes_off(&self) {
@@ -903,6 +878,64 @@ fn hydrate_sampled_piano(shared: &Arc<Mutex<EngineShared>>, sample_rate: f32) {
     shared.lock().sampled_bass = bass;
 }
 
+
+fn ensure_midi_voice(s: &mut EngineShared, tracks: usize) {
+    if s.midi_voice.len() < tracks {
+        s.midi_voice.resize(tracks, None);
+    }
+}
+
+fn play_engine_note(
+    s: &mut EngineShared,
+    track: usize,
+    note: u8,
+    velocity: f32,
+    kind: InstrumentKind,
+    gain: f32,
+) {
+    s.live.ensure_tracks(track + 1);
+    s.mixer.ensure_channels(track + 1);
+    if s.track_scratch.len() <= track {
+        s.track_scratch.resize(track + 1, 0.0);
+    }
+    if matches!(kind, InstrumentKind::ElectricBass) && s.sampled_bass.is_ready() {
+        let vel = (velocity * gain.max(0.4)).clamp(0.2, 1.0);
+        s.sampled_bass.note_on(
+            track,
+            note,
+            vel,
+            BassArticulation::from_sf_program(kind.default_sf_program()),
+        );
+        return;
+    }
+    if s.sampled_piano.is_ready() {
+        let vel = (velocity * gain.max(0.35) * 1.2).clamp(0.18, 1.0);
+        if matches!(kind, InstrumentKind::DrumKit) {
+            s.sampled_piano.note_on_drum(track, note, vel);
+            return;
+        }
+        if kind.uses_sf_melodic() {
+            let prog = if matches!(kind, InstrumentKind::GrandPiano) {
+                0
+            } else {
+                kind.default_sf_program()
+            };
+            s.sampled_piano.note_on_melodic(track, prog, note, vel);
+            return;
+        }
+    }
+    s.live.note_on(track, note, velocity, kind, gain);
+}
+
+fn release_engine_note(s: &mut EngineShared, track: usize, note: u8) {
+    if s.sampled_piano.is_ready() {
+        s.sampled_piano.note_off_melodic(track, note);
+        s.sampled_piano.note_off_drum(note);
+    }
+    s.sampled_bass.note_off(track, note);
+    s.live.note_off(track, note);
+}
+
 fn build_stream<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
@@ -942,11 +975,56 @@ where
                         send_matrix,
                         return_indices,
                         clock,
+                        midi_voice,
                         ..
                     } = &mut *state;
 
                     let tempo = clock.tempo_bpm;
                     let sr = clock.sample_rate;
+
+                    // MIDI FX (arpeggiator) clock → live/sampled voices.
+                    let n_fx = track_fx.racks.len().max(midi_voice.len());
+                    for t in 0..n_fx {
+                        let ev = track_fx.midi_tick(t, beat, tempo);
+                        if let Some((kind, gain)) = midi_voice.get(t).copied().flatten() {
+                            match ev {
+                                MidiFxEvent::NoteOn { note, velocity } => {
+                                    // Release previous engine note handled by gate offs.
+                                    if matches!(kind, InstrumentKind::ElectricBass) && sampled_bass.is_ready() {
+                                        let vel = (velocity * gain.max(0.4)).clamp(0.2, 1.0);
+                                        sampled_bass.note_on(
+                                            t,
+                                            note,
+                                            vel,
+                                            BassArticulation::from_sf_program(kind.default_sf_program()),
+                                        );
+                                    } else if sampled_piano.is_ready() && kind.uses_sf_melodic() {
+                                        let vel = (velocity * gain.max(0.35) * 1.2).clamp(0.18, 1.0);
+                                        let prog = if matches!(kind, InstrumentKind::GrandPiano) {
+                                            0
+                                        } else {
+                                            kind.default_sf_program()
+                                        };
+                                        sampled_piano.note_on_melodic(t, prog, note, vel);
+                                    } else if sampled_piano.is_ready() && matches!(kind, InstrumentKind::DrumKit) {
+                                        let vel = (velocity * gain.max(0.35) * 1.2).clamp(0.18, 1.0);
+                                        sampled_piano.note_on_drum(t, note, vel);
+                                    } else {
+                                        live.note_on(t, note, velocity, kind, gain);
+                                    }
+                                }
+                                MidiFxEvent::NoteOff { note } => {
+                                    if sampled_piano.is_ready() {
+                                        sampled_piano.note_off_melodic(t, note);
+                                        sampled_piano.note_off_drum(note);
+                                    }
+                                    sampled_bass.note_off(t, note);
+                                    live.note_off(t, note);
+                                }
+                                MidiFxEvent::None => {}
+                            }
+                        }
+                    }
 
                     sequencer.process_tracks(beat, &mut scratch, sampled_piano, sampled_bass);
                     live.mix_into(&mut scratch);

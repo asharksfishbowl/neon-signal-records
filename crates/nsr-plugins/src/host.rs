@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::{
-    catalog, Compressor, DspPlugin, EqThree, GainPlugin, Limiter, SimpleChorus, SimpleDelay,
-    SimpleReverb, SoftClip, SvFilter,
+    catalog, Arpeggiator, Compressor, DspPlugin, EqThree, Flanger, GainPlugin, Limiter, Phaser,
+    SimpleChorus, SimpleDelay, SimpleReverb, SoftClip, SvFilter, Tremolo,
 };
 
 #[derive(Debug, Error)]
@@ -88,6 +88,10 @@ impl PluginHost {
             "NSR Limiter" => Box::new(Limiter::new(sample_rate)),
             "NSR EQ Three" => Box::new(EqThree::new(sample_rate)),
             "NSR Filter" => Box::new(SvFilter::new(sample_rate)),
+            "NSR Arpeggiator" => Box::new(Arpeggiator::new()),
+            "NSR Phaser" => Box::new(Phaser::new(sample_rate)),
+            "NSR Flanger" => Box::new(Flanger::new(sample_rate)),
+            "NSR Tremolo" => Box::new(Tremolo::new(sample_rate)),
             other => return Err(PluginHostError::Unknown(other.into())),
         })
     }

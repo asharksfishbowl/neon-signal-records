@@ -15,11 +15,11 @@ use nsr_midi::{
 
 use crate::panels::{
     apply_generate, apply_generate_band, apply_generate_song, auto_role_for_track, clamp_piano_low, clip_step_at,
-    collapsible_panel_header, draw_arrangement_view, draw_device_rack, draw_generate_window,
+    collapsible_panel_header, draw_arrangement_view, draw_device_rack, draw_file_menu, draw_generate_window,
     draw_levels, draw_midi_editor, draw_note_guide, draw_piano_overlay, draw_session_view,
     draw_settings, draw_transport, draw_view_switcher, draw_virtual_push, ensure_note_visible,
     glow_from_clip_notes, next_from_clip_notes, icon_button, PianoGuide, note_glow_off, note_glow_on, pad_glow_on, tick_note_glow,
-    tick_pad_glow, AppView, ArrangementAction, GenerateAction, GenerateState, IconKind,
+    tick_pad_glow, AppView, ArrangementAction, FileAction, GenerateAction, GenerateState, IconKind,
     MidiPortAction, SessionAction, SessionLaunch, SettingsState, SettingsView, TransportAction,
     PIANO_DEFAULT_LOW,
 };
@@ -149,11 +149,20 @@ pub struct NeonSignalApp {
     settings: SettingsState,
     new_track_name: String,
     status_message: String,
+    /// Path of the open `.nsrproj`, if saved.
+    project_path: Option<std::path::PathBuf>,
+    /// True when the session differs from the last save / open / new.
+    project_dirty: bool,
+    /// Synthwave NSR logo (optional — missing file is fine).
+    brand_logo: Option<egui::TextureHandle>,
+    pending_window_title: Option<String>,
 }
+
 
 impl NeonSignalApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         cc.egui_ctx.set_visuals(neon_visuals());
+        let brand_logo = load_brand_logo(&cc.egui_ctx);
 
         let project = Project::blank();
         let tracks = project.tracks.len();
@@ -248,6 +257,10 @@ impl NeonSignalApp {
             settings: SettingsState::default(),
             new_track_name: String::new(),
             status_message,
+            project_path: None,
+            project_dirty: false,
+            brand_logo,
+            pending_window_title: None,
         }
     }
 
@@ -349,6 +362,10 @@ impl NeonSignalApp {
         let mut ons = Vec::new();
         let mut offs = Vec::new();
         ctx.input(|input| {
+            // Leave N/O/S free for File shortcuts.
+            if input.modifiers.command || input.modifiers.ctrl {
+                return;
+            }
             for &(key, offset) in map {
                 let note = base.saturating_add(offset).min(127);
                 if input.key_pressed(key) {
@@ -1724,6 +1741,7 @@ impl NeonSignalApp {
             match apply_generate_song(&mut self.project, &mut self.generate, surprise) {
                 Ok(msg) => {
                     self.stop_and_play_after_generate(true);
+                    self.mark_dirty();
                     self.status_message = format!("{msg} — playing");
                 }
                 Err(e) => self.status_message = format!("Random song failed: {e}"),
@@ -1732,6 +1750,7 @@ impl NeonSignalApp {
             match apply_generate_band(&mut self.project, &self.generate) {
                 Ok(msg) => {
                     self.stop_and_play_after_generate(false);
+                    self.mark_dirty();
                     self.status_message = format!("{msg} — playing");
                 }
                 Err(e) => self.status_message = format!("Generate band failed: {e}"),
@@ -1740,6 +1759,7 @@ impl NeonSignalApp {
             match apply_generate(&mut self.project, self.selected_track, &self.generate) {
                 Ok(msg) => {
                     self.stop_and_play_after_generate(false);
+                    self.mark_dirty();
                     self.status_message = format!("{msg} — playing");
                 }
                 Err(e) => self.status_message = format!("Generate failed: {e}"),
@@ -1782,6 +1802,166 @@ impl NeonSignalApp {
             format!("Added return “{name}” — stub for send FX (route from Device Rack later)");
     }
 
+
+    fn mark_dirty(&mut self) {
+        if !self.project_dirty {
+            self.project_dirty = true;
+            self.refresh_window_title();
+        } else {
+            self.project_dirty = true;
+        }
+    }
+
+    fn apply_file_action(&mut self, action: FileAction) {
+        match action {
+            FileAction::None => {}
+            FileAction::New => self.file_new(),
+            FileAction::Open => self.file_open(),
+            FileAction::Save => self.file_save(false),
+            FileAction::SaveAs => self.file_save(true),
+        }
+    }
+
+    fn confirm_discard_if_dirty(&self) -> bool {
+        if !self.project_dirty {
+            return true;
+        }
+        crate::panels::file_menu::confirm_discard_unsaved()
+    }
+
+    fn file_new(&mut self) {
+        if !self.confirm_discard_if_dirty() {
+            return;
+        }
+        self.stop_for_project_swap();
+        self.project = Project::blank();
+        if let Some(t) = self.project.tracks.get_mut(0) {
+            t.armed = true;
+        }
+        self.reset_ui_after_project_load();
+        self.project_path = None;
+        self.project_dirty = false;
+        self.status_message = "New project".into();
+        self.refresh_window_title();
+    }
+
+    fn file_open(&mut self) {
+        if !self.confirm_discard_if_dirty() {
+            return;
+        }
+        let Some(path) = crate::panels::file_menu::pick_open_path() else {
+            return;
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(json) => match Project::from_json(&json) {
+                Ok(project) => {
+                    self.stop_for_project_swap();
+                    self.project = project;
+                    self.reset_ui_after_project_load();
+                    self.project_path = Some(path.clone());
+                    self.project_dirty = false;
+                    self.status_message = format!("Opened {}", path.display());
+                    self.refresh_window_title();
+                }
+                Err(e) => self.status_message = format!("Open failed: {e}"),
+            },
+            Err(e) => self.status_message = format!("Open failed: {e}"),
+        }
+    }
+
+    fn file_save(&mut self, save_as: bool) {
+        let path = if save_as || self.project_path.is_none() {
+            match crate::panels::file_menu::pick_save_path(self.project_path.as_deref()) {
+                Some(p) => p,
+                None => return,
+            }
+        } else {
+            self.project_path.clone().unwrap()
+        };
+        // Keep project name in sync with the file stem.
+        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+            if !stem.is_empty() {
+                self.project.name = stem.to_string();
+            }
+        }
+        match self.project.to_json() {
+            Ok(json) => match std::fs::write(&path, json) {
+                Ok(()) => {
+                    self.project_path = Some(path.clone());
+                    self.project_dirty = false;
+                    self.status_message = format!("Saved {}", path.display());
+                    self.refresh_window_title();
+                }
+                Err(e) => self.status_message = format!("Save failed: {e}"),
+            },
+            Err(e) => self.status_message = format!("Save failed: {e}"),
+        }
+    }
+
+    fn stop_for_project_swap(&mut self) {
+        self.finish_midi_clip_record();
+        self.pending_launches.clear();
+        self.project.stop();
+        self.audio.stop_all_clips();
+        self.audio.set_playing(false);
+        self.push.as_device().clear_pads();
+    }
+
+    fn reset_ui_after_project_load(&mut self) {
+        let n = self.project.tracks.len();
+        self.selected_track = 0;
+        self.selected_clip = None;
+        self.selected_region = None;
+        self.selected_instrument = None;
+        self.clip_started_beat = vec![0.0; n];
+        self.region_anchor = vec![None; n];
+        self.last_fx_fingerprint = 0;
+        self.last_auto_vals = Vec::new();
+        self.audio.set_tempo(self.project.tempo_bpm);
+        self.sync_mixer_levels();
+        self.sync_track_fx();
+    }
+
+    fn refresh_window_title(&mut self) {
+        let dirty = if self.project_dirty { " •" } else { "" };
+        let title = match &self.project_path {
+            Some(p) => format!(
+                "Neon Signal Records — {}{}{}",
+                self.project.name,
+                dirty,
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| format!(" ({n})"))
+                    .unwrap_or_default()
+            ),
+            None => format!("Neon Signal Records — {}{dirty}", self.project.name),
+        };
+        self.pending_window_title = Some(title);
+    }
+
+    fn handle_file_shortcuts(&mut self, ctx: &egui::Context) {
+        let mut action = FileAction::None;
+        ctx.input(|input| {
+            let cmd = input.modifiers.command || input.modifiers.ctrl;
+            if !cmd {
+                return;
+            }
+            if input.key_pressed(egui::Key::N) {
+                action = FileAction::New;
+            } else if input.key_pressed(egui::Key::O) {
+                action = FileAction::Open;
+            } else if input.key_pressed(egui::Key::S) {
+                action = if input.modifiers.shift {
+                    FileAction::SaveAs
+                } else {
+                    FileAction::Save
+                };
+            }
+        });
+        self.apply_file_action(action);
+    }
+
+
     fn remove_selected_track(&mut self) {
         let idx = self.selected_track;
         match self.project.remove_track(idx) {
@@ -1815,9 +1995,13 @@ fn midi_note_label(note: u8) -> String {
 
 impl eframe::App for NeonSignalApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(title) = self.pending_window_title.take() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        }
         self.handle_controller_events();
         self.handle_push_events();
         self.handle_computer_keyboard(ctx);
+        self.handle_file_shortcuts(ctx);
         self.sync_mixer_levels();
         self.tick_pending_launches();
         self.tick_follow_actions();
@@ -1861,12 +2045,25 @@ impl eframe::App for NeonSignalApp {
         }
 
         egui::TopBottomPanel::top("transport").show(ctx, |ui| {
-            let action = draw_transport(ui, &mut self.project);
-            self.apply_transport(action);
-            ui.add_space(2.0);
-            if draw_view_switcher(ui, &mut self.view) {
-                self.status_message = format!("View → {}", self.view.label());
-            }
+            ui.horizontal(|ui| {
+                if let Some(tex) = &self.brand_logo {
+                    let side = 28.0;
+                    ui.add(egui::Image::new(tex).fit_to_exact_size(egui::vec2(side, side)));
+                } else {
+                    paint_nsr_monogram(ui, 28.0);
+                }
+                let file_action = draw_file_menu(ui, self.project_path.as_deref(), self.project_dirty);
+                self.apply_file_action(file_action);
+                ui.separator();
+                ui.vertical(|ui| {
+                    let action = draw_transport(ui, &mut self.project);
+                    self.apply_transport(action);
+                    ui.add_space(2.0);
+                    if draw_view_switcher(ui, &mut self.view) {
+                        self.status_message = format!("View → {}", self.view.label());
+                    }
+                });
+            });
         });
 
         // Bottom stack (first = bottommost): status → levels → neon piano
@@ -2298,5 +2495,57 @@ impl eframe::App for NeonSignalApp {
                 }
             }
         });
+    }
+}
+
+fn load_brand_logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let candidates = [
+        std::path::PathBuf::from("assets/brand/nsr-logo-synthwave.png"),
+        std::path::PathBuf::from("assets/brand/nsr-icon-256.png"),
+    ];
+    // Packaged app: Resources/assets/brand next to the executable.
+    let mut paths = candidates.to_vec();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(macos) = exe.parent() {
+            // .../App.app/Contents/MacOS/nsr-app → Resources/assets/brand
+            if let Some(contents) = macos.parent() {
+                paths.push(contents.join("Resources/assets/brand/nsr-logo-synthwave.png"));
+            }
+            paths.push(macos.join("assets/brand/nsr-logo-synthwave.png"));
+        }
+    }
+    if let Ok(dir) = std::env::var("NSR_ASSETS_DIR") {
+        paths.push(std::path::PathBuf::from(dir).join("brand/nsr-logo-synthwave.png"));
+    }
+    for path in paths {
+        let Ok(bytes) = std::fs::read(&path) else { continue };
+        let Ok(img) = image::load_from_memory(&bytes) else { continue };
+        let rgba = img.to_rgba8();
+        let size = [rgba.width() as usize, rgba.height() as usize];
+        let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+        return Some(ctx.load_texture("nsr-brand-logo", color, Default::default()));
+    }
+    None
+}
+
+fn paint_nsr_monogram(ui: &mut egui::Ui, size: f32) {
+    let (rect, _resp) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 6.0, egui::Color32::from_rgb(0x10, 0x08, 0x18));
+    let letters = ["N", "S", "R"];
+    let colors = [
+        egui::Color32::from_rgb(0x00, 0xf0, 0xff),
+        egui::Color32::from_rgb(0xff, 0x2b, 0xd6),
+        egui::Color32::from_rgb(0xb9, 0x67, 0xff),
+    ];
+    for (i, (letter, color)) in letters.iter().zip(colors).enumerate() {
+        let y = rect.top() + size * (0.18 + i as f32 * 0.28);
+        painter.text(
+            egui::pos2(rect.center().x, y),
+            egui::Align2::CENTER_CENTER,
+            *letter,
+            egui::FontId::proportional(size * 0.32),
+            color,
+        );
     }
 }

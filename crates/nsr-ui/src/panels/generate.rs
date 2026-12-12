@@ -199,6 +199,10 @@ pub enum ArpPattern {
     UpDown,
     Alberti,
     Broken,
+    AsPlayed,
+    Converge,
+    Diverge,
+    OctaveLeap,
     RandomWalk,
     Chaos,
     Mix,
@@ -212,19 +216,27 @@ impl ArpPattern {
             Self::UpDown => "Arp up-down",
             Self::Alberti => "Alberti",
             Self::Broken => "Broken chord",
+            Self::AsPlayed => "As played",
+            Self::Converge => "Converge",
+            Self::Diverge => "Diverge",
+            Self::OctaveLeap => "Octave leap",
             Self::RandomWalk => "Random walk",
             Self::Chaos => "Chaos",
             Self::Mix => "Mix (per chord)",
         }
     }
 
-    fn all() -> [Self; 8] {
+    fn all() -> [Self; 12] {
         [
             Self::Up,
             Self::Down,
             Self::UpDown,
             Self::Alberti,
             Self::Broken,
+            Self::AsPlayed,
+            Self::Converge,
+            Self::Diverge,
+            Self::OctaveLeap,
             Self::RandomWalk,
             Self::Chaos,
             Self::Mix,
@@ -1066,6 +1078,10 @@ fn pick_pattern(pattern: ArpPattern, seed: &mut u32) -> ArpPattern {
                 ArpPattern::UpDown,
                 ArpPattern::Alberti,
                 ArpPattern::Broken,
+                ArpPattern::AsPlayed,
+                ArpPattern::Converge,
+                ArpPattern::Diverge,
+                ArpPattern::OctaveLeap,
                 ArpPattern::RandomWalk,
                 ArpPattern::Chaos,
             ];
@@ -1113,6 +1129,51 @@ fn render_arp(
                 1 => tones[1 % n],
                 2 => tones[n - 1],
                 _ => tones[1 % n],
+            })
+            .collect(),
+        ArpPattern::AsPlayed => (0..steps).map(|i| tones[i % n]).collect(),
+        ArpPattern::Converge => {
+            let mut lo = 0usize;
+            let mut hi = n - 1;
+            let mut toggle = false;
+            (0..steps)
+                .map(|_| {
+                    let idx = if !toggle { lo } else { hi };
+                    if toggle {
+                        if hi > lo { hi -= 1; }
+                    } else if lo < hi {
+                        lo += 1;
+                    }
+                    if lo >= hi {
+                        lo = 0;
+                        hi = n - 1;
+                    }
+                    toggle = !toggle;
+                    tones[idx]
+                })
+                .collect()
+        }
+        ArpPattern::Diverge => {
+            let mid = n / 2;
+            (0..steps)
+                .map(|i| {
+                    let span = (i / 2) % (n.saturating_sub(mid).max(1) + 1);
+                    let idx = if i % 2 == 0 {
+                        mid.saturating_sub(span)
+                    } else {
+                        (mid + span).min(n - 1)
+                    };
+                    tones[idx]
+                })
+                .collect()
+        }
+        ArpPattern::OctaveLeap => (0..steps)
+            .map(|i| {
+                let mut note = tones[i % n];
+                if i % 2 == 1 {
+                    note = note.saturating_add(12).min(108);
+                }
+                note
             })
             .collect(),
         ArpPattern::RandomWalk => {

@@ -2,6 +2,14 @@ use nsr_core::PluginDescriptor;
 
 use crate::catalog::{db_to_lin, lin_to_db};
 
+/// Event from a MIDI-style plugin (arpeggiator) for one clock tick.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MidiFxEvent {
+    None,
+    NoteOn { note: u8, velocity: f32 },
+    NoteOff { note: u8 },
+}
+
 /// Realtime-safe-ish DSP plugin trait (process mono buffers in place).
 pub trait DspPlugin: Send {
     fn descriptor(&self) -> &PluginDescriptor;
@@ -12,6 +20,18 @@ pub trait DspPlugin: Send {
     /// Current gain reduction in dB (positive), for dynamics plugins.
     fn meter(&self) -> f32 {
         0.0
+    }
+    /// MIDI note into a MIDI FX plugin (arpeggiator). Default: ignore.
+    fn midi_note_on(&mut self, _note: u8, _velocity: f32) {}
+    fn midi_note_off(&mut self, _note: u8) {}
+    /// Replace the held chord (from a clip step). Default: ignore.
+    fn midi_set_chord(&mut self, _notes: &[u8]) {}
+    /// Advance MIDI FX to `beat` (quarter notes). Default: no event.
+    fn midi_tick(&mut self, _beat: f64, _tempo_bpm: f32) -> MidiFxEvent {
+        MidiFxEvent::None
+    }
+    fn is_midi_fx(&self) -> bool {
+        false
     }
 }
 
@@ -799,6 +819,422 @@ impl DspPlugin for SvFilter {
         self.ic2 = 0.0;
     }
 }
+
+/// MIDI arpeggiator — holds a chord and emits timed notes (audio passthrough).
+pub struct Arpeggiator {
+    desc: PluginDescriptor,
+    held: Vec<(u8, f32)>,
+    pattern: u8,
+    rate: u8,
+    gate: f32,
+    octaves: u8,
+    step_idx: usize,
+    last_step: i64,
+    sounding: Option<u8>,
+    rng: u32,
+}
+
+impl Arpeggiator {
+    pub fn new() -> Self {
+        Self {
+            desc: PluginDescriptor::neon("NSR Arpeggiator", "midi"),
+            held: Vec::new(),
+            pattern: 0,
+            rate: 2,
+            gate: 0.7,
+            octaves: 0,
+            step_idx: 0,
+            last_step: i64::MIN,
+            sounding: None,
+            rng: 0xA5A5_1234,
+        }
+    }
+
+    fn next_rand(&mut self) -> f32 {
+        self.rng = self.rng.wrapping_mul(1664525).wrapping_add(1013904223);
+        (self.rng >> 8) as f32 / (1u32 << 24) as f32
+    }
+
+    fn sequence(&self) -> Vec<(u8, f32)> {
+        if self.held.is_empty() {
+            return Vec::new();
+        }
+        let mut base = self.held.clone();
+        match self.pattern {
+            1 => base.reverse(),
+            2 => {
+                let up = base.clone();
+                let mut down = base.clone();
+                down.reverse();
+                if down.len() > 2 {
+                    let take_n = down.len().saturating_sub(2);
+                    base = up;
+                    base.extend(down.into_iter().skip(1).take(take_n));
+                } else {
+                    base = up;
+                }
+            }
+            3 => {} // as played
+            4 => {
+                // random order each rebuild — sorted then shuffled lightly via index
+            }
+            _ => {}
+        }
+        let extra = self.octaves.min(2) as usize;
+        let mut out = base.clone();
+        for oct in 1..=extra {
+            for &(n, v) in &base {
+                let nn = n.saturating_add((12 * oct) as u8).min(108);
+                out.push((nn, v));
+            }
+        }
+        if self.pattern == 4 && out.len() > 1 {
+            // deterministic shuffle from rng seed copy
+            let mut r = self.rng;
+            for i in (1..out.len()).rev() {
+                r = r.wrapping_mul(1664525).wrapping_add(1013904223);
+                let j = (r as usize) % (i + 1);
+                out.swap(i, j);
+            }
+        }
+        out
+    }
+
+    fn rate_div(&self) -> f64 {
+        match self.rate {
+            0 => 1.0,
+            1 => 2.0,
+            3 => 8.0,
+            _ => 4.0,
+        }
+    }
+}
+
+impl Default for Arpeggiator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DspPlugin for Arpeggiator {
+    fn descriptor(&self) -> &PluginDescriptor {
+        &self.desc
+    }
+
+    fn set_param(&mut self, name: &str, value: f32) {
+        match name.to_ascii_lowercase().as_str() {
+            "pattern" => self.pattern = value.round().clamp(0.0, 4.0) as u8,
+            "rate" => self.rate = value.round().clamp(0.0, 3.0) as u8,
+            "gate" => self.gate = value.clamp(0.05, 1.0),
+            "octaves" => self.octaves = value.round().clamp(0.0, 2.0) as u8,
+            _ => {}
+        }
+    }
+
+    fn param(&self, name: &str) -> Option<f32> {
+        match name.to_ascii_lowercase().as_str() {
+            "pattern" => Some(self.pattern as f32),
+            "rate" => Some(self.rate as f32),
+            "gate" => Some(self.gate),
+            "octaves" => Some(self.octaves as f32),
+            _ => None,
+        }
+    }
+
+    fn process(&mut self, _buffer: &mut [f32]) {
+        // MIDI FX — audio is passthrough.
+    }
+
+    fn reset(&mut self) {
+        self.held.clear();
+        self.step_idx = 0;
+        self.last_step = i64::MIN;
+        self.sounding = None;
+    }
+
+    fn midi_note_on(&mut self, note: u8, velocity: f32) {
+        self.held.retain(|(n, _)| *n != note);
+        self.held.push((note, velocity.clamp(0.0, 1.0)));
+    }
+
+    fn midi_note_off(&mut self, note: u8) {
+        self.held.retain(|(n, _)| *n != note);
+        if self.held.is_empty() {
+            self.step_idx = 0;
+            self.last_step = i64::MIN;
+        }
+    }
+
+    fn midi_set_chord(&mut self, notes: &[u8]) {
+        self.held = notes.iter().filter(|&&n| n != 0).map(|&n| (n, 0.85)).collect();
+        self.step_idx = 0;
+        self.last_step = i64::MIN;
+    }
+
+    fn midi_tick(&mut self, beat: f64, _tempo_bpm: f32) -> MidiFxEvent {
+        let seq = self.sequence();
+        if seq.is_empty() {
+            if let Some(n) = self.sounding.take() {
+                return MidiFxEvent::NoteOff { note: n };
+            }
+            return MidiFxEvent::None;
+        }
+        let div = self.rate_div();
+        let step = (beat * div).floor() as i64;
+        let phase = beat * div - step as f64;
+        if step != self.last_step {
+            self.last_step = step;
+            let prev = self.sounding.take();
+            let (note, vel) = if self.pattern == 4 {
+                let i = (self.next_rand() * seq.len() as f32) as usize % seq.len();
+                seq[i]
+            } else {
+                let i = self.step_idx % seq.len();
+                self.step_idx = self.step_idx.wrapping_add(1);
+                seq[i]
+            };
+            self.sounding = Some(note);
+            if let Some(p) = prev {
+                if p != note {
+                    // Prefer note-on; caller may need off — emit on, off handled next tick via gate
+                    let _ = p;
+                }
+            }
+            return MidiFxEvent::NoteOn {
+                note,
+                velocity: vel,
+            };
+        }
+        if let Some(n) = self.sounding {
+            if phase > self.gate as f64 {
+                self.sounding = None;
+                return MidiFxEvent::NoteOff { note: n };
+            }
+        }
+        MidiFxEvent::None
+    }
+
+    fn is_midi_fx(&self) -> bool {
+        true
+    }
+}
+
+/// Classic multi-stage phaser.
+pub struct Phaser {
+    desc: PluginDescriptor,
+    sample_rate: f32,
+    rate_hz: f32,
+    depth: f32,
+    feedback: f32,
+    mix: f32,
+    phase: f32,
+    ap: [f32; 6],
+    z: f32,
+}
+
+impl Phaser {
+    pub fn new(sample_rate: f32) -> Self {
+        Self {
+            desc: PluginDescriptor::neon("NSR Phaser", "effect"),
+            sample_rate,
+            rate_hz: 0.4,
+            depth: 0.7,
+            feedback: 0.35,
+            mix: 0.5,
+            phase: 0.0,
+            ap: [0.0; 6],
+            z: 0.0,
+        }
+    }
+}
+
+impl DspPlugin for Phaser {
+    fn descriptor(&self) -> &PluginDescriptor {
+        &self.desc
+    }
+
+    fn set_param(&mut self, name: &str, value: f32) {
+        match name.to_ascii_lowercase().as_str() {
+            "rate" => self.rate_hz = value.clamp(0.05, 8.0),
+            "depth" => self.depth = value.clamp(0.0, 1.0),
+            "feedback" => self.feedback = value.clamp(0.0, 0.9),
+            "mix" => self.mix = value.clamp(0.0, 1.0),
+            _ => {}
+        }
+    }
+
+    fn param(&self, name: &str) -> Option<f32> {
+        match name.to_ascii_lowercase().as_str() {
+            "rate" => Some(self.rate_hz),
+            "depth" => Some(self.depth),
+            "feedback" => Some(self.feedback),
+            "mix" => Some(self.mix),
+            _ => None,
+        }
+    }
+
+    fn process(&mut self, buffer: &mut [f32]) {
+        use std::f32::consts::TAU;
+        for s in buffer.iter_mut() {
+            let lfo = 0.5 + 0.5 * self.phase.sin();
+            let coeff = (0.1 + self.depth * 0.85 * lfo).clamp(0.05, 0.95);
+            let mut x = *s + self.z * self.feedback;
+            for a in &mut self.ap {
+                let y = -x + *a;
+                *a = x + coeff * y;
+                x = y;
+            }
+            self.z = x;
+            *s = *s * (1.0 - self.mix) + x * self.mix;
+            self.phase = (self.phase + TAU * self.rate_hz / self.sample_rate) % TAU;
+        }
+    }
+
+    fn reset(&mut self) {
+        self.ap = [0.0; 6];
+        self.z = 0.0;
+        self.phase = 0.0;
+    }
+}
+
+/// Flanger — short modulated delay with feedback.
+pub struct Flanger {
+    desc: PluginDescriptor,
+    buffer: Vec<f32>,
+    write: usize,
+    phase: f32,
+    sample_rate: f32,
+    rate_hz: f32,
+    depth: f32,
+    feedback: f32,
+    mix: f32,
+}
+
+impl Flanger {
+    pub fn new(sample_rate: f32) -> Self {
+        let len = ((sample_rate * 0.02) as usize).max(32);
+        Self {
+            desc: PluginDescriptor::neon("NSR Flanger", "effect"),
+            buffer: vec![0.0; len],
+            write: 0,
+            phase: 0.0,
+            sample_rate,
+            rate_hz: 0.25,
+            depth: 0.6,
+            feedback: 0.4,
+            mix: 0.45,
+        }
+    }
+}
+
+impl DspPlugin for Flanger {
+    fn descriptor(&self) -> &PluginDescriptor {
+        &self.desc
+    }
+
+    fn set_param(&mut self, name: &str, value: f32) {
+        match name.to_ascii_lowercase().as_str() {
+            "rate" => self.rate_hz = value.clamp(0.05, 5.0),
+            "depth" => self.depth = value.clamp(0.0, 1.0),
+            "feedback" => self.feedback = value.clamp(0.0, 0.9),
+            "mix" => self.mix = value.clamp(0.0, 1.0),
+            _ => {}
+        }
+    }
+
+    fn param(&self, name: &str) -> Option<f32> {
+        match name.to_ascii_lowercase().as_str() {
+            "rate" => Some(self.rate_hz),
+            "depth" => Some(self.depth),
+            "feedback" => Some(self.feedback),
+            "mix" => Some(self.mix),
+            _ => None,
+        }
+    }
+
+    fn process(&mut self, buffer: &mut [f32]) {
+        use std::f32::consts::TAU;
+        let len = self.buffer.len();
+        let base = 0.001 * self.sample_rate;
+        let swing = self.depth * 0.008 * self.sample_rate;
+        for s in buffer.iter_mut() {
+            let delay = (base + swing * (0.5 + 0.5 * self.phase.sin())).clamp(1.0, len as f32 - 2.0);
+            let pos = self.write as f32 - delay + len as f32;
+            let i0 = pos.floor() as usize % len;
+            let i1 = (i0 + 1) % len;
+            let frac = pos.fract();
+            let wet = self.buffer[i0] * (1.0 - frac) + self.buffer[i1] * frac;
+            let input = (*s + wet * self.feedback).clamp(-1.5, 1.5);
+            self.buffer[self.write] = input;
+            *s = *s * (1.0 - self.mix) + wet * self.mix;
+            self.write = (self.write + 1) % len;
+            self.phase = (self.phase + TAU * self.rate_hz / self.sample_rate) % TAU;
+        }
+    }
+
+    fn reset(&mut self) {
+        self.buffer.fill(0.0);
+        self.write = 0;
+        self.phase = 0.0;
+    }
+}
+
+/// Amplitude tremolo.
+pub struct Tremolo {
+    desc: PluginDescriptor,
+    sample_rate: f32,
+    rate_hz: f32,
+    depth: f32,
+    phase: f32,
+}
+
+impl Tremolo {
+    pub fn new(sample_rate: f32) -> Self {
+        Self {
+            desc: PluginDescriptor::neon("NSR Tremolo", "effect"),
+            sample_rate,
+            rate_hz: 4.0,
+            depth: 0.55,
+            phase: 0.0,
+        }
+    }
+}
+
+impl DspPlugin for Tremolo {
+    fn descriptor(&self) -> &PluginDescriptor {
+        &self.desc
+    }
+
+    fn set_param(&mut self, name: &str, value: f32) {
+        match name.to_ascii_lowercase().as_str() {
+            "rate" => self.rate_hz = value.clamp(0.1, 20.0),
+            "depth" => self.depth = value.clamp(0.0, 1.0),
+            _ => {}
+        }
+    }
+
+    fn param(&self, name: &str) -> Option<f32> {
+        match name.to_ascii_lowercase().as_str() {
+            "rate" => Some(self.rate_hz),
+            "depth" => Some(self.depth),
+            _ => None,
+        }
+    }
+
+    fn process(&mut self, buffer: &mut [f32]) {
+        use std::f32::consts::TAU;
+        for s in buffer.iter_mut() {
+            let mod_ = 1.0 - self.depth * (0.5 + 0.5 * self.phase.sin());
+            *s *= mod_;
+            self.phase = (self.phase + TAU * self.rate_hz / self.sample_rate) % TAU;
+        }
+    }
+
+    fn reset(&mut self) {
+        self.phase = 0.0;
+    }
+}
+
 
 #[cfg(test)]
 mod tests {

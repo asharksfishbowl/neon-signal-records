@@ -41,6 +41,10 @@ export type ArpPattern =
   | "upDown"
   | "alberti"
   | "broken"
+  | "asPlayed"
+  | "converge"
+  | "diverge"
+  | "octaveLeap"
   | "randomWalk"
   | "chaos"
   | "mix";
@@ -112,6 +116,10 @@ export const ARP_PATTERNS: { id: ArpPattern; label: string }[] = [
   { id: "upDown", label: "Arp up-down" },
   { id: "alberti", label: "Alberti" },
   { id: "broken", label: "Broken chord" },
+  { id: "asPlayed", label: "As played" },
+  { id: "converge", label: "Converge" },
+  { id: "diverge", label: "Diverge" },
+  { id: "octaveLeap", label: "Octave leap" },
   { id: "randomWalk", label: "Random walk" },
   { id: "chaos", label: "Chaos" },
   { id: "mix", label: "Mix (per chord)" },
@@ -521,12 +529,59 @@ function arpNotes(chord: number[], pattern: ArpPattern, steps: number, rand: () 
 
   let seq: number[] = up;
   const pat =
-    pattern === "mix" ? pick(rand, ["up", "down", "upDown", "alberti", "broken", "randomWalk"] as ArpPattern[]) : pattern;
+    pattern === "mix"
+      ? pick(rand, [
+          "up",
+          "down",
+          "upDown",
+          "alberti",
+          "broken",
+          "asPlayed",
+          "converge",
+          "diverge",
+          "octaveLeap",
+          "randomWalk",
+        ] as ArpPattern[])
+      : pattern;
   if (pat === "down") seq = down;
   else if (pat === "upDown") seq = [...up, ...down.slice(1, -1)];
   else if (pat === "alberti") seq = alberti;
   else if (pat === "broken") seq = broken;
-  else if (pat === "randomWalk" || pat === "chaos") {
+  else if (pat === "asPlayed") seq = up;
+  else if (pat === "converge") {
+    const out: number[] = [];
+    let lo = 0;
+    let hi = tones.length - 1;
+    let toggle = false;
+    for (let i = 0; i < steps; i++) {
+      const idx = toggle ? hi : lo;
+      out.push(tones[idx]!);
+      if (toggle) {
+        if (hi > lo) hi -= 1;
+      } else if (lo < hi) lo += 1;
+      if (lo >= hi) {
+        lo = 0;
+        hi = tones.length - 1;
+      }
+      toggle = !toggle;
+    }
+    return out.map((n) => (rand() < wildness * 0.2 ? n + 12 : n));
+  } else if (pat === "diverge") {
+    const mid = Math.floor(tones.length / 2);
+    return Array.from({ length: steps }, (_, i) => {
+      const span = Math.floor(i / 2) % (Math.max(tones.length - mid, 1) + 1);
+      const idx = i % 2 === 0 ? Math.max(0, mid - span) : Math.min(tones.length - 1, mid + span);
+      let n = tones[idx]!;
+      if (rand() < wildness * 0.2) n += 12;
+      return n;
+    });
+  } else if (pat === "octaveLeap") {
+    return Array.from({ length: steps }, (_, i) => {
+      let n = tones[i % tones.length]!;
+      if (i % 2 === 1) n += 12;
+      return n;
+    });
+  } else if (pat === "randomWalk" || pat === "chaos") {
     return Array.from({ length: steps }, () => {
       let n = pick(rand, tones);
       if (pat === "chaos" || rand() < wildness) n += pick(rand, [0, 0, 12, -12]);

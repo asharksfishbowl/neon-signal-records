@@ -3,6 +3,7 @@ mod arrangement;
 mod browser;
 mod device_rack;
 mod dial;
+pub mod file_menu;
 mod generate;
 mod generate_grooves;
 mod generate_song;
@@ -23,6 +24,7 @@ mod views;
 
 pub use arrangement::{draw_arrangement_view, ArrangementAction};
 pub use device_rack::draw_device_rack;
+pub use file_menu::{draw_file_menu, FileAction};
 pub use generate_song::apply_generate_song;
 pub use generate::{
     apply_generate, apply_generate_band, auto_role_for_track, draw_generate_window,

@@ -42,6 +42,10 @@ copy_bundle_assets() {
   mkdir -p "$dest_assets/soundfonts" "$dest_assets/samples" "$dest_licenses"
   cp "$sf2_src" "$dest_assets/soundfonts/FluidR3_GM.sf2"
   cp -R "$root/assets/samples/bass" "$dest_assets/samples/bass"
+  mkdir -p "$dest_assets/brand"
+  if [[ -f "$root/assets/brand/nsr-logo-synthwave.png" ]]; then
+    cp "$root/assets/brand/nsr-logo-synthwave.png" "$dest_assets/brand/"
+  fi
   cp "$root/packaging/licenses/FluidR3-MIT.txt" "$dest_licenses/"
   cp "$root/packaging/licenses/FreePats-Bass-CC0.txt" "$dest_licenses/"
   cp "$root/packaging/licenses/oxisynth-LGPL-2.1.txt" "$dest_licenses/"

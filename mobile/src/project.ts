@@ -164,6 +164,40 @@ function mkTrack(
   };
 }
 
+export function createEmptyProject(): Project {
+  const instrument: InstrumentKind = "piano";
+  return {
+    name: "Untitled",
+    tempoBpm: 120,
+    masterVolume: 0.85,
+    launchQuantize: "bar",
+    arrangementPlay: false,
+    scenes: [{ id: id("scene"), name: "Scene 1", color: "#b967ff" }],
+    tracks: [mkTrack("Track 1", instrument, true, 0.85, [emptyClip(instrument)])],
+    arrangement: [{ id: id("arr"), sceneIndex: 0, startBar: 0, lengthBars: 2 }],
+  };
+}
+
+const STORAGE_KEY = "nsr-mobile-project-v1";
+
+export function saveProjectLocal(project: Project): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, exportProjectJson(project));
+  } catch {
+    /* quota / private mode */
+  }
+}
+
+export function loadProjectLocal(): Project | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    return importProjectJson(raw);
+  } catch {
+    return null;
+  }
+}
+
 export function createDemoProject(): Project {
   const scenes: Scene[] = [
     { id: id("scene"), name: "Am — Intro", color: "#b967ff" },
