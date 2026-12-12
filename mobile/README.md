@@ -26,7 +26,7 @@ npm run dev
 ## Package
 
 ```bash
-NSR_VERSION=0.3.10 ./scripts/package-android.sh   # → dist/NeonSignalRecords-0.3.10-android.apk
-NSR_VERSION=0.3.10 ./scripts/package-ios.sh       # → dist/NeonSignalRecords-0.3.10-ios.zip
+NSR_VERSION=0.3.14 ./scripts/package-android.sh   # → dist/NeonSignalRecords-0.3.14-android.apk
+NSR_VERSION=0.3.14 ./scripts/package-ios.sh       # → dist/NeonSignalRecords-0.3.14-ios.zip
 ```
 

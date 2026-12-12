@@ -178,7 +178,7 @@ function render() {
       <div class="topbar-brand">
         <img class="brand-logo" src="/brand/nsr-logo.png" alt="" width="40" height="40" />
         <div class="topbar-titles">
-          <p class="kicker">Mobile DAW · v0.3.11 · ${TAB_LABEL[tab]}</p>
+          <p class="kicker">Mobile DAW · v0.3.14 · ${TAB_LABEL[tab]}</p>
           <h1>Neon Signal Records</h1>
         </div>
       </div>
@@ -795,7 +795,7 @@ function renderSettings(): string {
       </div>
       <div class="about-box">
         <p class="kicker">About</p>
-        <p>Neon Signal Records mobile v0.3.11 — Generate uses desktop grooves (clave/house/boom-bap…), motif melodies, voice-led harmony, bass idioms, FluidSynth-timed FluidR3, Web MIDI, Session, Arrangement, Piano, Push, Devices, Levels.</p>
+        <p>Neon Signal Records mobile v0.3.14 — Generate uses desktop grooves (clave/house/boom-bap…), motif melodies, voice-led harmony, bass idioms, FluidSynth-timed FluidR3, Web MIDI, Session, Arrangement, Piano, Push, Devices, Levels.</p>
         <p class="kicker">Desktop-only still: Push midir LED feedback / MCU surfaces beyond Web MIDI note+CC.</p>
       </div>
     </div>
