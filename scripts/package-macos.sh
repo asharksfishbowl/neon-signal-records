@@ -95,11 +95,8 @@ fi
 # Bundle assets next to the executable's Resources tree.
 cp "$SF2_SRC" "$RESOURCES/assets/soundfonts/$SF2_NAME"
 cp -R "$ROOT/assets/samples/bass" "$RESOURCES/assets/samples/bass"
-mkdir -p "$RESOURCES/assets/brand"
-cp "$ROOT/assets/brand/nsr-logo-synthwave.png" "$RESOURCES/assets/brand/" 2>/dev/null || true
-cp "$ROOT/packaging/licenses/FluidR3-MIT.txt" "$RESOURCES/licenses/"
-cp "$ROOT/packaging/licenses/FreePats-Bass-CC0.txt" "$RESOURCES/licenses/"
-cp "$ROOT/packaging/licenses/oxisynth-LGPL-2.1.txt" "$RESOURCES/licenses/"
+# Sized brand set for splash / hot bar / window icon (plus AppIcon.icns above).
+copy_bundle_assets "$ROOT" "$RESOURCES/assets" "$RESOURCES/licenses" "$SF2_SRC"
 
 # Ad-hoc sign for local / unsigned distribution (no Developer ID yet).
 if command -v codesign >/dev/null 2>&1; then
