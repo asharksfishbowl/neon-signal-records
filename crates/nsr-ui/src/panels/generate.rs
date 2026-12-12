@@ -587,7 +587,7 @@ pub fn draw_generate_view(
             }
             action.apply = true;
         }
-        if icon_button(ui, IconKind::Generate, "Random band (4–20 tracks)", NEON_CYAN)
+        if icon_button(ui, IconKind::Generate, "Random band", NEON_CYAN)
             .on_hover_text("Build a 4–20 track ensemble with mixed roles and fill every track")
             .clicked()
         {
@@ -600,7 +600,7 @@ pub fn draw_generate_view(
     ui.add_space(8.0);
     ui.label(
         RichText::new(
-            "Tip: Random band / Random song build 4–20 tracks with mixed roles — or set Role and Generate one track.",
+            "Tip: Random band / song size the ensemble to the style and balance levels — or Generate one track.",
         )
         .small()
         .weak(),
@@ -1688,17 +1688,69 @@ fn apply_generate_with_role(
     ))
 }
 
-/// Grow/shrink to a 4–20 track ensemble, then fill every MIDI track.
+
+/// Mix up chord count and bars-per-chord so generates aren't stuck on 4-bar loops.
+pub fn randomize_phrase_timing(
+    state: &mut GenerateState,
+    rng: &mut super::generate_theory::Rng,
+    genre: super::generate_theory::Genre,
+) {
+    use super::generate_styles::GrooveFamily;
+    use super::generate_theory::Genre;
+
+    // Progression length (chords / scenes).
+    let counts: &[usize] = match genre {
+        Genre::Blues => &[4, 6, 8, 12],
+        Genre::Jazz | Genre::Bossa => &[4, 6, 8, 8],
+        Genre::Ambient | Genre::Minimalist => &[4, 6, 8, 8],
+        Genre::Edm | Genre::Synthwave => &[4, 6, 8, 8],
+        _ => &[3, 4, 4, 5, 6, 6, 8, 8],
+    };
+    state.chord_count = *rng.pick(counts);
+
+    let family = state.style.family();
+    // Bars held on each chord — heavily bias away from always-1-bar.
+    let bars_per: usize = match family {
+        GrooveFamily::Waltz | GrooveFamily::Triplet68 => *rng.pick(&[1, 2, 2, 4]),
+        GrooveFamily::Aksak7 => *rng.pick(&[1, 1, 2, 2]),
+        GrooveFamily::Ambient => *rng.pick(&[2, 2, 4, 4, 8]),
+        GrooveFamily::Clave32 | GrooveFamily::Clave23 => *rng.pick(&[2, 2, 2, 4]),
+        _ => *rng.pick(&[1, 2, 2, 2, 4, 4]),
+    };
+
+    let beat_unit = match family {
+        GrooveFamily::Waltz | GrooveFamily::Triplet68 => 3.0,
+        GrooveFamily::Aksak7 => 7.0 / 2.0, // keep approximate
+        _ => 4.0,
+    };
+    state.length_beats = match family {
+        GrooveFamily::Aksak7 => 7.0 * bars_per as f32,
+        GrooveFamily::Waltz | GrooveFamily::Triplet68 => 6.0 * bars_per as f32,
+        _ => beat_unit * bars_per as f32,
+    };
+
+    // Sequencer steps: ~16 sixteenths per 4/4 bar.
+    let steps_per_bar = match family {
+        GrooveFamily::Ambient => 8,
+        GrooveFamily::Waltz | GrooveFamily::Triplet68 => 12,
+        GrooveFamily::Aksak7 => 14,
+        _ => 16,
+    };
+    state.steps_per_chord = (steps_per_bar * bars_per).clamp(4, 64);
+}
+
+/// Grow/shrink to a style-sized ensemble, then fill every MIDI track.
 pub fn apply_generate_band(
     project: &mut Project,
-    state: &GenerateState,
+    state: &mut GenerateState,
 ) -> Result<String, String> {
     use super::generate_song::{pick_ensemble_size, resize_ensemble_for_band};
     use super::generate_theory::{genre_for, Rng};
 
     let mut rng = Rng::new(state.seed ^ 0xB4_51_7E);
-    let target = pick_ensemble_size(&mut rng);
     let genre = genre_for(state.style);
+    randomize_phrase_timing(state, &mut rng, genre);
+    let target = pick_ensemble_size(&mut rng, genre);
     let roles = resize_ensemble_for_band(project, target, genre, state.style, &mut rng);
 
     let mut parts = Vec::new();
@@ -1706,9 +1758,14 @@ pub fn apply_generate_band(
         let msg = apply_generate_with_role(project, t, state, role)?;
         parts.push(msg);
     }
+    let bars = (state.length_beats / 4.0).max(0.5);
     Ok(format!(
-        "Random band · {} tracks · {} {}",
+        "Random band · {} tracks · {} chords × {:.0} bars · {}st/{:.0}b · {} {}",
         roles.len(),
+        state.chord_count,
+        bars,
+        state.steps_per_chord,
+        state.length_beats,
         NOTE_NAMES[state.root as usize % 12],
         state.style.label()
     ))

@@ -1756,7 +1756,7 @@ impl NeonSignalApp {
                 Err(e) => self.status_message = format!("Random song failed: {e}"),
             }
         } else if action.apply_all {
-            match apply_generate_band(&mut self.project, &self.generate) {
+            match apply_generate_band(&mut self.project, &mut self.generate) {
                 Ok(msg) => {
                     self.stop_and_play_after_generate(false);
                     self.mark_dirty();

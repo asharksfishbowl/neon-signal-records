@@ -362,6 +362,24 @@ impl Genre {
                 | Genre::Cinematic
         )
     }
+
+    /// Inclusive (min, max) MIDI track count that fits the style without over-stacking.
+    pub fn ensemble_range(self) -> (usize, usize) {
+        match self {
+            // Sparse / intimate
+            Genre::Jazz | Genre::Blues | Genre::Bossa | Genre::Ambient | Genre::Minimalist => (4, 6),
+            Genre::HipHop | Genre::Trap | Genre::RnB | Genre::Funk | Genre::Reggae | Genre::Country => {
+                (4, 7)
+            }
+            // Typical band / electronic stack
+            Genre::Pop | Genre::Synthwave | Genre::Edm => (5, 8),
+            Genre::Rock | Genre::Metal | Genre::Latin | Genre::Afro | Genre::World => (5, 9),
+            // Concert chamber → mid orchestra
+            Genre::Classical | Genre::Baroque | Genre::Impressionist => (6, 12),
+            // Big score — only here do we climb toward the high teens
+            Genre::Romantic | Genre::Cinematic => (8, 16),
+        }
+    }
 }
 
 pub fn genre_for(style: GenerateStyle) -> Genre {
@@ -370,10 +388,26 @@ pub fn genre_for(style: GenerateStyle) -> Genre {
     if has("Synthwave") {
         return Genre::Synthwave;
     }
-    if has("Neo-Soul") || has("UK Garage") {
+    if has("Neo-Soul") || has("UK Garage") || has("Quiet Storm") || has("Slow Jam") || has("New Jack") {
         return Genre::RnB;
     }
-    if has("Disco") || has("City Pop") || has("K-Pop") || has("J-Pop") || has("Bollywood") {
+    if has("Lo-Fi") || has("Boom-Bap") || has("East Coast") || has("West Coast") {
+        return Genre::HipHop;
+    }
+    if has("Dubstep") || has("Future Bass") || has("Grime") || has("Jersey Club") || has("Footwork") {
+        return Genre::Edm;
+    }
+    if has("Disco")
+        || has("City Pop")
+        || has("K-Pop")
+        || has("J-Pop")
+        || has("Bollywood")
+        || has("Synth Pop")
+        || has("Electropop")
+        || has("Dance Pop")
+        || has("Hyperpop")
+        || has("Eurodance")
+    {
         return Genre::Pop;
     }
     if has("Amapiano") || has("Gqom") {

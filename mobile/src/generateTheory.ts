@@ -429,8 +429,22 @@ export function pickSongProgressions(genre: Genre, minor: boolean, rng: Rng): [T
 export function genreForStyle(label: string, family: string): Genre {
   const has = (s: string) => label.includes(s);
   if (has("Synthwave")) return "synthwave";
-  if (has("Neo-Soul") || has("UK Garage")) return "rnb";
-  if (has("Disco") || has("City Pop") || has("K-Pop") || has("J-Pop") || has("Bollywood")) return "pop";
+  if (has("Neo-Soul") || has("UK Garage") || has("Quiet Storm") || has("Slow Jam") || has("New Jack")) return "rnb";
+  if (has("Lo-Fi") || has("Boom-Bap") || has("East Coast") || has("West Coast")) return "hiphop";
+  if (has("Dubstep") || has("Future Bass") || has("Grime") || has("Jersey Club") || has("Footwork")) return "edm";
+  if (
+    has("Disco") ||
+    has("City Pop") ||
+    has("K-Pop") ||
+    has("J-Pop") ||
+    has("Bollywood") ||
+    has("Synth Pop") ||
+    has("Electropop") ||
+    has("Dance Pop") ||
+    has("Hyperpop") ||
+    has("Eurodance")
+  )
+    return "pop";
   if (has("Amapiano") || has("Gqom")) return "afro";
   if (has("Ballad")) return "pop";
   if (has("Baroque")) return "baroque";
