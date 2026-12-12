@@ -1,7 +1,7 @@
 /** Generate — desktop Generate parity (theory banks, styles, roles, song). */
 
 import type { InstrumentKind, Project, Track } from "./project";
-import { midiClip } from "./project";
+import { addTrack, midiClip } from "./project";
 import {
   chordName as theoryChordName,
   chordNotesMidi,
@@ -303,8 +303,8 @@ export type GenerateState = {
   preset: string;
   root: number;
   scale: ScaleKind;
-  chordCount: 4 | 6 | 8;
-  stepsPerChord: 4 | 8 | 16;
+  chordCount: number;
+  stepsPerChord: number;
   lengthBeats: number;
   pattern: ArpPattern;
   rhythm: RhythmFeel;
@@ -615,18 +615,18 @@ function ensureScenes(project: Project, count: number, names: string[]) {
 }
 
 /** Desktop instrument_for → mobile InstrumentKind. */
-export function roleInstrument(role: TrackRole, genre: Genre, styleLabel = ""): InstrumentKind {
+export function roleInstrument(role: TrackRole, genre: Genre, styleLabel = "", dup = 0): InstrumentKind {
   if (isOrchestral(genre)) {
-    if (role === "drums") return "perc";
+    if (role === "drums") return dup > 0 ? "perc" : "perc";
     if (role === "bass") return "strings";
-    if (role === "harmony") return "strings";
+    if (role === "harmony") return dup > 0 ? "pad" : "strings";
     if (styleLabel.includes("Nocturne")) return "piano";
     if (styleLabel.includes("Pizzicato")) return "strings";
-    return "piano";
+    return dup > 0 ? "flute" : "piano";
   }
   switch (role) {
     case "drums":
-      return "kit";
+      return dup > 0 ? "perc" : "kit";
     case "bass":
       // Electric / finger bass for all genres (GM 33); synth-bass color comes from SF later.
       return "bass";
@@ -921,20 +921,28 @@ function pickStyleAcrossRegions(seed: number): string {
   return pick(rand, pool).id;
 }
 
-/** Slice a multi-bar desktop voicing into one 1-bar Session scene per chord. */
-function sliceFilledByBar(full: FilledClip, barCount: number, names: string[]): FilledClip[] {
-  const bars = Math.max(1, barCount);
+/** Slice a multi-bar voicing into one Session scene per chord (optionally multi-bar holds). */
+function sliceFilledByBar(
+  full: FilledClip,
+  chordCount: number,
+  names: string[],
+  barsPerChord = 1,
+): FilledClip[] {
+  const chords = Math.max(1, chordCount);
+  const barsPer = Math.max(1, barsPerChord);
+  const stepsPer = STEPS_PER_BAR * barsPer;
+  const lengthBeats = 4 * barsPer;
   const out: FilledClip[] = [];
-  for (let i = 0; i < bars; i++) {
-    const a = i * STEPS_PER_BAR;
-    const b = a + STEPS_PER_BAR;
+  for (let i = 0; i < chords; i++) {
+    const a = i * stepsPer;
+    const b = a + stepsPer;
     out.push({
       name: names[i] ?? `${full.name} ${i + 1}`,
       notes: full.notes.length ? full.notes.slice(a, b) : [0],
       poly: full.poly.length ? full.poly.slice(a, b) : [],
       velocities: full.velocities.slice(a, b),
       holds: full.holds.slice(a, b),
-      lengthBeats: 4,
+      lengthBeats,
       instrument: full.instrument,
       swing: full.swing,
       swingUnit: full.swingUnit,
@@ -943,59 +951,238 @@ function sliceFilledByBar(full: FilledClip, barCount: number, names: string[]): 
   return out;
 }
 
+/** Hold each chord for `barsPer` bars so clip lengths aren't stuck at 4 beats. */
+function expandTheoryBars(theory: TheoryChord[], barsPer: number): TheoryChord[] {
+  const n = Math.max(1, barsPer);
+  return theory.flatMap((c) => Array.from({ length: n }, () => c));
+}
+
 export function applyGenerateTrack(project: Project, state: GenerateState) {
-  const style = styleById(state.styleId);
+  const timed: GenerateState = { ...state };
+  const style = styleById(timed.styleId);
+  const genre = styleGenre(style);
+  randomizePhraseTiming(timed, timed.seed, genre);
   project.tempoBpm = Math.round(style.bpm);
-  const theory = buildTheoryProgression(state);
-  const octaveBase = 12 * state.octave;
-  const names = theory.map((c) => theoryToChord(state.root, c, octaveBase).name);
+  const theory = buildTheoryProgression(timed);
+  const octaveBase = 12 * timed.octave;
+  const names = theory.map((c) => theoryToChord(timed.root, c, octaveBase).name);
   ensureScenes(project, theory.length, names);
-  const track = project.tracks[state.targetTrack];
+  const track = project.tracks[timed.targetTrack];
   if (!track) return;
+  const barsPer = Math.max(1, Math.round(timed.lengthBeats / 4));
+  const expanded = expandTheoryBars(theory, barsPer);
   // Render full progression once so motifs / voice-lead / bass approaches span chords,
-  // then slice into Session scenes (one bar each) like desktop chord columns.
+  // then slice into Session scenes (multi-bar holds when phrase timing says so).
   const full = fillRoleFromTheory(
-    state,
-    state.role,
-    theory,
+    timed,
+    timed.role,
+    expanded,
     names[0] ?? "Phrase",
     0,
     "verse",
     2,
-    (state.seed ^ 0x51) >>> 0,
+    (timed.seed ^ 0x51) >>> 0,
   );
-  writeTrackScenes(track, sliceFilledByBar(full, theory.length, names));
-  syncArrangement(project, theory.length, 1);
-  project.name = `${NOTE_NAMES[state.root]} ${SCALES.find((s) => s.id === state.scale)?.label ?? ""} · ${style.label}`;
+  writeTrackScenes(track, sliceFilledByBar(full, theory.length, names, barsPer));
+  syncArrangement(project, theory.length, barsPer);
+  project.name = `${NOTE_NAMES[timed.root]} ${SCALES.find((s) => s.id === timed.scale)?.label ?? ""} · ${timed.chordCount}×${barsPer}b · ${style.label}`;
+}
+
+
+/** Inclusive track range for a genre — keeps mixes clear. */
+export function ensembleRange(genre: Genre): [number, number] {
+  switch (genre) {
+    case "jazz":
+    case "blues":
+    case "bossa":
+    case "ambient":
+      return [4, 6];
+    case "hiphop":
+    case "trap":
+    case "rnb":
+    case "funk":
+    case "reggae":
+    case "country":
+      return [4, 7];
+    case "pop":
+    case "synthwave":
+    case "edm":
+      return [5, 8];
+    case "rock":
+    case "metal":
+    case "latin":
+    case "afro":
+    case "world":
+      return [5, 9];
+    case "classical":
+    case "baroque":
+    case "impressionist":
+    case "minimalist":
+      return [6, 12];
+    case "romantic":
+    case "cinematic":
+      return [8, 16];
+    default:
+      return [4, 8];
+  }
+}
+
+export function pickEnsembleSize(seed: number, genre: Genre): number {
+  const [lo, hi] = ensembleRange(genre);
+  if (hi <= lo) return lo;
+  const span = hi - lo;
+  const r = rng(seed ^ 0xb4517e)();
+  const offset =
+    r < 0.55
+      ? Math.floor(rng(seed ^ 1)() * (Math.floor(span / 2) + 1))
+      : r < 0.88
+        ? Math.floor(span / 2) + Math.floor(rng(seed ^ 2)() * Math.max(1, span - Math.floor(span / 2)))
+        : span;
+  return Math.min(20, Math.max(4, lo + Math.min(offset, span)));
+}
+
+function balanceEnsembleLevels(
+  project: Project,
+  ensemble: { track: Track; role: TrackRole; index: number }[],
+) {
+  const n = Math.max(1, ensemble.length);
+  const headroom = Math.min(1, Math.max(0.32, 4.5 / Math.sqrt(n)));
+  project.masterVolume = n <= 5 ? 0.72 : n <= 8 ? 0.62 : n <= 12 ? 0.52 : 0.44;
+  const seen: Record<TrackRole, number> = { drums: 0, bass: 0, harmony: 0, melody: 0 };
+  for (const { track, role } of ensemble) {
+    const dup = seen[role];
+    seen[role] += 1;
+    let base = 0.5;
+    if (role === "drums") base = 0.7;
+    else if (role === "bass") base = 0.66;
+    else if (role === "harmony") base = dup === 0 ? 0.42 : 0.28;
+    else base = dup === 0 ? 0.52 : 0.36;
+    track.volume = Math.min(0.85, Math.max(0.12, base * headroom));
+  }
+}
+
+function rolePlan(n: number, seed: number, genre: Genre): TrackRole[] {
+  const [, hi] = ensembleRange(genre);
+  const count = Math.min(hi, Math.max(4, n));
+  const roles: TrackRole[] = ["drums", "bass", "harmony", "melody"];
+  const orch = isOrchestral(genre);
+  const extras: TrackRole[] = orch
+    ? ["harmony", "melody", "harmony", "melody", "bass", "melody", "harmony", "drums"]
+    : ["melody", "melody", "harmony", "melody", "bass", "melody"];
+  const rand = rng(seed ^ 0x517e);
+  const harmCap = orch ? 5 : 2;
+  const drumCap = orch ? 2 : 1;
+  while (roles.length < count) {
+    let r = extras[Math.floor(rand() * extras.length)]!;
+    const drums = roles.filter((x) => x === "drums").length;
+    const bass = roles.filter((x) => x === "bass").length;
+    const harm = roles.filter((x) => x === "harmony").length;
+    if (r === "drums" && drums >= drumCap) r = "melody";
+    if (r === "bass" && bass >= 2) r = "melody";
+    if (r === "harmony" && harm >= harmCap) r = "melody";
+    roles.push(r);
+  }
+  // Shuffle extras only
+  for (let i = roles.length - 1; i >= 4; i--) {
+    const j = 4 + Math.floor(rand() * (i - 3));
+    const tmp = roles[i]!;
+    roles[i] = roles[j]!;
+    roles[j] = tmp;
+  }
+  return roles;
+}
+
+const ROLE_NAMES: Record<TrackRole, string[]> = {
+  drums: ["Drums", "Percussion"],
+  bass: ["Bass", "Low End"],
+  harmony: ["Chords", "Pads", "Keys", "Strings"],
+  melody: ["Lead", "Melody", "Hook", "Counter"],
+};
+
+function ensureEnsemble(
+  project: Project,
+  target: number,
+  genre: Genre,
+  styleLabel: string,
+  seed: number,
+): { track: Track; role: TrackRole; index: number }[] {
+  const [, hi] = ensembleRange(genre);
+  const size = Math.min(hi, Math.max(4, target));
+  const plan = rolePlan(size, seed, genre);
+  while (project.tracks.length < size) {
+    const i = project.tracks.length;
+    const role = plan[i]!;
+    const dup = plan.slice(0, i).filter((r) => r === role).length;
+    const name = ROLE_NAMES[role][Math.min(dup, ROLE_NAMES[role].length - 1)]!;
+    addTrack(project, name, roleInstrument(role, genre, styleLabel, dup));
+  }
+  while (project.tracks.length > size) {
+    project.tracks.pop();
+  }
+  const seen: Record<TrackRole, number> = { drums: 0, bass: 0, harmony: 0, melody: 0 };
+  return project.tracks.map((track, index) => {
+    const role = plan[index]!;
+    const dup = seen[role];
+    seen[role] += 1;
+    track.instrument = roleInstrument(role, genre, styleLabel, dup);
+    track.name = ROLE_NAMES[role][Math.min(dup, ROLE_NAMES[role].length - 1)]!;
+    return { track, role, index };
+  });
+}
+
+
+/** Mix chord count + bars-per-chord so band loops aren't stuck at 4 bars. */
+export function randomizePhraseTiming(state: GenerateState, seed: number, genre: Genre) {
+  const r = rng(seed ^ 0x4ba4);
+  const counts =
+    genre === "blues"
+      ? [4, 6, 8, 12]
+      : genre === "jazz" || genre === "bossa"
+        ? [4, 6, 8, 8]
+        : genre === "ambient" || genre === "minimalist" || genre === "edm" || genre === "synthwave"
+          ? [4, 6, 8, 8]
+          : [3, 4, 4, 5, 6, 6, 8, 8];
+  state.chordCount = counts[Math.floor(r() * counts.length)]!;
+
+  const barsPer =
+    genre === "ambient" || genre === "minimalist"
+      ? [2, 2, 4, 4, 8][Math.floor(r() * 5)]!
+      : [1, 2, 2, 2, 4, 4][Math.floor(r() * 6)]!;
+
+  state.lengthBeats = 4 * barsPer;
+  state.stepsPerChord = Math.min(64, Math.max(4, 16 * barsPer));
 }
 
 export function applyGenerateBand(project: Project, state: GenerateState) {
-  const style = styleById(state.styleId);
+  const timed: GenerateState = { ...state };
+  const style = styleById(timed.styleId);
+  const genre = styleGenre(style);
+  randomizePhraseTiming(timed, timed.seed, genre);
   project.tempoBpm = Math.round(style.bpm);
-  const theory = buildTheoryProgression(state);
-  const octaveBase = 12 * state.octave;
-  const names = theory.map((c) => theoryToChord(state.root, c, octaveBase).name);
+  const theory = buildTheoryProgression(timed);
+  const octaveBase = 12 * timed.octave;
+  const names = theory.map((c) => theoryToChord(timed.root, c, octaveBase).name);
   ensureScenes(project, theory.length, names);
-  // Force role diversity like desktop band
-  project.tracks.forEach((track, ti) => {
-    let role = autoRole(track, ti);
-    if (project.tracks.length >= 3) {
-      role = (["harmony", "melody", "bass", "drums"] as TrackRole[])[ti % 4]!;
-    }
+  const target = pickEnsembleSize(timed.seed, genre);
+  const ensemble = ensureEnsemble(project, target, genre, style.label, timed.seed ^ 0x11);
+  balanceEnsembleLevels(project, ensemble);
+  const barsPer = Math.max(1, Math.round(timed.lengthBeats / 4));
+  const expanded = expandTheoryBars(theory, barsPer);
+  for (const { track, role, index: ti } of ensemble) {
     const full = fillRoleFromTheory(
-      { ...state, role },
+      { ...timed, role },
       role,
-      theory,
+      expanded,
       names[0] ?? "Band",
       ti,
       "chorus",
       3,
-      (state.seed ^ (ti + 1) * 0x9e3779b9) >>> 0,
+      (timed.seed ^ (ti + 1) * 0x9e3779b9) >>> 0,
     );
-    writeTrackScenes(track, sliceFilledByBar(full, theory.length, names));
-  });
-  syncArrangement(project, theory.length, 1);
-  project.name = `Band · ${style.label} · ${NOTE_NAMES[state.root]}`;
+    writeTrackScenes(track, sliceFilledByBar(full, theory.length, names, barsPer));
+  }
+  syncArrangement(project, theory.length, barsPer);
+  project.name = `Band · ${ensemble.length} tracks · ${timed.chordCount}×${barsPer}b · ${style.label} · ${NOTE_NAMES[timed.root]}`;
 }
 
 export function applyGenerateSong(project: Project, state: GenerateState) {
@@ -1016,13 +1203,13 @@ export function applyGenerateSong(project: Project, state: GenerateState) {
 
   // Desktop-style: one scene per section, full multi-bar clip (not one scene per chord).
   const sectionDefs: { name: string; bank: TheoryChord[]; count: number; shape: MelodyShape; energy: number }[] = [
-    { name: "Intro", bank: verse, count: 2, shape: "verse", energy: 1 },
-    { name: "Verse", bank: verse, count: 4, shape: "verse", energy: 2 },
-    { name: "Chorus", bank: chorus, count: 4, shape: "chorus", energy: 3 },
-    { name: "Verse 2", bank: verse, count: 4, shape: "verse", energy: 2 },
-    { name: "Chorus 2", bank: chorus, count: 4, shape: "chorus", energy: 3 },
-    { name: "Bridge", bank: bridge, count: 2, shape: "bridge", energy: 2 },
-    { name: "Outro", bank: verse, count: 2, shape: "verse", energy: 1 },
+    { name: "Intro", bank: verse, count: theoryRng.pick([2, 2, 4, 4]), shape: "verse", energy: 1 },
+    { name: "Verse", bank: verse, count: theoryRng.pick([4, 4, 8, 8]), shape: "verse", energy: 2 },
+    { name: "Chorus", bank: chorus, count: theoryRng.pick([4, 8, 8]), shape: "chorus", energy: 3 },
+    { name: "Verse 2", bank: verse, count: theoryRng.pick([4, 8]), shape: "verse", energy: 2 },
+    { name: "Chorus 2", bank: chorus, count: theoryRng.pick([4, 8, 8]), shape: "chorus", energy: 3 },
+    { name: "Bridge", bank: bridge, count: theoryRng.pick([2, 4, 4, 8]), shape: "bridge", energy: 2 },
+    { name: "Outro", bank: verse, count: theoryRng.pick([2, 2, 4, 8]), shape: "verse", energy: 1 },
   ];
 
   const sections: { name: string; prog: TheoryChord[]; shape: MelodyShape; energy: number }[] = [];
@@ -1044,13 +1231,16 @@ export function applyGenerateSong(project: Project, state: GenerateState) {
     track.clips = track.clips.slice(0, sections.length);
   }
 
-  project.tracks.forEach((track, ti) => {
-    let role = autoRole(track, ti);
-    if (project.tracks.length >= 3) {
-      role = (["harmony", "melody", "bass", "drums"] as TrackRole[])[ti % 4]!;
-    }
+  const ensemble = ensureEnsemble(
+    project,
+    pickEnsembleSize(s.seed ^ 0x50e9, genre),
+    genre,
+    style.label,
+    s.seed ^ 0x22,
+  );
+  balanceEnsembleLevels(project, ensemble);
+  for (const { track, role, index: ti } of ensemble) {
     const scenes = sections.map((sec, i) => {
-      // Intro/outro: thinner drums
       const energy = role === "drums" && sec.energy <= 1 ? 1 : sec.energy;
       return fillRoleFromTheory(
         { ...s, role },
@@ -1063,9 +1253,8 @@ export function applyGenerateSong(project: Project, state: GenerateState) {
         (s.seed ^ (ti + 3) * 0x85ebca6b ^ i * 9176) >>> 0,
       );
     });
-    // Intro/outro energy 1 → renderDrums Light (hats + downbeat kick) — no extra mangling.
     writeTrackScenes(track, scenes);
-  });
+  }
 
   // Arrangement: each section lasts its bar count
   project.arrangement = [];
@@ -1081,7 +1270,7 @@ export function applyGenerateSong(project: Project, state: GenerateState) {
     bar += lengthBars;
   });
   project.arrangementPlay = true;
-  project.name = `Song · ${style.label} · ${NOTE_NAMES[s.root]}`;
+  project.name = `Song · ${ensemble.length} tracks · ${style.label} · ${NOTE_NAMES[s.root]}`;
 }
 
 /** Legacy helpers kept for older call sites. */
