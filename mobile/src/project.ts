@@ -2,27 +2,8 @@
 
 export type ClipKind = "midi" | "empty";
 
-/** Desktop InstrumentKind parity + demo aliases (bell/pad/lead) + guitar. */
-export type InstrumentKind =
-  | "bell"
-  | "pad"
-  | "lead"
-  | "bass"
-  | "kit"
-  | "hit"
-  | "sine"
-  | "saw"
-  | "piano"
-  | "epiano"
-  | "organ"
-  | "clav"
-  | "guitar"
-  | "brass"
-  | "strings"
-  | "flute"
-  | "reed"
-  | "perc"
-  | "gm";
+/** Instrument preset id — legacy short ids + full GM catalog (`gm-NNN-…`). */
+export type InstrumentKind = string;
 
 export type FollowAction = "none" | "next" | "prev" | "stop";
 
@@ -328,27 +309,74 @@ export function importProjectJson(raw: string): Project {
   return data;
 }
 
-export const INSTRUMENTS: { id: InstrumentKind; label: string; group: string }[] = [
-  { id: "piano", label: "Grand Piano", group: "Keys" },
-  { id: "epiano", label: "Electric Piano", group: "Keys" },
-  { id: "organ", label: "Organ", group: "Keys" },
-  { id: "clav", label: "Clav / Nylon", group: "Keys" },
-  { id: "guitar", label: "Guitar", group: "Keys" },
-  { id: "bell", label: "Bell / Vibes", group: "Keys" },
-  { id: "sine", label: "Sine", group: "Synths" },
-  { id: "saw", label: "Saw", group: "Synths" },
-  { id: "lead", label: "Signal Lead", group: "Synths" },
-  { id: "gm", label: "GM Melodic", group: "Synths" },
-  { id: "bass", label: "Electric Bass", group: "Bass" },
-  { id: "strings", label: "Strings", group: "Ensemble" },
-  { id: "pad", label: "Warm Pad", group: "Ensemble" },
-  { id: "brass", label: "Brass", group: "Ensemble" },
-  { id: "flute", label: "Flute", group: "Wind" },
-  { id: "reed", label: "Sax / Reed", group: "Wind" },
-  { id: "kit", label: "Drum Kit", group: "Percussion" },
-  { id: "hit", label: "Drum Hit", group: "Percussion" },
-  { id: "perc", label: "Marimba / Perc", group: "Percussion" },
+export type InstrumentInfo = { id: InstrumentKind; label: string; group: string; program: number };
+
+/** Legacy short ids + full FluidR3 GM melodic bank. */
+export const INSTRUMENTS: InstrumentInfo[] = [
+  { id: "piano", label: "Grand Piano", group: "Keys", program: 0 },
+  { id: "epiano", label: "Electric Piano", group: "Keys", program: 4 },
+  { id: "organ", label: "Organ", group: "Keys", program: 18 },
+  { id: "clav", label: "Clav / Nylon", group: "Keys", program: 24 },
+  { id: "guitar", label: "Guitar", group: "Guitars", program: 29 },
+  { id: "bell", label: "Bell / Vibes", group: "Mallets", program: 11 },
+  { id: "sine", label: "Sine", group: "Synths", program: 80 },
+  { id: "saw", label: "Saw", group: "Synths", program: 81 },
+  { id: "lead", label: "Signal Lead", group: "Leads", program: 87 },
+  { id: "gm", label: "GM Melodic", group: "Synths", program: 0 },
+  { id: "bass", label: "Electric Bass", group: "Bass", program: 33 },
+  { id: "strings", label: "Strings", group: "Strings", program: 48 },
+  { id: "pad", label: "Warm Pad", group: "Pads", program: 89 },
+  { id: "brass", label: "Brass", group: "Brass", program: 61 },
+  { id: "flute", label: "Flute", group: "Wind", program: 73 },
+  { id: "reed", label: "Sax / Reed", group: "Wind", program: 66 },
+  { id: "kit", label: "Drum Kit", group: "Drums", program: 0 },
+  { id: "hit", label: "Drum Hit", group: "Drums", program: 0 },
+  { id: "perc", label: "Marimba / Perc", group: "Mallets", program: 12 },
+  // Full GM 0–127 (skip ids already covered above)
+  ...Array.from({ length: 128 }, (_, program) => {
+    const table: [string, string][] = [
+      ["Keys", "Acoustic Grand"], ["Keys", "Bright Piano"], ["Keys", "Electric Grand"], ["Keys", "Honky-Tonk"],
+      ["Keys", "EP 1"], ["Keys", "EP 2"], ["Keys", "Harpsichord"], ["Keys", "Clavinet"],
+      ["Mallets", "Celesta"], ["Mallets", "Glockenspiel"], ["Mallets", "Music Box"], ["Mallets", "Vibraphone"],
+      ["Mallets", "Marimba"], ["Mallets", "Xylophone"], ["Mallets", "Tubular Bells"], ["Mallets", "Dulcimer"],
+      ["Keys", "Drawbar Organ"], ["Keys", "Perc Organ"], ["Keys", "Rock Organ"], ["Keys", "Church Organ"],
+      ["Keys", "Reed Organ"], ["Keys", "Accordion"], ["Keys", "Harmonica"], ["Keys", "Tango Accordion"],
+      ["Guitars", "Nylon Guitar"], ["Guitars", "Steel Guitar"], ["Guitars", "Jazz Guitar"], ["Guitars", "Clean Electric"],
+      ["Guitars", "Muted Guitar"], ["Guitars", "Overdrive Guitar"], ["Guitars", "Distortion Guitar"], ["Guitars", "Guitar Harmonics"],
+      ["Bass", "Acoustic Bass"], ["Bass", "Finger Bass"], ["Bass", "Pick Bass"], ["Bass", "Fretless Bass"],
+      ["Bass", "Slap Bass 1"], ["Bass", "Slap Bass 2"], ["Bass", "Synth Bass 1"], ["Bass", "Synth Bass 2"],
+      ["Strings", "Violin"], ["Strings", "Viola"], ["Strings", "Cello"], ["Strings", "Contrabass"],
+      ["Strings", "Tremolo Strings"], ["Strings", "Pizzicato"], ["Strings", "Harp"], ["Strings", "Timpani"],
+      ["Strings", "String Ensemble 1"], ["Strings", "String Ensemble 2"], ["Strings", "Synth Strings 1"], ["Strings", "Synth Strings 2"],
+      ["Choir", "Choir Aahs"], ["Choir", "Voice Oohs"], ["Choir", "Synth Voice"], ["Choir", "Orchestra Hit"],
+      ["Brass", "Trumpet"], ["Brass", "Trombone"], ["Brass", "Tuba"], ["Brass", "Muted Trumpet"],
+      ["Brass", "French Horn"], ["Brass", "Brass Section"], ["Brass", "Synth Brass 1"], ["Brass", "Synth Brass 2"],
+      ["Wind", "Soprano Sax"], ["Wind", "Alto Sax"], ["Wind", "Tenor Sax"], ["Wind", "Baritone Sax"],
+      ["Wind", "Oboe"], ["Wind", "English Horn"], ["Wind", "Bassoon"], ["Wind", "Clarinet"],
+      ["Wind", "Piccolo"], ["Wind", "Concert Flute"], ["Wind", "Recorder"], ["Wind", "Pan Flute"],
+      ["Wind", "Blown Bottle"], ["Wind", "Shakuhachi"], ["Wind", "Whistle"], ["Wind", "Ocarina"],
+      ["Leads", "Square Lead"], ["Leads", "Saw Lead"], ["Leads", "Calliope"], ["Leads", "Chiff Lead"],
+      ["Leads", "Charang"], ["Leads", "Voice Lead"], ["Leads", "Fifths Lead"], ["Leads", "Bass+Lead"],
+      ["Pads", "New Age Pad"], ["Pads", "Warm Pad GM"], ["Pads", "Poly Pad"], ["Pads", "Choir Pad"],
+      ["Pads", "Bowed Pad"], ["Pads", "Metallic Pad"], ["Pads", "Halo Pad"], ["Pads", "Sweep Pad"],
+      ["FX", "Rain"], ["FX", "Soundtrack"], ["FX", "Crystal"], ["FX", "Atmosphere"],
+      ["FX", "Brightness"], ["FX", "Goblins"], ["FX", "Echoes"], ["FX", "Sci-Fi"],
+      ["World", "Sitar"], ["World", "Banjo"], ["World", "Shamisen"], ["World", "Koto"],
+      ["World", "Kalimba"], ["World", "Bagpipe"], ["World", "Fiddle"], ["World", "Shanai"],
+      ["Percussion", "Tinkle Bell"], ["Percussion", "Agogo"], ["Percussion", "Steel Drums"], ["Percussion", "Woodblock"],
+      ["Percussion", "Taiko"], ["Percussion", "Melodic Tom"], ["Percussion", "Synth Drum"], ["Percussion", "Reverse Cymbal"],
+      ["FX", "Fret Noise"], ["FX", "Breath Noise"], ["FX", "Seashore"], ["FX", "Bird Tweet"],
+      ["FX", "Telephone"], ["FX", "Helicopter"], ["FX", "Applause"], ["FX", "Gunshot"],
+    ];
+    const [group, label] = table[program]!;
+    const id = `gm-${String(program).padStart(3, "0")}-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+    return { id, label, group, program };
+  }),
 ];
+
+export function instrumentProgram(kind: InstrumentKind): number {
+  return INSTRUMENTS.find((i) => i.id === kind)?.program ?? 0;
+}
 
 export function instrumentOptionsHtml(selected: InstrumentKind): string {
   const groups = [...new Set(INSTRUMENTS.map((i) => i.group))];

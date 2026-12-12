@@ -373,6 +373,62 @@ fn find_instrument(project: &Project, names: &[&str], kind: Option<InstrumentKin
     kind.and_then(|k| project.instruments.iter().find(|i| i.kind == k).map(|i| i.id))
 }
 
+fn pick_named(project: &Project, names: &[&str], dup: usize, kind: Option<InstrumentKind>) -> Option<InstrumentId> {
+    if names.is_empty() {
+        return find_instrument(project, &[], kind);
+    }
+    let start = dup % names.len();
+    let rotated: Vec<&str> = names[start..].iter().chain(names[..start].iter()).copied().collect();
+    find_instrument(project, &rotated, kind)
+}
+
+/// Empty armed track so the player can jam over a generated band/song.
+pub fn ensure_play_along_track(project: &mut Project) -> usize {
+    const NAME: &str = "Play Along";
+    let existing = project
+        .tracks
+        .iter()
+        .enumerate()
+        .find(|(_, t)| t.kind == TrackKind::Midi && t.name == NAME)
+        .map(|(i, _)| i);
+
+    let idx = if let Some(i) = existing {
+        i
+    } else {
+        project.add_midi_track(NAME)
+    };
+
+    // Match scene count with empty clips.
+    while project.tracks[idx].clips.len() < project.scenes.len() {
+        let n = project.tracks[idx].clips.len() + 1;
+        project.tracks[idx]
+            .clips
+            .push(Clip::empty(format!("Play {n}")));
+    }
+    for (ci, clip) in project.tracks[idx].clips.iter_mut().enumerate() {
+        *clip = Clip::empty(format!("Play {}", ci + 1));
+    }
+
+    if let Some(piano) = find_instrument(
+        project,
+        &["Grand Piano", "Acoustic Grand Piano", "Bright Acoustic Piano"],
+        Some(InstrumentKind::GrandPiano),
+    ) {
+        let _ = project.assign_instrument(idx, piano);
+    }
+
+    for (i, track) in project.tracks.iter_mut().enumerate() {
+        track.armed = i == idx;
+    }
+    if let Some(track) = project.tracks.get_mut(idx) {
+        track.muted = false;
+        track.solo = false;
+        track.volume = track.volume.max(0.7);
+        track.name = NAME.into();
+    }
+    idx
+}
+
 /// Concert-music instrumentation per role; `dup` picks an alternate for extra
 /// tracks of the same role (second melody, sustained string layer).
 fn orchestral_names(genre: Genre, role: TrackRole, dup: usize) -> &'static [&'static str] {
@@ -412,7 +468,7 @@ fn orchestral_names(genre: Genre, role: TrackRole, dup: usize) -> &'static [&'st
     }
 }
 
-/// Genre-appropriate sound for a role.
+/// Genre-appropriate sound for a role — picks from rich real-instrument pools.
 fn instrument_for(
     project: &Project,
     genre: Genre,
@@ -424,8 +480,12 @@ fn instrument_for(
     if genre.is_orchestral() {
         let label = style.label();
         let names = match (role, dup) {
-            (TrackRole::Harmony, 0) if label.contains("Pizzicato") => &["Pizzicato Strings", "Harp"][..],
-            (TrackRole::Melody, 0) if label.contains("Nocturne") => &["Grand Piano"][..],
+            (TrackRole::Harmony, 0) if label.contains("Pizzicato") => {
+                &["Pizzicato Strings", "Harp", "Orchestral Harp"][..]
+            }
+            (TrackRole::Melody, 0) if label.contains("Nocturne") => {
+                &["Grand Piano", "Acoustic Grand Piano", "Bright Acoustic Piano"][..]
+            }
             _ => orchestral_names(genre, role, dup),
         };
         let kind = match role {
@@ -433,57 +493,177 @@ fn instrument_for(
             TrackRole::Bass => Some(InstrumentKind::Strings),
             _ => Some(InstrumentKind::GrandPiano),
         };
-        return find_instrument(project, names, kind);
+        return pick_named(project, names, dup, kind);
     }
     match role {
         TrackRole::Drums => prefer_drum_kit(project, style),
         TrackRole::Bass => {
             let names: &[&str] = match genre {
-                Edm | Synthwave | Trap => &["Synth Bass 1", "Synth Bass 2"],
-                Jazz | Blues | Bossa => &["Round Jazz Bass", "Acoustic Bass"],
-                Funk => &["Slap Bass 1", "Neon Finger Bass"],
-                Ambient => &["Fretless Glow", "Neon Finger Bass"],
-                _ => &["Neon Finger Bass"],
+                Edm | Synthwave | Trap => &[
+                    "Synth Bass 1",
+                    "Synth Bass 2",
+                    "Bass + Lead",
+                    "Neon Finger Bass",
+                ],
+                Jazz | Blues | Bossa => &[
+                    "Round Jazz Bass",
+                    "Acoustic Bass",
+                    "Fretless Bass",
+                    "Finger Bass",
+                ],
+                Funk => &["Slap Bass 1", "Slap Bass 2", "Neon Finger Bass", "Pick Bass"],
+                Ambient => &["Fretless Glow", "Fretless Bass", "Neon Finger Bass", "Warm Pad"],
+                Rock | Metal => &["Pick Bass", "Neon Finger Bass", "Slap Bass 1"],
+                Country => &["Acoustic Bass", "Finger Bass", "Neon Finger Bass"],
+                _ => &[
+                    "Neon Finger Bass",
+                    "Finger Bass",
+                    "Round Jazz Bass",
+                    "Acoustic Bass",
+                    "Pick Bass",
+                ],
             };
-            find_instrument(project, names, Some(InstrumentKind::ElectricBass))
+            pick_named(project, names, dup, Some(InstrumentKind::ElectricBass))
         }
-        TrackRole::Harmony if dup > 0 => {
-            find_instrument(project, &["Warm Pad", "String Section"], Some(InstrumentKind::GrandPiano))
-        }
+        TrackRole::Harmony if dup > 0 => pick_named(
+            project,
+            &[
+                "Warm Pad",
+                "String Ensemble 1",
+                "String Section",
+                "Choir Pad",
+                "New Age Pad",
+                "Poly Synth Pad",
+                "Synth Strings 1",
+                "Halo Pad",
+            ],
+            dup,
+            Some(InstrumentKind::GrandPiano),
+        ),
         TrackRole::Harmony => {
             let names: &[&str] = match genre {
-                Jazz | RnB | HipHop | Funk => &["Neon Rhodes", "Bright EP"],
-                Ambient | Edm | Synthwave | Trap => &["Warm Pad", "Poly Synth Pad"],
-                Rock => &["Overdriven Guitar", "Rock Organ"],
-                Metal => &["Distortion Guitar"],
-                Reggae => &["Drawbar Organ", "Clean Electric"],
-                Latin | Bossa => &["Nylon Guitar"],
-                Country => &["Steel Guitar"],
-                World => &["String Section"],
-                Blues => &["Rock Organ", "Neon Rhodes"],
-                _ => &["Grand Piano"],
+                Jazz | RnB | HipHop | Funk => &[
+                    "Neon Rhodes",
+                    "Electric Piano 1",
+                    "Electric Piano 2",
+                    "Bright EP",
+                    "Clavinet",
+                    "Vibraphone",
+                ],
+                Ambient | Edm | Synthwave | Trap => &[
+                    "Warm Pad",
+                    "Poly Synth Pad",
+                    "New Age Pad",
+                    "Sweep Pad",
+                    "Atmosphere",
+                    "Choir Pad",
+                ],
+                Rock => &[
+                    "Overdriven Guitar",
+                    "Rock Organ",
+                    "Clean Electric Guitar",
+                    "Electric Piano 1",
+                    "Hammond Rock",
+                ],
+                Metal => &["Distortion Guitar", "Overdriven Guitar", "Metal Guitar", "Crunch Guitar"],
+                Reggae => &["Drawbar Organ", "Clean Electric", "Clean Electric Guitar", "Nylon Guitar"],
+                Latin | Bossa => &[
+                    "Nylon Guitar",
+                    "Classical Guitar",
+                    "Steel Guitar",
+                    "Acoustic Grand Piano",
+                    "Marimba",
+                ],
+                Country => &["Steel Guitar", "Folk Acoustic", "Acoustic Grand Piano", "Harmonica"],
+                World => &[
+                    "String Ensemble 1",
+                    "Sitar",
+                    "Koto",
+                    "Kalimba",
+                    "Pan Flute",
+                    "Shamisen",
+                ],
+                Blues => &["Rock Organ", "Neon Rhodes", "Harmonica", "Electric Piano 1"],
+                Afro => &["Marimba", "Kalimba", "Steel Drums", "Nylon Guitar", "Electric Piano 1"],
+                _ => &[
+                    "Grand Piano",
+                    "Acoustic Grand Piano",
+                    "Bright Acoustic Piano",
+                    "Electric Piano 1",
+                    "Warm Pad",
+                    "String Ensemble 1",
+                ],
             };
-            find_instrument(project, names, Some(InstrumentKind::GrandPiano))
+            pick_named(project, names, dup, Some(InstrumentKind::GrandPiano))
         }
         TrackRole::Melody => {
             let names: &[&str] = match genre {
-                Edm | Synthwave => &["Saw Lead", "Neon Solo"],
-                Trap => &["Music Box", "Glockenspiel"],
-                HipHop => &["Vibraphone"],
-                Jazz => &["Tenor Sax", "Vibraphone"],
-                Blues => &["Harmonica"],
-                RnB => &["Bright EP", "Concert Flute"],
-                Rock | Metal => &["Overdriven Guitar", "Charang Lead"],
-                Reggae => &["Harmonica", "Muted Trumpet"],
-                Latin => &["Trumpet"],
-                Bossa => &["Concert Flute"],
-                Afro => &["Marimba"],
-                Ambient => &["Celesta", "Vibraphone"],
-                Country => &["Steel Guitar", "Harmonica"],
-                World => &["Oboe", "Pan Flute"],
-                _ => &["Square Lead", "Bright EP"],
+                Edm | Synthwave => &[
+                    "Saw Lead",
+                    "Neon Solo",
+                    "Square Lead",
+                    "Charang Lead",
+                    "Calliope Lead",
+                    "Wire Lead",
+                ],
+                Trap => &["Music Box", "Glockenspiel", "Celesta", "Vibraphone", "Crystal"],
+                HipHop => &["Vibraphone", "Marimba", "Electric Piano 2", "Muted Trumpet", "Flute"],
+                Jazz => &[
+                    "Tenor Sax",
+                    "Jazz Tenor Sax",
+                    "Alto Sax",
+                    "Trumpet",
+                    "Vibraphone",
+                    "Clarinet",
+                ],
+                Blues => &["Harmonica", "Tenor Sax", "Muted Trumpet", "Overdriven Guitar"],
+                RnB => &[
+                    "Bright EP",
+                    "Electric Piano 2",
+                    "Concert Flute",
+                    "Alto Sax",
+                    "Voice Oohs",
+                ],
+                Rock | Metal => &[
+                    "Overdriven Guitar",
+                    "Distortion Guitar",
+                    "Charang Lead",
+                    "Crunch Guitar",
+                    "Metal Guitar",
+                ],
+                Reggae => &["Harmonica", "Muted Trumpet", "Steel Guitar", "Alto Sax"],
+                Latin => &["Trumpet", "Solo Trumpet", "Trombone", "Flute", "Nylon Guitar"],
+                Bossa => &["Concert Flute", "Nylon Guitar", "Classical Guitar", "Tenor Sax"],
+                Afro => &["Marimba", "Kalimba", "Steel Drums", "Pan Flute", "Trumpet"],
+                Ambient => &[
+                    "Celesta",
+                    "Vibraphone",
+                    "New Age Pad",
+                    "Pan Flute",
+                    "Warm Pad",
+                    "Harp",
+                ],
+                Country => &["Steel Guitar", "Folk Acoustic", "Harmonica", "Fiddle", "Banjo"],
+                World => &[
+                    "Oboe",
+                    "Pan Flute",
+                    "Sitar",
+                    "Shakuhachi",
+                    "Koto",
+                    "Fiddle",
+                    "Shamisen",
+                ],
+                _ => &[
+                    "Square Lead",
+                    "Bright EP",
+                    "Concert Flute",
+                    "Alto Sax",
+                    "Solo Violin",
+                    "Trumpet",
+                    "Clean Electric Guitar",
+                ],
             };
-            find_instrument(project, names, Some(InstrumentKind::MelodicSf))
+            pick_named(project, names, dup, Some(InstrumentKind::MelodicSf))
         }
     }
 }
@@ -643,12 +823,15 @@ fn resize_ensemble(
     let orchestral = genre.is_orchestral();
     let plan = role_plan(target, rng, genre);
 
-    // MIDI track indices (preserve Return / Group / Audio at the end).
+    // MIDI track indices (skip Play Along + non-MIDI returns/groups).
+    let is_band_midi = |t: &nsr_core::Track| {
+        t.kind == TrackKind::Midi && t.name != "Play Along"
+    };
     let mut midi: Vec<usize> = project
         .tracks
         .iter()
         .enumerate()
-        .filter(|(_, t)| t.kind == TrackKind::Midi)
+        .filter(|(_, t)| is_band_midi(t))
         .map(|(i, _)| i)
         .collect();
 
@@ -672,7 +855,7 @@ fn resize_ensemble(
             .tracks
             .iter()
             .enumerate()
-            .filter(|(_, t)| t.kind == TrackKind::Midi)
+            .filter(|(_, t)| is_band_midi(t))
             .map(|(i, _)| i)
             .collect();
     }
@@ -988,10 +1171,12 @@ pub fn apply_generate_song(project: &mut Project, state: &mut GenerateState, sur
     project.arrangement.length_beats = cursor;
     project.arrangement_play = true;
 
+    ensure_play_along_track(project);
+
     let total_bars: usize = form.iter().map(|(_, b)| b).sum();
     let form_text: Vec<&str> = form.iter().map(|(s, _)| s.label()).collect();
     let mut msg = format!(
-        "Random song · {} tracks · {} ({}) · {} {} · {:.0} BPM · {} bars · {}",
+        "Random song · {} tracks + Play Along · {} ({}) · {} {} · {:.0} BPM · {} bars · {}",
         roles.len(),
         style.label(),
         genre.label(),

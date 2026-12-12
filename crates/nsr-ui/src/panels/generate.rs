@@ -1759,9 +1759,10 @@ pub fn apply_generate_band(
         let msg = apply_generate_with_role(project, t, state, role)?;
         parts.push(msg);
     }
+    super::generate_song::ensure_play_along_track(project);
     let bars = (state.length_beats / 4.0).max(0.5);
     Ok(format!(
-        "Random band · {} tracks · {} chords × {:.0} bars · {}st/{:.0}b · {} {}",
+        "Random band · {} tracks + Play Along · {} chords × {:.0} bars · {}st/{:.0}b · {} {}",
         roles.len(),
         state.chord_count,
         bars,

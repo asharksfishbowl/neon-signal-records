@@ -5,7 +5,7 @@
 
 import { Synthesizer, waitForReady } from "js-synthesizer";
 import type { ISequencer } from "js-synthesizer";
-import type { InstrumentKind } from "../project";
+import { instrumentProgram, type InstrumentKind } from "../project";
 
 /** Packaged with the app (desktop does the same). Remote is last-resort only. */
 const SF2_BUNDLED = "/soundfonts/FluidR3_GM.sf2";
@@ -15,28 +15,16 @@ const SF2_CACHE_KEY = "nsr-fluidr3-gm-v3.1";
 const WASM_SCRIPT = "/wasm/libfluidsynth-2.4.6.js";
 const PREF_KEY = "nsr-prefer-soundfont";
 
-/** GM program per InstrumentKind (drums use channel 9). */
-export const GM_PROGRAM: Record<InstrumentKind, number> = {
-  piano: 0, // Acoustic Grand
-  epiano: 4, // Electric Piano 1
-  organ: 18, // Rock Organ
-  clav: 24, // Nylon Guitar (latin/bossa chord beds)
-  guitar: 29, // Overdriven Guitar (rock/metal); steel folk uses same family
-  bell: 11, // Vibraphone
-  sine: 80, // Square Lead (rare)
-  saw: 81, // Saw Lead (EDM)
-  lead: 87, // Bass & Lead
-  gm: 0,
-  bass: 33, // Fingered Bass
-  strings: 48, // String Ensemble 1
-  pad: 89, // Pad 2 (warm)
-  brass: 61, // Brass Section
-  flute: 73, // Flute
-  reed: 66, // Alto Sax
-  kit: 0,
-  hit: 0,
-  perc: 12, // Marimba
-};
+/** GM program for any instrument id (drums use channel 9). */
+export function gmProgramFor(kind: InstrumentKind): number {
+  return instrumentProgram(kind);
+}
+
+/** @deprecated prefer gmProgramFor — kept for older call sites */
+export const GM_PROGRAM: Record<string, number> = new Proxy(
+  {},
+  { get: (_t, prop) => (typeof prop === "string" ? gmProgramFor(prop) : 0) },
+);
 
 let synth: Synthesizer | null = null;
 let node: AudioNode | null = null;
@@ -378,7 +366,7 @@ export function sfNoteOn(kind: InstrumentKind, note: number, velocity = 90) {
   const ch = channelFor(kind);
   clearPendingOff(ch, note);
   if (kind !== "kit" && kind !== "hit") {
-    synth.midiProgramChange(ch, GM_PROGRAM[kind] ?? 0);
+    synth.midiProgramChange(ch, gmProgramFor(kind));
   }
   // Retrigger: silence previous sounding note first for clean attacks.
   try {
@@ -419,7 +407,7 @@ export function sfPlayAt(
   // Program change immediately so the scheduled note uses the right patch.
   if (kind !== "kit" && kind !== "hit") {
     try {
-      synth.midiProgramChange(ch, GM_PROGRAM[kind] ?? 0);
+      synth.midiProgramChange(ch, gmProgramFor(kind));
     } catch {
       /* */
     }

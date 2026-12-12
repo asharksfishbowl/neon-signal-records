@@ -28,6 +28,8 @@ pub use device_rack::draw_device_rack;
 pub use file_menu::{draw_file_menu, draw_save_button, FileAction};
 pub use toast::ToastQueue;
 pub use generate_song::apply_generate_song;
+#[allow(unused_imports)]
+pub use generate_song::ensure_play_along_track;
 pub use generate::{
     apply_generate, apply_generate_band, auto_role_for_track, draw_generate_window,
     GenerateAction, GenerateState,

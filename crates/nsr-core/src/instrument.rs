@@ -258,157 +258,204 @@ impl InstrumentPreset {
         }
     }
 
-    /// Factory presets shipped with Neon Signal Records — grouped by section.
+    /// Factory presets — full GM melodic set + sampled bass/drums + aliases.
     pub fn factory_bank() -> Vec<Self> {
-        vec![
-            // ── Keys ──────────────────────────────────────────────
-            Self::grand_piano("Grand Piano"),
-            Self::electric_piano("Neon Rhodes"),
-            Self::melodic_sf("Bright EP", "Keys", 5, 0.58),
-            Self::melodic_sf("Harpsichord", "Keys", 6, 0.58),
-            Self::melodic_sf("Celesta", "Keys", 8, 0.58),
-            Self::melodic_sf("Glockenspiel", "Keys", 9, 0.58),
-            Self::melodic_sf("Music Box", "Keys", 10, 0.58),
-            Self::melodic_sf("Vibraphone", "Keys", 11, 0.58),
-            Self::melodic_sf("Marimba", "Keys", 12, 0.58),
-            Self::melodic_sf("Xylophone", "Keys", 13, 0.58),
-            Self::melodic_sf("Tubular Bells", "Keys", 14, 0.58),
-            Self::melodic_sf("Dulcimer", "Keys", 15, 0.58),
-            Self::melodic_sf("Drawbar Organ", "Keys", 16, 0.58),
-            Self::melodic_sf("Percussive Organ", "Keys", 17, 0.58),
-            Self::melodic_sf("Rock Organ", "Keys", 18, 0.58),
-            Self::melodic_sf("Church Organ", "Keys", 19, 0.58),
-            Self::melodic_sf("Reed Organ", "Keys", 20, 0.58),
-            Self::melodic_sf("Accordion", "Keys", 21, 0.58),
-            Self::melodic_sf("Harmonica", "Keys", 22, 0.58),
-            Self::clav("Clav Pulse"),
-            // ── Leads (melody) ────────────────────────────────────
-            Self::melodic_sf("Square Lead", "Leads", 80, 0.58),
-            Self::melodic_sf("Saw Lead", "Leads", 81, 0.58),
-            Self::melodic_sf("Calliope Lead", "Leads", 82, 0.58),
-            Self::melodic_sf("Chiff Lead", "Leads", 83, 0.58),
-            Self::melodic_sf("Charang Lead", "Leads", 84, 0.58),
-            Self::melodic_sf("Voice Lead", "Leads", 85, 0.58),
-            Self::melodic_sf("Fifths Lead", "Leads", 86, 0.58),
-            Self::melodic_sf("Bass + Lead", "Leads", 87, 0.58),
-            Self::melodic_sf("Neon Solo", "Leads", 81, 0.58),
-            Self::melodic_sf("Wire Lead", "Leads", 80, 0.58),
-            Self::saw("Signal Lead"),
-            // ── Pads / harmony ────────────────────────────────────
-            Self::melodic_sf("New Age Pad", "Pads", 88, 0.58),
-            Self::melodic_sf("Warm Pad", "Pads", 89, 0.58),
-            Self::melodic_sf("Poly Synth Pad", "Pads", 90, 0.58),
-            Self::melodic_sf("Choir Pad", "Pads", 91, 0.58),
-            Self::melodic_sf("Bowed Pad", "Pads", 92, 0.58),
-            Self::melodic_sf("Metallic Pad", "Pads", 93, 0.58),
-            Self::melodic_sf("Halo Pad", "Pads", 94, 0.58),
-            Self::melodic_sf("Sweep Pad", "Pads", 95, 0.58),
-            Self::melodic_sf("Glass Pad", "Pads", 88, 0.58),
-            Self::sine("Neon Pad"),
-            // ── Bass (SF samples preferred; modeled finger bass as fallback) ──
-            Self::electric_bass_prog("Neon Finger Bass", 33),
-            Self::electric_bass_prog("Round Jazz Bass", 32),
-            Self::electric_bass_prog("Sunset Bass", 34),
-            Self::electric_bass_prog("Fretless Glow", 35),
-            Self::melodic_sf("Acoustic Bass", "Bass", 32, 0.64),
-            Self::melodic_sf("Finger Bass", "Bass", 33, 0.64),
-            Self::melodic_sf("Pick Bass", "Bass", 34, 0.64),
-            Self::melodic_sf("Fretless Bass", "Bass", 35, 0.62),
-            Self::melodic_sf("Slap Bass 1", "Bass", 36, 0.62),
-            Self::melodic_sf("Slap Bass 2", "Bass", 37, 0.62),
-            Self::melodic_sf("Synth Bass 1", "Bass", 38, 0.55),
-            Self::melodic_sf("Synth Bass 2", "Bass", 39, 0.55),
-            // ── Guitars ───────────────────────────────────────────
-            Self::melodic_sf("Nylon Guitar", "Guitars", 24, 0.58),
-            Self::melodic_sf("Steel Guitar", "Guitars", 25, 0.58),
-            Self::melodic_sf("Jazz Guitar", "Guitars", 26, 0.58),
-            Self::melodic_sf("Clean Electric", "Guitars", 27, 0.58),
-            Self::melodic_sf("Muted Guitar", "Guitars", 28, 0.58),
-            Self::melodic_sf("Overdriven Guitar", "Guitars", 29, 0.58),
-            Self::melodic_sf("Distortion Guitar", "Guitars", 30, 0.58),
-            Self::melodic_sf("Guitar Harmonics", "Guitars", 31, 0.58),
-            // ── Brass ─────────────────────────────────────────────
-            Self::melodic_sf("Trumpet", "Brass", 56, 0.58),
-            Self::melodic_sf("Trombone", "Brass", 57, 0.58),
-            Self::melodic_sf("Tuba", "Brass", 58, 0.58),
-            Self::melodic_sf("Muted Trumpet", "Brass", 59, 0.58),
-            Self::melodic_sf("French Horn", "Brass", 60, 0.58),
-            Self::melodic_sf("Brass Section", "Brass", 61, 0.58),
-            Self::melodic_sf("Synth Brass 1", "Brass", 62, 0.58),
-            Self::melodic_sf("Synth Brass 2", "Brass", 63, 0.58),
-            Self::brass("Warm Horns"),
-            // ── Wind / reeds ──────────────────────────────────────
-            Self::melodic_sf("Soprano Sax", "Wind", 64, 0.58),
-            Self::melodic_sf("Alto Sax", "Wind", 65, 0.58),
-            Self::melodic_sf("Tenor Sax", "Wind", 66, 0.58),
-            Self::melodic_sf("Baritone Sax", "Wind", 67, 0.58),
-            Self::melodic_sf("Oboe", "Wind", 68, 0.58),
-            Self::melodic_sf("English Horn", "Wind", 69, 0.58),
-            Self::melodic_sf("Bassoon", "Wind", 70, 0.58),
-            Self::melodic_sf("Clarinet", "Wind", 71, 0.58),
-            Self::melodic_sf("Piccolo", "Wind", 72, 0.58),
-            Self::melodic_sf("Concert Flute", "Wind", 73, 0.58),
-            Self::melodic_sf("Recorder", "Wind", 74, 0.58),
-            Self::melodic_sf("Pan Flute", "Wind", 75, 0.58),
-            Self::melodic_sf("Blown Bottle", "Wind", 76, 0.58),
-            Self::melodic_sf("Shakuhachi", "Wind", 77, 0.58),
-            Self::melodic_sf("Whistle", "Wind", 78, 0.58),
-            Self::melodic_sf("Ocarina", "Wind", 79, 0.58),
-            Self::flute("Airy Wind"),
-            Self::reed("Reed Ensemble"),
-            // ── Strings / orchestra ───────────────────────────────
-            Self::strings_sf("String Section", 48),
-            Self::strings_sf("Velvet Ensemble", 49),
-            Self::strings_sf("Cinema Strings", 44),
-            Self::strings_sf("Pizzicato Strings", 45),
-            Self::strings_sf("Harp", 46),
-            Self::strings_sf("Timpani Orch", 47),
-            Self::strings_sf("Solo Violin", 40),
-            Self::strings_sf("Solo Viola", 41),
-            Self::strings_sf("Solo Cello", 42),
-            Self::strings_sf("Contrabass", 43),
-            // ── Choir / voice ─────────────────────────────────────
-            Self::melodic_sf("Choir Aahs", "Choir", 52, 0.58),
-            Self::melodic_sf("Voice Oohs", "Choir", 53, 0.58),
-            Self::melodic_sf("Synth Voice", "Choir", 54, 0.58),
-            Self::melodic_sf("Orchestra Hit", "Choir", 55, 0.58),
-            // ── Ethnic / world ────────────────────────────────────
-            Self::melodic_sf("Sitar", "World", 104, 0.58),
-            Self::melodic_sf("Banjo", "World", 105, 0.58),
-            Self::melodic_sf("Shamisen", "World", 106, 0.58),
-            Self::melodic_sf("Koto", "World", 107, 0.58),
-            Self::melodic_sf("Kalimba", "World", 108, 0.58),
-            Self::melodic_sf("Bagpipe", "World", 109, 0.58),
-            Self::melodic_sf("Fiddle", "World", 110, 0.58),
-            Self::melodic_sf("Shanai", "World", 111, 0.58),
-            // ── FX / atmosphere ───────────────────────────────────
-            Self::melodic_sf("Rain FX", "FX", 96, 0.58),
-            Self::melodic_sf("Soundtrack", "FX", 97, 0.58),
-            Self::melodic_sf("Crystal", "FX", 98, 0.58),
-            Self::melodic_sf("Atmosphere", "FX", 99, 0.58),
-            Self::melodic_sf("Brightness", "FX", 100, 0.58),
-            Self::melodic_sf("Goblins", "FX", 101, 0.58),
-            Self::melodic_sf("Echoes", "FX", 102, 0.58),
-            Self::melodic_sf("Sci-Fi", "FX", 103, 0.58),
-            // ── Synths (utility) ──────────────────────────────────
-            Self::sine("Glow Bell"),
-            Self::melodic_sf("Ice Rain", "Synths", 96, 0.58),
-            Self::melodic_sf("Poly Synth", "Synths", 90, 0.58),
-            // ── Drums ─────────────────────────────────────────────
-            Self::drum_kit("Standard Kit", 0),
-            Self::drum_kit("Room Kit", 8),
-            Self::drum_kit("Power Kit", 16),
-            Self::drum_kit("Electronic Kit", 24),
-            Self::drum_kit("Analog 808 Kit", 25),
-            Self::drum_kit("Jazz Kit", 32),
-            Self::drum_kit("Brush Kit", 40),
-            Self::drum_kit("Orchestra Kit", 48),
-            // Tuned perc + stubs
-            Self::perc_tuned("Timpani"),
-            Self::perc_tuned("Deep Tom"),
-            Self::sampler_stub("Kick Stub"),
-            Self::sampler_stub("Snare Stub"),
-            Self::sampler_stub("Hat Stub"),
-        ]
+        let mut out = Vec::with_capacity(160);
+        // ── Keys / procedural ─────────────────────────────
+        out.push(Self::grand_piano("Grand Piano"));
+        out.push(Self::electric_piano("Neon Rhodes"));
+        out.push(Self::organ("Drawbar Organ Live"));
+        out.push(Self::clav("Clav Pulse"));
+        out.push(Self::brass("Warm Horns"));
+        out.push(Self::flute("Airy Wind"));
+        out.push(Self::reed("Reed Ensemble"));
+        out.push(Self::sine("Neon Pad"));
+        out.push(Self::sine("Glow Bell"));
+        out.push(Self::saw("Signal Lead"));
+        // ── Sampled electric bass (FreePats) ─────────────
+        out.push(Self::electric_bass_prog("Neon Finger Bass", 33));
+        out.push(Self::electric_bass_prog("Round Jazz Bass", 32));
+        out.push(Self::electric_bass_prog("Sunset Bass", 34));
+        out.push(Self::electric_bass_prog("Fretless Glow", 35));
+        // ── Full General MIDI melodic bank (FluidR3) ─────
+        out.push(Self::melodic_sf("Acoustic Grand Piano", "Keys", 0, 0.58));
+        out.push(Self::melodic_sf("Bright Acoustic Piano", "Keys", 1, 0.58));
+        out.push(Self::melodic_sf("Electric Grand Piano", "Keys", 2, 0.58));
+        out.push(Self::melodic_sf("Honky-Tonk Piano", "Keys", 3, 0.58));
+        out.push(Self::melodic_sf("Electric Piano 1", "Keys", 4, 0.58));
+        out.push(Self::melodic_sf("Electric Piano 2", "Keys", 5, 0.58));
+        out.push(Self::melodic_sf("Harpsichord", "Keys", 6, 0.58));
+        out.push(Self::melodic_sf("Clavinet", "Keys", 7, 0.58));
+        out.push(Self::melodic_sf("Celesta", "Mallets", 8, 0.58));
+        out.push(Self::melodic_sf("Glockenspiel", "Mallets", 9, 0.58));
+        out.push(Self::melodic_sf("Music Box", "Mallets", 10, 0.58));
+        out.push(Self::melodic_sf("Vibraphone", "Mallets", 11, 0.58));
+        out.push(Self::melodic_sf("Marimba", "Mallets", 12, 0.58));
+        out.push(Self::melodic_sf("Xylophone", "Mallets", 13, 0.58));
+        out.push(Self::melodic_sf("Tubular Bells", "Mallets", 14, 0.58));
+        out.push(Self::melodic_sf("Dulcimer", "Mallets", 15, 0.58));
+        out.push(Self::melodic_sf("Drawbar Organ", "Keys", 16, 0.58));
+        out.push(Self::melodic_sf("Percussive Organ", "Keys", 17, 0.58));
+        out.push(Self::melodic_sf("Rock Organ", "Keys", 18, 0.58));
+        out.push(Self::melodic_sf("Church Organ", "Keys", 19, 0.58));
+        out.push(Self::melodic_sf("Reed Organ", "Keys", 20, 0.58));
+        out.push(Self::melodic_sf("Accordion", "Keys", 21, 0.58));
+        out.push(Self::melodic_sf("Harmonica", "Keys", 22, 0.58));
+        out.push(Self::melodic_sf("Tango Accordion", "Keys", 23, 0.58));
+        out.push(Self::melodic_sf("Nylon Guitar", "Guitars", 24, 0.58));
+        out.push(Self::melodic_sf("Steel Guitar", "Guitars", 25, 0.58));
+        out.push(Self::melodic_sf("Jazz Guitar", "Guitars", 26, 0.58));
+        out.push(Self::melodic_sf("Clean Electric Guitar", "Guitars", 27, 0.58));
+        out.push(Self::melodic_sf("Muted Guitar", "Guitars", 28, 0.58));
+        out.push(Self::melodic_sf("Overdriven Guitar", "Guitars", 29, 0.58));
+        out.push(Self::melodic_sf("Distortion Guitar", "Guitars", 30, 0.58));
+        out.push(Self::melodic_sf("Guitar Harmonics", "Guitars", 31, 0.58));
+        out.push(Self::melodic_sf("Acoustic Bass", "Bass", 32, 0.64));
+        out.push(Self::melodic_sf("Finger Bass", "Bass", 33, 0.64));
+        out.push(Self::melodic_sf("Pick Bass", "Bass", 34, 0.64));
+        out.push(Self::melodic_sf("Fretless Bass", "Bass", 35, 0.64));
+        out.push(Self::melodic_sf("Slap Bass 1", "Bass", 36, 0.64));
+        out.push(Self::melodic_sf("Slap Bass 2", "Bass", 37, 0.64));
+        out.push(Self::melodic_sf("Synth Bass 1", "Bass", 38, 0.64));
+        out.push(Self::melodic_sf("Synth Bass 2", "Bass", 39, 0.64));
+        out.push(Self::melodic_sf("Solo Violin", "Strings", 40, 0.58));
+        out.push(Self::melodic_sf("Solo Viola", "Strings", 41, 0.58));
+        out.push(Self::melodic_sf("Solo Cello", "Strings", 42, 0.58));
+        out.push(Self::melodic_sf("Contrabass", "Strings", 43, 0.58));
+        out.push(Self::melodic_sf("Tremolo Strings", "Strings", 44, 0.58));
+        out.push(Self::melodic_sf("Pizzicato Strings", "Strings", 45, 0.58));
+        out.push(Self::melodic_sf("Orchestral Harp", "Strings", 46, 0.58));
+        out.push(Self::melodic_sf("Timpani Orch", "Strings", 47, 0.58));
+        out.push(Self::melodic_sf("String Ensemble 1", "Strings", 48, 0.58));
+        out.push(Self::melodic_sf("String Ensemble 2", "Strings", 49, 0.58));
+        out.push(Self::melodic_sf("Synth Strings 1", "Strings", 50, 0.58));
+        out.push(Self::melodic_sf("Synth Strings 2", "Strings", 51, 0.58));
+        out.push(Self::melodic_sf("Choir Aahs", "Choir", 52, 0.58));
+        out.push(Self::melodic_sf("Voice Oohs", "Choir", 53, 0.58));
+        out.push(Self::melodic_sf("Synth Voice", "Choir", 54, 0.58));
+        out.push(Self::melodic_sf("Orchestra Hit", "Choir", 55, 0.58));
+        out.push(Self::melodic_sf("Trumpet", "Brass", 56, 0.58));
+        out.push(Self::melodic_sf("Trombone", "Brass", 57, 0.58));
+        out.push(Self::melodic_sf("Tuba", "Brass", 58, 0.58));
+        out.push(Self::melodic_sf("Muted Trumpet", "Brass", 59, 0.58));
+        out.push(Self::melodic_sf("French Horn", "Brass", 60, 0.58));
+        out.push(Self::melodic_sf("Brass Section", "Brass", 61, 0.58));
+        out.push(Self::melodic_sf("Synth Brass 1", "Brass", 62, 0.58));
+        out.push(Self::melodic_sf("Synth Brass 2", "Brass", 63, 0.58));
+        out.push(Self::melodic_sf("Soprano Sax", "Wind", 64, 0.58));
+        out.push(Self::melodic_sf("Alto Sax", "Wind", 65, 0.58));
+        out.push(Self::melodic_sf("Tenor Sax", "Wind", 66, 0.58));
+        out.push(Self::melodic_sf("Baritone Sax", "Wind", 67, 0.58));
+        out.push(Self::melodic_sf("Oboe", "Wind", 68, 0.58));
+        out.push(Self::melodic_sf("English Horn", "Wind", 69, 0.58));
+        out.push(Self::melodic_sf("Bassoon", "Wind", 70, 0.58));
+        out.push(Self::melodic_sf("Clarinet", "Wind", 71, 0.58));
+        out.push(Self::melodic_sf("Piccolo", "Wind", 72, 0.58));
+        out.push(Self::melodic_sf("Concert Flute", "Wind", 73, 0.58));
+        out.push(Self::melodic_sf("Recorder", "Wind", 74, 0.58));
+        out.push(Self::melodic_sf("Pan Flute", "Wind", 75, 0.58));
+        out.push(Self::melodic_sf("Blown Bottle", "Wind", 76, 0.58));
+        out.push(Self::melodic_sf("Shakuhachi", "Wind", 77, 0.58));
+        out.push(Self::melodic_sf("Whistle", "Wind", 78, 0.58));
+        out.push(Self::melodic_sf("Ocarina", "Wind", 79, 0.58));
+        out.push(Self::melodic_sf("Square Lead", "Leads", 80, 0.58));
+        out.push(Self::melodic_sf("Saw Lead", "Leads", 81, 0.58));
+        out.push(Self::melodic_sf("Calliope Lead", "Leads", 82, 0.58));
+        out.push(Self::melodic_sf("Chiff Lead", "Leads", 83, 0.58));
+        out.push(Self::melodic_sf("Charang Lead", "Leads", 84, 0.58));
+        out.push(Self::melodic_sf("Voice Lead", "Leads", 85, 0.58));
+        out.push(Self::melodic_sf("Fifths Lead", "Leads", 86, 0.58));
+        out.push(Self::melodic_sf("Bass + Lead", "Leads", 87, 0.58));
+        out.push(Self::melodic_sf("New Age Pad", "Pads", 88, 0.58));
+        out.push(Self::melodic_sf("Warm Pad", "Pads", 89, 0.58));
+        out.push(Self::melodic_sf("Poly Synth Pad", "Pads", 90, 0.58));
+        out.push(Self::melodic_sf("Choir Pad", "Pads", 91, 0.58));
+        out.push(Self::melodic_sf("Bowed Pad", "Pads", 92, 0.58));
+        out.push(Self::melodic_sf("Metallic Pad", "Pads", 93, 0.58));
+        out.push(Self::melodic_sf("Halo Pad", "Pads", 94, 0.58));
+        out.push(Self::melodic_sf("Sweep Pad", "Pads", 95, 0.58));
+        out.push(Self::melodic_sf("Rain FX", "FX", 96, 0.58));
+        out.push(Self::melodic_sf("Soundtrack", "FX", 97, 0.58));
+        out.push(Self::melodic_sf("Crystal", "FX", 98, 0.58));
+        out.push(Self::melodic_sf("Atmosphere", "FX", 99, 0.58));
+        out.push(Self::melodic_sf("Brightness", "FX", 100, 0.58));
+        out.push(Self::melodic_sf("Goblins", "FX", 101, 0.58));
+        out.push(Self::melodic_sf("Echoes", "FX", 102, 0.58));
+        out.push(Self::melodic_sf("Sci-Fi", "FX", 103, 0.58));
+        out.push(Self::melodic_sf("Sitar", "World", 104, 0.58));
+        out.push(Self::melodic_sf("Banjo", "World", 105, 0.58));
+        out.push(Self::melodic_sf("Shamisen", "World", 106, 0.58));
+        out.push(Self::melodic_sf("Koto", "World", 107, 0.58));
+        out.push(Self::melodic_sf("Kalimba", "World", 108, 0.58));
+        out.push(Self::melodic_sf("Bagpipe", "World", 109, 0.58));
+        out.push(Self::melodic_sf("Fiddle", "World", 110, 0.58));
+        out.push(Self::melodic_sf("Shanai", "World", 111, 0.58));
+        out.push(Self::melodic_sf("Tinkle Bell", "Percussion", 112, 0.58));
+        out.push(Self::melodic_sf("Agogo", "Percussion", 113, 0.58));
+        out.push(Self::melodic_sf("Steel Drums", "Percussion", 114, 0.58));
+        out.push(Self::melodic_sf("Woodblock", "Percussion", 115, 0.58));
+        out.push(Self::melodic_sf("Taiko Drum", "Percussion", 116, 0.58));
+        out.push(Self::melodic_sf("Melodic Tom", "Percussion", 117, 0.58));
+        out.push(Self::melodic_sf("Synth Drum", "Percussion", 118, 0.58));
+        out.push(Self::melodic_sf("Reverse Cymbal", "Percussion", 119, 0.58));
+        out.push(Self::melodic_sf("Guitar Fret Noise", "FX", 120, 0.58));
+        out.push(Self::melodic_sf("Breath Noise", "FX", 121, 0.58));
+        out.push(Self::melodic_sf("Seashore", "FX", 122, 0.58));
+        out.push(Self::melodic_sf("Bird Tweet", "FX", 123, 0.58));
+        out.push(Self::melodic_sf("Telephone Ring", "FX", 124, 0.58));
+        out.push(Self::melodic_sf("Helicopter", "FX", 125, 0.58));
+        out.push(Self::melodic_sf("Applause", "FX", 126, 0.58));
+        out.push(Self::melodic_sf("Gunshot", "FX", 127, 0.58));
+        out.push(Self::melodic_sf("Bright EP", "Keys", 5, 0.58));
+        out.push(Self::melodic_sf("Hammond Rock", "Keys", 18, 0.58));
+        out.push(Self::melodic_sf("Classical Guitar", "Guitars", 24, 0.58));
+        out.push(Self::melodic_sf("Folk Acoustic", "Guitars", 25, 0.58));
+        out.push(Self::melodic_sf("Clean Electric", "Guitars", 27, 0.58));
+        out.push(Self::melodic_sf("Crunch Guitar", "Guitars", 29, 0.58));
+        out.push(Self::melodic_sf("Metal Guitar", "Guitars", 30, 0.58));
+        out.push(Self::melodic_sf("Fingered Bass GM", "Bass", 33, 0.64));
+        out.push(Self::melodic_sf("Concert Violin", "Strings", 40, 0.58));
+        out.push(Self::melodic_sf("Concert Cello", "Strings", 42, 0.58));
+        out.push(Self::melodic_sf("Harp", "Strings", 46, 0.58));
+        out.push(Self::melodic_sf("String Section", "Strings", 48, 0.58));
+        out.push(Self::melodic_sf("Velvet Ensemble", "Strings", 49, 0.58));
+        out.push(Self::melodic_sf("Cinema Strings", "Strings", 48, 0.58));
+        out.push(Self::melodic_sf("Tremolo Cinema", "Strings", 44, 0.58));
+        out.push(Self::melodic_sf("Solo Trumpet", "Brass", 56, 0.58));
+        out.push(Self::melodic_sf("Warm Horns SF", "Brass", 61, 0.58));
+        out.push(Self::melodic_sf("Jazz Alto Sax", "Wind", 65, 0.58));
+        out.push(Self::melodic_sf("Jazz Tenor Sax", "Wind", 66, 0.58));
+        out.push(Self::melodic_sf("Airy Flute", "Wind", 73, 0.58));
+        out.push(Self::melodic_sf("Neon Solo", "Leads", 81, 0.58));
+        out.push(Self::melodic_sf("Wire Lead", "Leads", 80, 0.58));
+        out.push(Self::melodic_sf("Glass Pad", "Pads", 89, 0.58));
+        // ── String-section kind (shared SF bus) ──────────
+        out.push(Self::strings_sf("String Section Live", 48));
+        out.push(Self::strings_sf("Velvet Ensemble Live", 49));
+        out.push(Self::strings_sf("Cinema Strings Live", 48));
+        out.push(Self::strings_sf("Pizzicato Live", 45));
+        out.push(Self::strings_sf("Harp Live", 46));
+        out.push(Self::strings_sf("Timpani Orch Live", 47));
+        out.push(Self::strings_sf("Solo Violin Live", 40));
+        out.push(Self::strings_sf("Solo Viola Live", 41));
+        out.push(Self::strings_sf("Solo Cello Live", 42));
+        out.push(Self::strings_sf("Contrabass Live", 43));
+        // ── Drum kits (channel 10) ───────────────────────
+        out.push(Self::drum_kit("Standard Kit", 0));
+        out.push(Self::drum_kit("Room Kit", 8));
+        out.push(Self::drum_kit("Power Kit", 16));
+        out.push(Self::drum_kit("Electronic Kit", 24));
+        out.push(Self::drum_kit("Analog 808 Kit", 25));
+        out.push(Self::drum_kit("Jazz Kit", 32));
+        out.push(Self::drum_kit("Brush Kit", 40));
+        out.push(Self::drum_kit("Orchestra Kit", 48));
+        out.push(Self::drum_kit("SFX Kit", 56));
+        out.push(Self::perc_tuned("Timpani"));
+        out.push(Self::perc_tuned("Deep Tom"));
+        out.push(Self::sampler_stub("Kick Stub"));
+        out.push(Self::sampler_stub("Snare Stub"));
+        out.push(Self::sampler_stub("Hat Stub"));
+        out
     }
+
 }
