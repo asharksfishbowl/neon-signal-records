@@ -43,6 +43,7 @@ fn load_window_icon() -> Option<eframe::egui::IconData> {
 
 fn main() -> eframe::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    nsr_ui::install_panic_hook();
 
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_inner_size([1280.0, 800.0])

@@ -64,6 +64,8 @@ pub struct SettingsAction {
     pub audio_refresh: bool,
     /// Switch DAW output to this device name.
     pub audio_select: Option<String>,
+    /// Open a prefilled GitHub issue (crash / bug report).
+    pub report_bug: bool,
 }
 
 /// Snapshot of live values the Settings page needs to render.
@@ -196,7 +198,9 @@ pub fn draw_settings(
                             );
                         }
                         SettingsTab::About => {
-                            draw_about_tab(ui);
+                            if draw_about_tab(ui) {
+                                action.report_bug = true;
+                            }
                         }
                     }
                 });
@@ -432,7 +436,8 @@ fn draw_interface_tab(
     );
 }
 
-fn draw_about_tab(ui: &mut Ui) {
+/// Returns true when the user clicks “Report a problem”.
+fn draw_about_tab(ui: &mut Ui) -> bool {
     ui.label(
         RichText::new("Neon Signal Records")
             .strong()
@@ -448,4 +453,13 @@ fn draw_about_tab(ui: &mut Ui) {
             .small()
             .weak(),
     );
+    ui.add_space(12.0);
+    ui.label(
+        RichText::new("Crashes and Generate failures can open a GitHub issue with details filled in.")
+            .small()
+            .weak(),
+    );
+    ui.button("Report a problem…")
+        .on_hover_text("Opens GitHub issues/new in your browser")
+        .clicked()
 }

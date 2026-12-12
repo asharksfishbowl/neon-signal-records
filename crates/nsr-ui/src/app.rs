@@ -1,3 +1,5 @@
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
 use eframe::egui;
 use nsr_audio::{
     ClipFeel,
@@ -13,6 +15,10 @@ use nsr_midi::{
     PushMidir, PushModel, PushStub,
 };
 
+use crate::crash_report::{
+    clear_pending, draw_crash_dialog, open_github_issue, panic_payload_message, save_pending,
+    take_pending, CrashDialogAction, CrashReport,
+};
 use crate::panels::{
     apply_generate, apply_generate_band, apply_generate_song, auto_role_for_track, clamp_piano_low, clip_step_at,
     collapsible_panel_header, draw_arrangement_view, draw_device_rack, draw_file_menu, draw_save_button, draw_generate_window,
@@ -162,6 +168,8 @@ pub struct NeonSignalApp {
     toasts: ToastQueue,
     /// Splash overlay countdown (seconds). None = done.
     splash_secs_left: Option<f32>,
+    /// Pending crash / Generate failure → GitHub issue dialog.
+    pending_crash: Option<CrashReport>,
 }
 
 
@@ -270,6 +278,55 @@ impl NeonSignalApp {
             pending_file_action: None,
             toasts: ToastQueue::default(),
             splash_secs_left: Some(2.0),
+            pending_crash: take_pending(),
+        }
+    }
+
+    fn generate_context_line(&self) -> String {
+        format!(
+            "style={} · region={} · seed={} · root={} · scale={:?} · chords={} · steps={} · beats={:.0} · role={:?} · wildness={:.2} · tracks={}",
+            self.generate.style.label(),
+            self.generate.style.region(),
+            self.generate.seed,
+            self.generate.root,
+            self.generate.scale,
+            self.generate.chord_count,
+            self.generate.steps_per_chord,
+            self.generate.length_beats,
+            self.generate.role,
+            self.generate.wildness,
+            self.project.tracks.len(),
+        )
+    }
+
+    fn offer_crash_report(&mut self, report: CrashReport) {
+        save_pending(&report);
+        self.status_message = report.summary.clone();
+        self.toast_err(report.summary.clone());
+        self.pending_crash = Some(report);
+    }
+
+    fn handle_crash_dialog(&mut self, ctx: &egui::Context) {
+        let Some(report) = self.pending_crash.clone() else {
+            return;
+        };
+        match draw_crash_dialog(ctx, &report) {
+            CrashDialogAction::Report => match open_github_issue(&report) {
+                Ok(()) => {
+                    clear_pending();
+                    self.pending_crash = None;
+                    self.toast_ok("Opened GitHub issue form — submit when ready");
+                }
+                Err(e) => self.toast_err(format!("Could not open browser: {e}")),
+            },
+            CrashDialogAction::Dismiss => {
+                clear_pending();
+                self.pending_crash = None;
+            }
+            CrashDialogAction::Copied => {
+                self.toast_ok("Crash details copied");
+            }
+            CrashDialogAction::None => {}
         }
     }
 
@@ -1745,33 +1802,54 @@ impl NeonSignalApp {
     }
 
     fn run_generate_action(&mut self, action: GenerateAction) {
-        if action.apply_song {
-            let surprise = self.generate.song_surprise;
-            match apply_generate_song(&mut self.project, &mut self.generate, surprise) {
-                Ok(msg) => {
-                    self.stop_and_play_after_generate(true);
-                    self.mark_dirty();
-                    self.status_message = format!("{msg} — playing");
-                }
-                Err(e) => self.status_message = format!("Random song failed: {e}"),
-            }
+        if !(action.apply_song || action.apply_all || action.apply) {
+            return;
+        }
+
+        let kind = if action.apply_song {
+            "song"
         } else if action.apply_all {
-            match apply_generate_band(&mut self.project, &mut self.generate) {
-                Ok(msg) => {
-                    self.stop_and_play_after_generate(false);
-                    self.mark_dirty();
-                    self.status_message = format!("{msg} — playing");
-                }
-                Err(e) => self.status_message = format!("Generate band failed: {e}"),
+            "band"
+        } else {
+            "track"
+        };
+        let context = self.generate_context_line();
+        let surprise = self.generate.song_surprise;
+        let track = self.selected_track;
+
+        // Clone so a panic leaves the live project untouched.
+        let mut project = self.project.clone();
+        let mut generate = self.generate.clone();
+
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            if action.apply_song {
+                apply_generate_song(&mut project, &mut generate, surprise)
+            } else if action.apply_all {
+                apply_generate_band(&mut project, &mut generate)
+            } else {
+                apply_generate(&mut project, track, &generate)
             }
-        } else if action.apply {
-            match apply_generate(&mut self.project, self.selected_track, &self.generate) {
-                Ok(msg) => {
-                    self.stop_and_play_after_generate(false);
-                    self.mark_dirty();
-                    self.status_message = format!("{msg} — playing");
-                }
-                Err(e) => self.status_message = format!("Generate failed: {e}"),
+        }));
+
+        match outcome {
+            Ok(Ok(msg)) => {
+                self.project = project;
+                self.generate = generate;
+                let arrangement = action.apply_song;
+                self.stop_and_play_after_generate(arrangement);
+                self.mark_dirty();
+                self.status_message = format!("{msg} — playing");
+            }
+            Ok(Err(e)) => {
+                // Soft failure — still offer a GitHub report with context.
+                let report = CrashReport::soft_failure(kind, &context, &e);
+                self.offer_crash_report(report);
+            }
+            Err(payload) => {
+                let panic_msg = panic_payload_message(payload);
+                log::error!("Generate {kind} panicked: {panic_msg}");
+                let report = CrashReport::generate_panic(kind, &context, &panic_msg);
+                self.offer_crash_report(report);
             }
         }
     }
@@ -2172,6 +2250,7 @@ impl eframe::App for NeonSignalApp {
         });
 
         self.toasts.draw(ctx);
+        self.handle_crash_dialog(ctx);
         self.draw_splash(ctx, dt);
 
         let push_connected = match &self.push {
@@ -2212,6 +2291,13 @@ impl eframe::App for NeonSignalApp {
             },
         );
         self.apply_midi_port_action(settings_action.midi);
+        if settings_action.report_bug {
+            let report = CrashReport::general(
+                "Manual bug report from Settings → About",
+                self.generate_context_line(),
+            );
+            self.offer_crash_report(report);
+        }
         if settings_action.audio_refresh {
             self.audio_devices = list_output_devices();
             self.status_message = format!(

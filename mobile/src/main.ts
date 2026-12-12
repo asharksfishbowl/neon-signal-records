@@ -153,6 +153,49 @@ function selectedClip(): Clip | null {
   return project.tracks[selected.track]?.clips[selected.scene] ?? null;
 }
 
+function openGenerateGithubIssue(kind: string, err: unknown) {
+  const detail = err instanceof Error ? `${err.name}: ${err.message}\n${err.stack ?? ""}` : String(err);
+  const style = STYLES.find((s) => s.id === gen.styleId);
+  const title = encodeURIComponent(`Generate crash (${kind}) — mobile v0.3.15`);
+  const body = encodeURIComponent(
+    [
+      "### Generate crash (mobile)",
+      "",
+      `**Kind:** \`${kind}\``,
+      "**App:** Neon Signal Records mobile v0.3.15",
+      `**UA:** ${navigator.userAgent}`,
+      "",
+      "#### Generate context",
+      "```",
+      `style=${style?.label ?? gen.styleId} · seed=${gen.seed} · root=${gen.root} · chords=${gen.chordCount} · steps=${gen.stepsPerChord} · beats=${gen.lengthBeats} · role=${gen.role} · tracks=${project.tracks.length}`,
+      "```",
+      "",
+      "#### Error",
+      "```",
+      detail.slice(0, 2500),
+      "```",
+      "",
+      "#### Steps",
+      "1. Open Generate",
+      "2. …",
+    ].join("\n"),
+  );
+  const url = `https://github.com/asharksfishbowl/neon-signal-records/issues/new?title=${title}&body=${body}&labels=bug`;
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+function runGenerateSafe(kind: string, fn: () => void) {
+  try {
+    fn();
+    return true;
+  } catch (e) {
+    console.error(`Generate ${kind} failed`, e);
+    showToast(`Generate ${kind} crashed — opening report…`, true);
+    openGenerateGithubIssue(kind, e);
+    return false;
+  }
+}
+
 function showToast(msg: string, error = false) {
   const host = document.getElementById("toast-host") ?? (() => {
     const el = document.createElement("div");
@@ -824,6 +867,9 @@ function renderSettings(): string {
         <p class="kicker">About</p>
         <p>Neon Signal Records mobile v0.3.15 — Generate uses desktop grooves (clave/house/boom-bap…), motif melodies, voice-led harmony, bass idioms, FluidSynth-timed FluidR3, Web MIDI, Session, Arrangement, Piano, Push, Devices, Levels.</p>
         <p class="kicker">Desktop-only still: Push midir LED feedback / MCU surfaces beyond Web MIDI note+CC.</p>
+        <p style="margin-top:0.75rem">
+          <button type="button" class="btn btn-ghost" data-act="report-bug">Report a problem on GitHub</button>
+        </p>
       </div>
     </div>
   </section>`;
@@ -1301,20 +1347,25 @@ function bind() {
   root.querySelector<HTMLElement>('[data-act="gen-track"]')?.addEventListener("click", async () => {
     await tap();
     if (gen.mode === "random") gen.seed = freshSeed();
-    applyGenerateTrack(project, gen);
-    await afterGenerate(`Generated ${gen.role} on ${project.tracks[gen.targetTrack]?.name ?? "track"}`);
+    if (
+      runGenerateSafe("track", () => applyGenerateTrack(project, gen))
+    ) {
+      await afterGenerate(`Generated ${gen.role} on ${project.tracks[gen.targetTrack]?.name ?? "track"}`);
+    }
   });
   root.querySelector<HTMLElement>('[data-act="gen-band"]')?.addEventListener("click", async () => {
     await tap();
     gen.seed = freshSeed();
-    applyGenerateBand(project, gen);
-    await afterGenerate("Random band generated");
+    if (runGenerateSafe("band", () => applyGenerateBand(project, gen))) {
+      await afterGenerate("Random band generated");
+    }
   });
   root.querySelector<HTMLElement>('[data-act="gen-song"]')?.addEventListener("click", async () => {
     await tap();
     gen.seed = freshSeed();
-    applyGenerateSong(project, gen);
-    await afterGenerate("Random song generated");
+    if (runGenerateSafe("song", () => applyGenerateSong(project, gen))) {
+      await afterGenerate("Random song generated");
+    }
   });
 
   root.querySelector<HTMLElement>('[data-act="piano-oct-down"]')?.addEventListener("click", async () => {
@@ -1495,6 +1546,10 @@ function bind() {
     engine.preferSoundfont = false;
     setStatus("Thin procedural synth — will sound electronic.");
     render();
+  });
+  root.querySelector<HTMLElement>('[data-act="report-bug"]')?.addEventListener("click", async () => {
+    await tap();
+    openGenerateGithubIssue("manual", "Manual bug report from mobile Settings / About");
   });
 
   root.querySelector<HTMLElement>('[data-act="midi-refresh"]')?.addEventListener("click", async () => {
