@@ -121,6 +121,20 @@ data = json.loads(pkg.read_text())
 data["version"] = ver
 pkg.write_text(json.dumps(data, indent=2) + "\n")
 
+# Mobile feedback / update-check copy (must stay with package.json).
+ver_ts = root / "mobile/src/version.ts"
+if ver_ts.is_file():
+    vt = ver_ts.read_text()
+    vt2, n = re.subn(
+        r'export const APP_VERSION = "\d+\.\d+\.\d+";',
+        f'export const APP_VERSION = "{ver}";',
+        vt,
+        count=1,
+    )
+    if n == 0:
+        raise SystemExit("could not update mobile/src/version.ts APP_VERSION")
+    ver_ts.write_text(vt2)
+
 gradle = root / "mobile/android/app/build.gradle"
 g = gradle.read_text()
 g = re.sub(
