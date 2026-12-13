@@ -91,6 +91,20 @@ pub fn draw_arrangement_view(
     ui.separator();
     ui.add_space(6.0);
 
+    if project.tracks.is_empty() || project.scenes.is_empty() {
+        ui.label(RichText::new("No tracks/scenes yet.").weak());
+        return action;
+    }
+
+    // Keep selection inside the live project (Generate / − Track can shrink lists).
+    *selected_track = (*selected_track).min(project.tracks.len() - 1);
+    if let Some((t, s)) = *selected_clip {
+        let t = t.min(project.tracks.len() - 1);
+        let s = s.min(project.scenes.len() - 1);
+        *selected_clip = Some((t, s));
+        *selected_track = t;
+    }
+
     // Scene strip — pick scene for the selected track
     ui.label(RichText::new("Scenes").strong().color(NEON_CYAN));
     ui.horizontal_wrapped(|ui| {
@@ -98,9 +112,7 @@ pub fn draw_arrangement_view(
             let selected = selected_clip.map(|(_, s)| s == i).unwrap_or(false);
             let label = RichText::new(format!("{} · {}", i + 1, scene.name));
             if ui.selectable_label(selected, label).clicked() {
-                let t = (*selected_track).min(project.tracks.len().saturating_sub(1));
-                *selected_clip = Some((t, i));
-                *selected_track = t;
+                *selected_clip = Some((*selected_track, i));
             }
         }
     });
@@ -114,7 +126,9 @@ pub fn draw_arrangement_view(
                 .clicked()
             {
                 *selected_track = i;
-                let scene = selected_clip.map(|(_, s)| s).unwrap_or(0);
+                let scene = selected_clip
+                    .map(|(_, s)| s.min(project.scenes.len() - 1))
+                    .unwrap_or(0);
                 *selected_clip = Some((i, scene));
             }
         }
@@ -123,16 +137,23 @@ pub fn draw_arrangement_view(
     let (track, scene) = match *selected_clip {
         Some((t, s)) if t < project.tracks.len() && s < project.scenes.len() => (t, s),
         _ => {
-            if !project.tracks.is_empty() && !project.scenes.is_empty() {
-                *selected_clip = Some((*selected_track, 0));
-                (*selected_track, 0)
-            } else {
-                ui.label(RichText::new("No tracks/scenes yet.").weak());
-                return action;
-            }
+            let t = *selected_track;
+            *selected_clip = Some((t, 0));
+            (t, 0)
         }
     };
     *selected_track = track;
+    *selected_clip = Some((track, scene));
+
+    // Scenes can outnumber a track's clip slots after Generate / load.
+    while project.tracks[track].clips.len() < project.scenes.len() {
+        let n = project.tracks[track].clips.len() + 1;
+        project.tracks[track]
+            .clips
+            .push(nsr_core::Clip::empty(format!("Slot {n}")));
+        dirty = true;
+    }
+    let scene = scene.min(project.tracks[track].clips.len().saturating_sub(1));
     *selected_clip = Some((track, scene));
 
     let track_name = project.tracks[track].name.clone();
