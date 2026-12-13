@@ -16,6 +16,8 @@ pub enum IconKind {
     Refresh,
     /// Stop square.
     Stop,
+    /// Feedback / report issue (speech bubble).
+    Feedback,
 }
 
 /// Paint an icon centered in `rect`.
@@ -101,6 +103,23 @@ pub fn paint_icon(painter: &egui::Painter, rect: egui::Rect, kind: IconKind, col
         IconKind::Stop => {
             let r = egui::Rect::from_center_size(c, Vec2::splat(s * 1.15));
             painter.rect_filled(r, 2.0, color);
+        }
+        IconKind::Feedback => {
+            // Rounded speech bubble + tail
+            let bubble = egui::Rect::from_center_size(
+                Pos2::new(c.x, c.y - s * 0.08),
+                Vec2::new(s * 1.45, s * 1.05),
+            );
+            painter.rect_filled(bubble, s * 0.28, color);
+            let tail = vec![
+                Pos2::new(c.x - s * 0.35, c.y + s * 0.28),
+                Pos2::new(c.x - s * 0.05, c.y + s * 0.28),
+                Pos2::new(c.x - s * 0.45, c.y + s * 0.78),
+            ];
+            painter.add(egui::Shape::convex_polygon(tail, color, Stroke::NONE));
+            // Inner cut so it reads on dark chrome
+            let inner = bubble.shrink(s * 0.22);
+            painter.rect_filled(inner, s * 0.18, Color32::from_rgb(0x14, 0x0e, 0x1c));
         }
     }
 }

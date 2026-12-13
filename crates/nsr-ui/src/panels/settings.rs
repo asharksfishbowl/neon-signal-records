@@ -537,13 +537,15 @@ fn draw_about_tab(
 
     ui.add_space(12.0);
     ui.label(
-        RichText::new("Crashes and Generate failures can open a GitHub issue with details filled in.")
-            .small()
-            .weak(),
+        RichText::new(
+            "Report anytime from the status-bar Report button (optional screenshot) or here.",
+        )
+        .small()
+        .weak(),
     );
     if ui
-        .button("Report a problem…")
-        .on_hover_text("Opens GitHub issues/new in your browser")
+        .button("Report an issue…")
+        .on_hover_text("Opens the feedback form — capture a screenshot, then GitHub")
         .clicked()
     {
         action.report_bug = true;

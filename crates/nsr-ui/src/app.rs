@@ -16,8 +16,9 @@ use nsr_midi::{
 };
 
 use crate::crash_report::{
-    clear_pending, draw_crash_dialog, open_github_issue, panic_payload_message, save_pending,
-    take_pending, CrashDialogAction, CrashReport,
+    clear_pending, draw_crash_dialog, draw_feedback_dialog, open_github_issue,
+    panic_payload_message, reveal_path, save_pending, save_screenshot_png, take_pending,
+    CrashDialogAction, CrashReport, FeedbackDialogAction, FeedbackState,
 };
 use crate::update_check::{
     SemVer, UpdateCheckResult, UpdateChecker, UpdateDownloadResult, UpdateEvent, UpdateInfo,
@@ -30,7 +31,8 @@ use crate::panels::{
     glow_from_clip_notes, next_from_clip_notes, icon_button, PianoGuide, note_glow_off, note_glow_on, pad_glow_on, tick_note_glow,
     tick_pad_glow, AppView, ArrangementAction, FileAction, GenerateAction, GenerateState, IconKind,
     ToastQueue,
-    MidiPortAction, SessionAction, SessionLaunch, SettingsState, SettingsView, TransportAction,
+    MidiPortAction, SessionAction, SessionLaunch, SettingsState, SettingsTab, SettingsView,
+    TransportAction,
     PIANO_DEFAULT_LOW,
 };
 use crate::theme::{neon_visuals, BRAND_PURPLE_EGUI, NEON_CYAN};
@@ -177,6 +179,8 @@ pub struct NeonSignalApp {
     updates: UpdateChecker,
     /// Cached newer release (for Download / Release notes actions).
     pending_update: Option<UpdateInfo>,
+    /// Always-available Report an issue dialog (+ optional screencap).
+    feedback: FeedbackState,
 }
 
 
@@ -292,6 +296,7 @@ impl NeonSignalApp {
                 u
             },
             pending_update: None,
+            feedback: FeedbackState::default(),
         }
     }
 
@@ -341,6 +346,100 @@ impl NeonSignalApp {
             Some(UpdateCheckResult::Failed(e)) => {
                 format!("v{} — check failed: {e}", SemVer::current())
             }
+        }
+    }
+
+    fn poll_screenshot_events(&mut self, ctx: &egui::Context) {
+        if !self.feedback.awaiting_screenshot {
+            return;
+        }
+        let events: Vec<egui::Event> = ctx.input(|i| i.raw.events.clone());
+        for ev in events {
+            let egui::Event::Screenshot { image, .. } = ev else {
+                continue;
+            };
+            self.feedback.awaiting_screenshot = false;
+            match save_screenshot_png(&image) {
+                Ok(path) => {
+                    self.feedback.screenshot_path = Some(path.clone());
+                    self.feedback.status =
+                        "Screenshot saved — attach it on GitHub after opening the issue.".into();
+                    self.toast_ok(format!("Screenshot → {}", path.display()));
+                    if self.feedback.submit_after_capture {
+                        self.feedback.submit_after_capture = false;
+                        self.submit_feedback_issue();
+                    }
+                }
+                Err(e) => {
+                    self.feedback.submit_after_capture = false;
+                    self.feedback.status = format!("Screenshot failed: {e}");
+                    self.toast_err(format!("Screenshot failed: {e}"));
+                }
+            }
+        }
+    }
+
+    fn submit_feedback_issue(&mut self) {
+        let shot = if self.feedback.include_screenshot {
+            self.feedback.screenshot_path.clone()
+        } else {
+            None
+        };
+        let report = CrashReport::feedback(
+            &self.feedback.notes,
+            shot.as_deref(),
+            &self.generate_context_line(),
+        );
+        match open_github_issue(&report) {
+            Ok(()) => {
+                self.toast_ok(
+                    "Opened GitHub issue form — attach the PNG from Downloads if you captured one",
+                );
+                self.feedback.open = false;
+                self.feedback.awaiting_screenshot = false;
+                self.feedback.submit_after_capture = false;
+            }
+            Err(e) => {
+                self.feedback.status = format!("Could not open browser: {e}");
+                self.toast_err(format!("Could not open browser: {e}"));
+            }
+        }
+    }
+
+    fn handle_feedback_dialog(&mut self, ctx: &egui::Context) {
+        match draw_feedback_dialog(ctx, &mut self.feedback) {
+            FeedbackDialogAction::CaptureScreenshot => {
+                self.feedback.awaiting_screenshot = true;
+                self.feedback.submit_after_capture = false;
+                self.feedback.status = "Capturing window…".into();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
+            }
+            FeedbackDialogAction::Submit => {
+                if self.feedback.include_screenshot
+                    && self.feedback.screenshot_path.is_none()
+                    && !self.feedback.awaiting_screenshot
+                {
+                    self.feedback.awaiting_screenshot = true;
+                    self.feedback.submit_after_capture = true;
+                    self.feedback.status = "Capturing screenshot — issue opens next…".into();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
+                    return;
+                }
+                self.submit_feedback_issue();
+            }
+            FeedbackDialogAction::RevealScreenshot => {
+                if let Some(path) = &self.feedback.screenshot_path {
+                    if let Err(e) = reveal_path(path) {
+                        self.toast_err(e);
+                    }
+                }
+            }
+            FeedbackDialogAction::Dismiss => {
+                self.feedback.open = false;
+                self.feedback.awaiting_screenshot = false;
+                self.feedback.submit_after_capture = false;
+            }
+            FeedbackDialogAction::None => {}
         }
     }
 
@@ -2221,6 +2320,7 @@ impl eframe::App for NeonSignalApp {
         self.handle_controller_events();
         self.handle_push_events();
         self.poll_updates();
+        self.poll_screenshot_events(ctx);
         self.handle_computer_keyboard(ctx);
         self.handle_file_shortcuts(ctx);
         self.sync_mixer_levels();
@@ -2312,6 +2412,25 @@ impl eframe::App for NeonSignalApp {
                     if icon_button(ui, IconKind::Generate, "Generate", NEON_CYAN).clicked() {
                         self.generate_open = !self.generate_open;
                     }
+                    if icon_button(
+                        ui,
+                        IconKind::Feedback,
+                        "Report",
+                        egui::Color32::from_rgb(0xff, 0x8c, 0xa0),
+                    )
+                    .on_hover_text("Report an issue anytime — optional screenshot")
+                    .clicked()
+                    {
+                        self.feedback.open_fresh();
+                    }
+                    if self.pending_update.is_some()
+                        && icon_button(ui, IconKind::Refresh, "Update", NEON_CYAN)
+                            .on_hover_text("A newer build is on GitHub — open Settings → About")
+                            .clicked()
+                    {
+                        self.settings.open = true;
+                        self.settings.tab = SettingsTab::About;
+                    }
 
                     ui.separator();
 
@@ -2357,6 +2476,7 @@ impl eframe::App for NeonSignalApp {
 
         self.toasts.draw(ctx);
         self.handle_crash_dialog(ctx);
+        self.handle_feedback_dialog(ctx);
         self.draw_splash(ctx, dt);
 
         let push_connected = match &self.push {
@@ -2402,11 +2522,7 @@ impl eframe::App for NeonSignalApp {
         );
         self.apply_midi_port_action(settings_action.midi);
         if settings_action.report_bug {
-            let report = CrashReport::general(
-                "Manual bug report from Settings → About",
-                self.generate_context_line(),
-            );
-            self.offer_crash_report(report);
+            self.feedback.open_fresh();
         }
         if settings_action.check_updates {
             self.status_message = "Checking GitHub for a newer build…".into();

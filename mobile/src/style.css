@@ -124,6 +124,73 @@ body {
   color: var(--lilac);
 }
 
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.topbar-btn {
+  padding: 0.35rem 0.65rem;
+  font-size: 0.8rem;
+  min-height: 2.35rem;
+}
+
+.feedback-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: end center;
+  padding: 0 max(0.75rem, var(--safe-right)) calc(0.75rem + var(--safe-bottom))
+    max(0.75rem, var(--safe-left));
+}
+
+.feedback-backdrop {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  background: rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+}
+
+.feedback-sheet {
+  position: relative;
+  z-index: 1;
+  width: min(28rem, 100%);
+  max-height: min(85dvh, 36rem);
+  overflow: auto;
+  padding: 1rem 1rem 1.15rem;
+  border-radius: 0.85rem 0.85rem 0.4rem 0.4rem;
+  background: rgba(18, 4, 36, 0.96);
+  border: 1px solid var(--line);
+  box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.45);
+}
+
+.feedback-sheet h2 {
+  margin: 0.15rem 0 0.35rem;
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.feedback-sheet textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 6rem;
+  margin-top: 0.35rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 0.4rem;
+  border: 1px solid var(--line);
+  background: rgba(7, 1, 15, 0.85);
+  color: var(--text);
+  font: inherit;
+}
+
 .menu-toggle {
   flex-shrink: 0;
   width: 2.75rem;

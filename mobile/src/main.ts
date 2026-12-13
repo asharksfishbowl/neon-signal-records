@@ -66,6 +66,20 @@ import {
   type InstrumentKind,
   type Project,
 } from "./project";
+import {
+  captureAppScreenshot,
+  copyBlobToClipboard,
+  downloadBlob,
+  openFeedbackGithubIssue,
+} from "./feedback";
+import {
+  checkForUpdates,
+  formatSemVer,
+  openReleasePage,
+  openUpdateDownload,
+  type UpdateInfo,
+} from "./updates";
+import { APP_VERSION } from "./version";
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
 let project: Project = loadProjectLocal() ?? createDemoProject();
@@ -89,6 +103,12 @@ let currentStep = 0;
 let statusMsg = "Neon Signal mobile DAW — same session workflow, phone-first.";
 let statusError = false;
 let menuOpen = false;
+let feedbackOpen = false;
+let feedbackNotes = "";
+let feedbackIncludeShot = true;
+let updateInfo: UpdateInfo | null = null;
+let updateStatus = `v${APP_VERSION} — checking GitHub…`;
+let updateChecking = false;
 let gen: GenerateState = defaultGenerateState();
 let pianoOctave = 4; // C of lowest visible octave (MIDI octave number)
 let pianoSpan: 1 | 2 = 1;
@@ -153,35 +173,71 @@ function selectedClip(): Clip | null {
   return project.tracks[selected.track]?.clips[selected.scene] ?? null;
 }
 
+function appContextLine(): string {
+  const style = STYLES.find((s) => s.id === gen.styleId);
+  return `tab=${tab} · style=${style?.label ?? gen.styleId} · seed=${gen.seed} · root=${gen.root} · chords=${gen.chordCount} · steps=${gen.stepsPerChord} · beats=${gen.lengthBeats} · role=${gen.role} · tracks=${project.tracks.length} · dirty=${projectDirty}`;
+}
+
 function openGenerateGithubIssue(kind: string, err: unknown) {
   const detail = err instanceof Error ? `${err.name}: ${err.message}\n${err.stack ?? ""}` : String(err);
-  const style = STYLES.find((s) => s.id === gen.styleId);
-  const title = encodeURIComponent(`Generate crash (${kind}) — mobile v0.3.16`);
-  const body = encodeURIComponent(
-    [
-      "### Generate crash (mobile)",
-      "",
-      `**Kind:** \`${kind}\``,
-      "**App:** Neon Signal Records mobile v0.3.16",
-      `**UA:** ${navigator.userAgent}`,
-      "",
-      "#### Generate context",
-      "```",
-      `style=${style?.label ?? gen.styleId} · seed=${gen.seed} · root=${gen.root} · chords=${gen.chordCount} · steps=${gen.stepsPerChord} · beats=${gen.lengthBeats} · role=${gen.role} · tracks=${project.tracks.length}`,
-      "```",
-      "",
-      "#### Error",
-      "```",
-      detail.slice(0, 2500),
-      "```",
-      "",
-      "#### Steps",
-      "1. Open Generate",
-      "2. …",
-    ].join("\n"),
-  );
-  const url = `https://github.com/asharksfishbowl/neon-signal-records/issues/new?title=${title}&body=${body}&labels=bug`;
-  window.open(url, "_blank", "noopener,noreferrer");
+  openFeedbackGithubIssue({
+    notes: `Generate ${kind} crashed`,
+    context: `${appContextLine()}\n\n${detail.slice(0, 2500)}`,
+  });
+}
+
+async function runUpdateCheck(manual: boolean) {
+  if (updateChecking) return;
+  updateChecking = true;
+  updateStatus = `v${APP_VERSION} — checking GitHub…`;
+  if (manual) render();
+  const result = await checkForUpdates();
+  updateChecking = false;
+  if (result.kind === "available") {
+    updateInfo = result.info;
+    const mb = result.info.assetBytes / (1024 * 1024);
+    updateStatus = `v${APP_VERSION} → ${result.info.tag} available (${result.info.assetName}, ${mb.toFixed(1)} MB)`;
+    showToast(`Update ${result.info.tag} available — Settings → About to download`);
+  } else if (result.kind === "up_to_date") {
+    updateInfo = null;
+    updateStatus = `v${formatSemVer(result.current)} — up to date (latest ${formatSemVer(result.latest)})`;
+    if (manual) showToast("You're on the latest build");
+  } else {
+    updateStatus = `v${APP_VERSION} — check failed: ${result.error}`;
+    if (manual) showToast(result.error, true);
+  }
+  render();
+}
+
+async function submitFeedback() {
+  const notes = feedbackNotes.trim() || "Manual feedback from mobile";
+  let screenshotFilename: string | undefined;
+  let screenshotCopied = false;
+  if (feedbackIncludeShot) {
+    showToast("Capturing screenshot…");
+    const shot = await captureAppScreenshot(root);
+    if (shot) {
+      downloadBlob(shot.blob, shot.filename);
+      screenshotFilename = shot.filename;
+      screenshotCopied = await copyBlobToClipboard(shot.blob);
+      showToast(
+        screenshotCopied
+          ? "Screenshot saved + copied — paste into the GitHub issue if you can"
+          : `Screenshot saved as ${shot.filename} — attach it on GitHub`,
+      );
+    } else {
+      showToast("Screenshot capture failed — opening issue without it", true);
+    }
+  }
+  openFeedbackGithubIssue({
+    notes,
+    context: appContextLine(),
+    screenshotFilename,
+    screenshotCopied,
+  });
+  feedbackOpen = false;
+  feedbackNotes = "";
+  render();
 }
 
 function runGenerateSafe(kind: string, fn: () => void) {
@@ -247,13 +303,21 @@ function render() {
           height="40"
         />
         <div class="topbar-titles">
-          <p class="kicker">Mobile DAW · v0.3.16 · ${TAB_LABEL[tab]}</p>
+          <p class="kicker">Mobile DAW · v${APP_VERSION} · ${TAB_LABEL[tab]}</p>
           <h1>Neon Signal Records</h1>
         </div>
       </div>
-      <button type="button" class="menu-toggle ${menuOpen ? "is-open" : ""}" data-act="menu-toggle" aria-label="${menuOpen ? "Close menu" : "Open menu"}" aria-expanded="${menuOpen}">
-        <span></span><span></span><span></span>
-      </button>
+      <div class="topbar-actions">
+        ${
+          updateInfo
+            ? `<button type="button" class="btn btn-ghost topbar-btn" data-act="open-update" title="Update available">Update</button>`
+            : ""
+        }
+        <button type="button" class="btn btn-ghost topbar-btn" data-act="open-feedback" title="Report an issue">Report</button>
+        <button type="button" class="menu-toggle ${menuOpen ? "is-open" : ""}" data-act="menu-toggle" aria-label="${menuOpen ? "Close menu" : "Open menu"}" aria-expanded="${menuOpen}">
+          <span></span><span></span><span></span>
+        </button>
+      </div>
     </header>
 
     <button type="button" class="menu-backdrop ${menuOpen ? "is-open" : ""}" data-act="menu-close" aria-label="Close menu"></button>
@@ -308,9 +372,29 @@ function render() {
       ${tab === "levels" ? renderLevels() : ""}
       ${tab === "settings" ? renderSettings() : ""}
     </main>
+    ${feedbackOpen ? renderFeedbackModal() : ""}
     <input type="file" accept="application/json,.json,.nsrproj,.nsr.json" data-act="import-file" hidden />
   `;
   bind();
+}
+
+function renderFeedbackModal(): string {
+  return `<div class="feedback-overlay">
+    <button type="button" class="feedback-backdrop" data-act="feedback-cancel" aria-label="Close"></button>
+    <div class="feedback-sheet" role="dialog" aria-label="Report an issue">
+      <p class="kicker">Feedback</p>
+      <h2>Report an issue</h2>
+      <p class="kicker">Opens GitHub with details filled in. Screenshots download so you can attach them.</p>
+      <label class="field"><span>What happened?</span>
+        <textarea data-act="feedback-notes" rows="5" placeholder="Steps, expected vs actual, Generate style/seed…">${escapeAttr(feedbackNotes)}</textarea>
+      </label>
+      <label class="check"><input type="checkbox" data-act="feedback-shot" ${feedbackIncludeShot ? "checked" : ""} /> Include screenshot</label>
+      <div class="row" style="gap:0.5rem;flex-wrap:wrap;margin-top:0.75rem">
+        <button type="button" class="btn btn-primary" data-act="feedback-submit">Open GitHub issue</button>
+        <button type="button" class="btn btn-ghost" data-act="feedback-cancel">Cancel</button>
+      </div>
+    </div>
+  </div>`;
 }
 
 function renderDrawerNav(): string {
@@ -864,11 +948,25 @@ function renderSettings(): string {
         </div>
       </div>
       <div class="about-box">
+        <p class="kicker">Updates</p>
+        <p class="kicker">Checks GitHub releases/latest on launch. When a newer build is pushed, download the installer for this device.</p>
+        <p>${escapeAttr(updateStatus)}</p>
+        <div class="row" style="gap:0.5rem;flex-wrap:wrap;margin-top:0.5rem">
+          <button type="button" class="btn btn-ghost" data-act="check-updates" ${updateChecking ? "disabled" : ""}>${updateChecking ? "Checking…" : "Check for updates"}</button>
+          ${
+            updateInfo
+              ? `<button type="button" class="btn btn-primary" data-act="download-update">Download ${escapeAttr(updateInfo.tag)}</button>
+                 <button type="button" class="btn btn-ghost" data-act="release-notes">Release notes</button>`
+              : `<button type="button" class="btn btn-ghost" data-act="release-notes">All releases</button>`
+          }
+        </div>
+      </div>
+      <div class="about-box">
         <p class="kicker">About</p>
-        <p>Neon Signal Records mobile v0.3.16 — Generate uses desktop grooves (clave/house/boom-bap…), motif melodies, voice-led harmony, bass idioms, FluidSynth-timed FluidR3, Web MIDI, Session, Arrangement, Piano, Push, Devices, Levels.</p>
+        <p>Neon Signal Records mobile v${APP_VERSION} — Generate uses desktop grooves (clave/house/boom-bap…), motif melodies, voice-led harmony, bass idioms, FluidSynth-timed FluidR3, Web MIDI, Session, Arrangement, Piano, Push, Devices, Levels.</p>
         <p class="kicker">Desktop-only still: Push midir LED feedback / MCU surfaces beyond Web MIDI note+CC.</p>
         <p style="margin-top:0.75rem">
-          <button type="button" class="btn btn-ghost" data-act="report-bug">Report a problem on GitHub</button>
+          <button type="button" class="btn btn-ghost" data-act="open-feedback">Report an issue…</button>
         </p>
       </div>
     </div>
@@ -1547,9 +1645,50 @@ function bind() {
     setStatus("Thin procedural synth — will sound electronic.");
     render();
   });
-  root.querySelector<HTMLElement>('[data-act="report-bug"]')?.addEventListener("click", async () => {
+  root.querySelectorAll<HTMLElement>('[data-act="open-feedback"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      feedbackOpen = true;
+      render();
+    });
+  });
+  root.querySelectorAll<HTMLElement>('[data-act="feedback-cancel"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      feedbackOpen = false;
+      render();
+    });
+  });
+  root.querySelector<HTMLTextAreaElement>('[data-act="feedback-notes"]')?.addEventListener("input", (ev) => {
+    feedbackNotes = (ev.target as HTMLTextAreaElement).value;
+  });
+  root.querySelector<HTMLInputElement>('[data-act="feedback-shot"]')?.addEventListener("change", (ev) => {
+    feedbackIncludeShot = (ev.target as HTMLInputElement).checked;
+  });
+  root.querySelector<HTMLElement>('[data-act="feedback-submit"]')?.addEventListener("click", async () => {
     await tap();
-    openGenerateGithubIssue("manual", "Manual bug report from mobile Settings / About");
+    await submitFeedback();
+  });
+  root.querySelector<HTMLElement>('[data-act="check-updates"]')?.addEventListener("click", async () => {
+    await tap();
+    await runUpdateCheck(true);
+  });
+  root.querySelector<HTMLElement>('[data-act="download-update"]')?.addEventListener("click", async () => {
+    await tap();
+    if (updateInfo) {
+      openUpdateDownload(updateInfo);
+      showToast(`Downloading ${updateInfo.assetName}…`);
+    }
+  });
+  root.querySelector<HTMLElement>('[data-act="open-update"]')?.addEventListener("click", async () => {
+    await tap();
+    tab = "settings";
+    menuOpen = false;
+    render();
+  });
+  root.querySelector<HTMLElement>('[data-act="release-notes"]')?.addEventListener("click", async () => {
+    await tap();
+    openReleasePage(updateInfo ?? undefined);
   });
 
   root.querySelector<HTMLElement>('[data-act="midi-refresh"]')?.addEventListener("click", async () => {
@@ -1705,10 +1844,14 @@ void (async () => {
         setStatus("Paused in background.");
         render();
       }
+      if (isActive) {
+        void runUpdateCheck(false);
+      }
     });
   } catch {
     /* browser */
   }
+  void runUpdateCheck(false);
 })();
 
 render();

@@ -81,6 +81,49 @@ impl CrashReport {
         }
     }
 
+    /// Manual feedback from the always-available Report button.
+    pub fn feedback(notes: &str, screenshot_path: Option<&std::path::Path>, context: &str) -> Self {
+        let notes = truncate(notes.trim(), 2_500);
+        let notes = if notes.is_empty() {
+            "(no notes — see screenshot / context)".to_string()
+        } else {
+            notes
+        };
+        let shot = match screenshot_path {
+            Some(p) => format!(
+                "#### Screenshot\n\
+                 Saved on this machine:\n\
+                 `{path}`\n\n\
+                 Please drag that PNG onto this GitHub issue (GitHub cannot attach files via the URL).\n",
+                path = p.display()
+            ),
+            None => "#### Screenshot\nNot captured.\n".into(),
+        };
+        let title = format!("Feedback — v{APP_VERSION}");
+        let summary = format!("Feedback: {}", first_line(&notes));
+        let body = format!(
+            "### Feedback / bug report\n\n\
+             **App:** Neon Signal Records desktop v{APP_VERSION}\n\
+             **OS:** `{os}`\n\
+             **Arch:** `{arch}`\n\n\
+             #### What happened\n\
+             {notes}\n\n\
+             {shot}\n\
+             #### App context\n\
+             ```\n{context}\n```\n\n\
+             #### Steps to reproduce\n\
+             1. \n",
+            os = std::env::consts::OS,
+            arch = std::env::consts::ARCH,
+            context = truncate(context, 1_500),
+        );
+        Self {
+            title,
+            summary,
+            body,
+        }
+    }
+
     pub fn github_url(&self) -> String {
         format!(
             "{REPO_ISSUES_NEW}?title={}&body={}&labels={}",
@@ -306,4 +349,214 @@ pub enum CrashDialogAction {
     Report,
     Dismiss,
     Copied,
+}
+
+/// Always-available feedback form (status bar Report button).
+#[derive(Debug, Clone)]
+pub struct FeedbackState {
+    pub open: bool,
+    pub notes: String,
+    pub include_screenshot: bool,
+    pub screenshot_path: Option<PathBuf>,
+    pub awaiting_screenshot: bool,
+    /// After a successful capture, open the GitHub issue automatically.
+    pub submit_after_capture: bool,
+    pub status: String,
+}
+
+impl Default for FeedbackState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            notes: String::new(),
+            include_screenshot: true,
+            screenshot_path: None,
+            awaiting_screenshot: false,
+            submit_after_capture: false,
+            status: String::new(),
+        }
+    }
+}
+
+impl FeedbackState {
+    pub fn open_fresh(&mut self) {
+        self.open = true;
+        self.notes.clear();
+        self.include_screenshot = true;
+        self.screenshot_path = None;
+        self.awaiting_screenshot = false;
+        self.submit_after_capture = false;
+        self.status = "Describe the issue, optionally capture a screenshot, then open GitHub."
+            .into();
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FeedbackDialogAction {
+    #[default]
+    None,
+    CaptureScreenshot,
+    Submit,
+    Dismiss,
+    RevealScreenshot,
+}
+
+pub fn draw_feedback_dialog(ctx: &egui::Context, state: &mut FeedbackState) -> FeedbackDialogAction {
+    if !state.open {
+        return FeedbackDialogAction::None;
+    }
+    let mut action = FeedbackDialogAction::None;
+    let mut open = state.open;
+    egui::Window::new("Report an issue")
+        .id(egui::Id::new("nsr_feedback"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_width(460.0)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            ui.label(
+                egui::RichText::new("Send feedback anytime — opens a prefilled GitHub issue.")
+                    .small()
+                    .weak(),
+            );
+            ui.add_space(8.0);
+            ui.label("What happened?");
+            ui.add(
+                egui::TextEdit::multiline(&mut state.notes)
+                    .desired_rows(5)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("Steps, expected vs actual, style/seed if Generate…"),
+            );
+            ui.add_space(6.0);
+            ui.checkbox(
+                &mut state.include_screenshot,
+                "Include screenshot of the app window",
+            );
+            if let Some(path) = &state.screenshot_path {
+                ui.label(
+                    egui::RichText::new(format!("Captured: {}", path.display()))
+                        .small()
+                        .color(egui::Color32::from_rgb(0x2d, 0xe2, 0xe6)),
+                );
+                if ui.small_button("Show in folder").clicked() {
+                    action = FeedbackDialogAction::RevealScreenshot;
+                }
+            } else if state.awaiting_screenshot {
+                ui.label(
+                    egui::RichText::new("Capturing screenshot…")
+                        .small()
+                        .weak(),
+                );
+            }
+            if !state.status.is_empty() {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(&state.status).small().weak());
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if state.include_screenshot && state.screenshot_path.is_none() {
+                    let label = if state.awaiting_screenshot {
+                        "Capturing…"
+                    } else {
+                        "Capture screenshot"
+                    };
+                    if ui
+                        .add_enabled(!state.awaiting_screenshot, egui::Button::new(label))
+                        .clicked()
+                    {
+                        action = FeedbackDialogAction::CaptureScreenshot;
+                    }
+                }
+                if ui
+                    .button(egui::RichText::new("Open GitHub issue").strong())
+                    .on_hover_text("Prefills title/body — attach the PNG on GitHub if you captured one")
+                    .clicked()
+                {
+                    action = FeedbackDialogAction::Submit;
+                }
+                if ui.button("Cancel").clicked() {
+                    action = FeedbackDialogAction::Dismiss;
+                }
+            });
+        });
+    state.open = open;
+    if !open && action == FeedbackDialogAction::None {
+        action = FeedbackDialogAction::Dismiss;
+    }
+    action
+}
+
+/// Save an egui framebuffer screenshot under Downloads (or temp).
+pub fn save_screenshot_png(image: &egui::ColorImage) -> Result<PathBuf, String> {
+    let w = image.width();
+    let h = image.height();
+    let mut rgba = Vec::with_capacity(w * h * 4);
+    for px in &image.pixels {
+        rgba.push(px.r());
+        rgba.push(px.g());
+        rgba.push(px.b());
+        rgba.push(px.a());
+    }
+    let buf = image::RgbaImage::from_raw(w as u32, h as u32, rgba)
+        .ok_or_else(|| "screenshot buffer size mismatch".to_string())?;
+    let dir = screenshot_dir();
+    let _ = fs::create_dir_all(&dir);
+    let name = format!(
+        "nsr-screenshot-{}.png",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    );
+    let path = dir.join(name);
+    buf.save(&path).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+fn screenshot_dir() -> PathBuf {
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        let downloads = PathBuf::from(&home).join("Downloads");
+        if downloads.is_dir() {
+            return downloads;
+        }
+        return PathBuf::from(home);
+    }
+    std::env::temp_dir()
+}
+
+pub fn reveal_path(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{}", path.display()))
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(parent) = path.parent() {
+            std::process::Command::new("xdg-open")
+                .arg(parent)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
+        return Ok(());
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", unix)))]
+    {
+        let _ = path;
+        Err("reveal unsupported".into())
+    }
 }
