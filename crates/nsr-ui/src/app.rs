@@ -16,7 +16,7 @@ use nsr_midi::{
 };
 
 use crate::crash_report::{
-    clear_pending, draw_crash_dialog, draw_feedback_dialog, open_github_issue,
+    clear_pending, draw_crash_dialog, draw_feedback_dialog, open_github_issue, open_url,
     panic_payload_message, reveal_path, save_pending, save_screenshot_png, take_pending,
     CrashDialogAction, CrashReport, FeedbackDialogAction, FeedbackState,
 };
@@ -2540,6 +2540,16 @@ impl eframe::App for NeonSignalApp {
                 self.updates.open_release_page(info);
             } else {
                 UpdateChecker::open_releases_list();
+            }
+        }
+        if settings_action.open_repo {
+            if let Err(e) = open_url("https://github.com/asharksfishbowl/neon-signal-records") {
+                self.toast_err(format!("Could not open browser: {e}"));
+            }
+        }
+        if settings_action.open_donate {
+            if let Err(e) = open_url("https://github.com/sponsors/asharksfishbowl") {
+                self.toast_err(format!("Could not open browser: {e}"));
             }
         }
         if settings_action.audio_refresh {

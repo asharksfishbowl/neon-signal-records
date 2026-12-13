@@ -79,7 +79,7 @@ import {
   openUpdateDownload,
   type UpdateInfo,
 } from "./updates";
-import { APP_VERSION } from "./version";
+import { APP_VERSION, DONATE_URL, GITHUB_REPO_URL } from "./version";
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
 let project: Project = loadProjectLocal() ?? createDemoProject();
@@ -965,9 +965,12 @@ function renderSettings(): string {
         <p class="kicker">About</p>
         <p>Neon Signal Records mobile v${APP_VERSION} — Generate uses desktop grooves (clave/house/boom-bap…), motif melodies, voice-led harmony, bass idioms, FluidSynth-timed FluidR3, Web MIDI, Session, Arrangement, Piano, Push, Devices, Levels.</p>
         <p class="kicker">Desktop-only still: Push midir LED feedback / MCU surfaces beyond Web MIDI note+CC.</p>
-        <p style="margin-top:0.75rem">
+        <p class="kicker" style="margin-top:0.65rem">Source is MIT — donations optional via GitHub Sponsors.</p>
+        <div class="row" style="gap:0.5rem;flex-wrap:wrap;margin-top:0.75rem">
+          <button type="button" class="btn btn-ghost" data-act="open-repo">View on GitHub</button>
+          <button type="button" class="btn btn-ghost" data-act="open-donate">Donate / Sponsor</button>
           <button type="button" class="btn btn-ghost" data-act="open-feedback">Report an issue…</button>
-        </p>
+        </div>
       </div>
     </div>
   </section>`;
@@ -1651,6 +1654,14 @@ function bind() {
       feedbackOpen = true;
       render();
     });
+  });
+  root.querySelector<HTMLElement>('[data-act="open-repo"]')?.addEventListener("click", async () => {
+    await tap();
+    window.open(GITHUB_REPO_URL, "_blank", "noopener,noreferrer");
+  });
+  root.querySelector<HTMLElement>('[data-act="open-donate"]')?.addEventListener("click", async () => {
+    await tap();
+    window.open(DONATE_URL, "_blank", "noopener,noreferrer");
   });
   root.querySelectorAll<HTMLElement>('[data-act="feedback-cancel"]').forEach((el) => {
     el.addEventListener("click", async () => {

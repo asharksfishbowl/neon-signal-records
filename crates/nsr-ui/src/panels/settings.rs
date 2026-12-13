@@ -72,6 +72,10 @@ pub struct SettingsAction {
     pub download_update: bool,
     /// Open the release page in a browser.
     pub open_update_page: bool,
+    /// Open the GitHub repository in a browser.
+    pub open_repo: bool,
+    /// Open the donation / Sponsors page.
+    pub open_donate: bool,
 }
 
 /// Snapshot of live values the Settings page needs to render.
@@ -221,6 +225,8 @@ pub fn draw_settings(
                             action.check_updates = about.check_updates;
                             action.download_update = about.download_update;
                             action.open_update_page = about.open_update_page;
+                            action.open_repo = about.open_repo;
+                            action.open_donate = about.open_donate;
                         }
                     }
                 });
@@ -456,12 +462,17 @@ fn draw_interface_tab(
     );
 }
 
+const REPO_URL: &str = "https://github.com/asharksfishbowl/neon-signal-records";
+const DONATE_URL: &str = "https://github.com/sponsors/asharksfishbowl";
+
 #[derive(Debug, Clone, Default)]
 struct AboutTabAction {
     report_bug: bool,
     check_updates: bool,
     download_update: bool,
     open_update_page: bool,
+    open_repo: bool,
+    open_donate: bool,
 }
 
 fn draw_about_tab(
@@ -537,18 +548,40 @@ fn draw_about_tab(
 
     ui.add_space(12.0);
     ui.label(
+        RichText::new("Community")
+            .strong()
+            .color(BRAND_PURPLE_EGUI),
+    );
+    ui.label(
         RichText::new(
-            "Report anytime from the status-bar Report button (optional screenshot) or here.",
+            "Source, issues, and optional support — MIT forever; donations are never required.",
         )
         .small()
         .weak(),
     );
-    if ui
-        .button("Report an issue…")
-        .on_hover_text("Opens the feedback form — capture a screenshot, then GitHub")
-        .clicked()
-    {
-        action.report_bug = true;
-    }
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .button("View on GitHub")
+            .on_hover_text(REPO_URL)
+            .clicked()
+        {
+            action.open_repo = true;
+        }
+        if ui
+            .button("Donate / Sponsor")
+            .on_hover_text(DONATE_URL)
+            .clicked()
+        {
+            action.open_donate = true;
+        }
+        if ui
+            .button("Report an issue…")
+            .on_hover_text("Opens the feedback form — capture a screenshot, then GitHub")
+            .clicked()
+        {
+            action.report_bug = true;
+        }
+    });
     action
 }

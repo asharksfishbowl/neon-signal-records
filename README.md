@@ -148,6 +148,10 @@ GitHub Actions builds and tests on **ubuntu-latest**, **macos-latest**, and **wi
 
 See [`research/`](research/) for clean-room Ableton Live interoperability notes (ALS / Push protocols) using [rea](https://github.com/morluto/rea) as agent RE tooling. No proprietary binaries.
 
+## Support
+
+Optional: [GitHub Sponsors](https://github.com/sponsors/asharksfishbowl). The apps and site also link **View on GitHub** / **Donate / Sponsor** from Settings → About (and the Music download block on asharksfishbowl.com). MIT license either way.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
