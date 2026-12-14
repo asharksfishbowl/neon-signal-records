@@ -92,12 +92,44 @@ nsr_version_code() {
   python3 -c 'import sys; v=sys.argv[1].split("."); print(int(v[0])*10000+int(v[1])*100+int(v[2]) if len(v)>=3 else 0)' "$1"
 }
 
+nsr_bump_patch() {
+  python3 -c 'import sys; a,b,c=sys.argv[1].split("."); print(f"{a}.{b}.{int(c)+1}")' "$1"
+}
+
+# Write the canonical macOS product version (Info.plist).
+nsr_set_mac_version() {
+  local root="$1"
+  local ver="$2"
+  local plist="$root/packaging/macos/Info.plist"
+  python3 - "$plist" "$ver" <<'PY'
+import re, sys
+path, ver = sys.argv[1], sys.argv[2]
+text = open(path, encoding="utf-8").read()
+text2, n1 = re.subn(
+    r"(CFBundleShortVersionString</key>\s*<string>)[^<]+(</string>)",
+    rf"\g<1>{ver}\2",
+    text,
+    count=1,
+)
+text3, n2 = re.subn(
+    r"(CFBundleVersion</key>\s*<string>)[^<]+(</string>)",
+    rf"\g<1>{ver}\2",
+    text2,
+    count=1,
+)
+if n1 != 1 or n2 != 1:
+    raise SystemExit(f"could not update version strings in {path}")
+open(path, "w", encoding="utf-8").write(text3)
+PY
+}
+
 # Stamp Cargo / Settings / mobile / Android / iOS from the mac version.
 nsr_sync_versions() {
   local root="$1"
   local ver="$2"
   local code
   code="$(nsr_version_code "$ver")"
+  nsr_set_mac_version "$root" "$ver"
   python3 - "$root" "$ver" "$code" <<'PY'
 import json, re, sys
 from pathlib import Path

@@ -108,12 +108,15 @@ iOS packages need your Apple team signing for device install.
 
 ### Publish a release (CI)
 
-```bash
-git tag v0.3.10
-git push origin v0.3.10
-```
+Every push to **`main`** runs `.github/workflows/release.yml`:
 
-Or run the **Release** workflow from the Actions tab (`workflow_dispatch`).
+1. Reads the product version from `packaging/macos/Info.plist`
+2. If that version was already published, auto-bumps the patch (e.g. `0.3.17` → `0.3.18`)
+3. Syncs Cargo / mobile / Android / iOS, commits `chore: release vX.Y.Z [skip release]`
+4. Builds macOS / Windows / Linux / Android / iOS and publishes a GitHub Release
+
+Put `[skip release]` in a commit message to push without packaging.
+You can also run **Release** manually from the Actions tab (`workflow_dispatch`).
 
 ## CI
 
