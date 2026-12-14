@@ -9,6 +9,7 @@ mod bass;
 mod clock;
 mod engine;
 mod instruments;
+mod levels;
 mod live;
 mod mixer;
 mod piano;
@@ -29,6 +30,9 @@ pub use engine::{
 };
 pub use bass::{BassPoly, BassVoice};
 pub use instruments::{SawVoice, SineVoice, Voice};
+pub use levels::{
+    generate_gains_rs, measure_factory_bank, measure_instrument, InstrumentLevel,
+};
 pub use live::{LivePlay, LiveTrackVoice};
 pub use mixer::{MeterLevels, Mixer};
 pub use piano::{PianoPoly, PianoVoice};

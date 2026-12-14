@@ -13,6 +13,10 @@ path = "src/main.rs"
 name = "nsr-render"
 path = "src/bin/nsr-render.rs"
 
+[[bin]]
+name = "nsr-check-levels"
+path = "src/bin/nsr-check-levels.rs"
+
 [dependencies]
 nsr-ui = { workspace = true }
 nsr-core = { workspace = true }

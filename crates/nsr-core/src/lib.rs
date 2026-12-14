@@ -7,6 +7,7 @@ mod arrangement;
 mod automation;
 mod clip;
 mod instrument;
+pub mod instrument_gains;
 mod midi_export;
 mod plugin;
 mod project;

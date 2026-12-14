@@ -165,41 +165,86 @@ impl InstrumentPreset {
     }
 
     pub fn sine(name: impl Into<String>) -> Self {
-        Self::make(name, InstrumentKind::SineSynth, "Synths", 0.55)
+        Self::make(
+            name,
+            InstrumentKind::SineSynth,
+            "Synths",
+            crate::instrument_gains::GAIN_SINE,
+        )
     }
 
     pub fn saw(name: impl Into<String>) -> Self {
-        Self::make(name, InstrumentKind::SawSynth, "Synths", 0.52)
+        Self::make(
+            name,
+            InstrumentKind::SawSynth,
+            "Synths",
+            crate::instrument_gains::GAIN_SAW,
+        )
     }
 
     pub fn sampler_stub(name: impl Into<String>) -> Self {
-        Self::make(name, InstrumentKind::SamplerStub, "Percussion", 0.58)
+        Self::make(
+            name,
+            InstrumentKind::SamplerStub,
+            "Percussion",
+            crate::instrument_gains::GAIN_SAMPLER_STUB,
+        )
     }
 
     pub fn drum_kit(name: impl Into<String>, program: u8) -> Self {
-        let mut p = Self::make(name, InstrumentKind::DrumKit, "Drums", 0.62);
+        let mut p = Self::make(
+            name,
+            InstrumentKind::DrumKit,
+            "Drums",
+            crate::instrument_gains::drum_kit(program),
+        );
         p.drum_program = program;
         p
     }
 
     pub fn grand_piano(name: impl Into<String>) -> Self {
-        Self::make(name, InstrumentKind::GrandPiano, "Keys", 0.65)
+        Self::make(
+            name,
+            InstrumentKind::GrandPiano,
+            "Keys",
+            crate::instrument_gains::GAIN_GRAND_PIANO,
+        )
     }
 
     pub fn electric_piano(name: impl Into<String>) -> Self {
-        Self::make(name, InstrumentKind::ElectricPiano, "Keys", 0.62)
+        Self::make(
+            name,
+            InstrumentKind::ElectricPiano,
+            "Keys",
+            crate::instrument_gains::GAIN_ELECTRIC_PIANO,
+        )
     }
 
     pub fn organ(name: impl Into<String>) -> Self {
-        Self::make(name, InstrumentKind::Organ, "Keys", 0.60)
+        Self::make(
+            name,
+            InstrumentKind::Organ,
+            "Keys",
+            crate::instrument_gains::GAIN_ORGAN,
+        )
     }
 
     pub fn clav(name: impl Into<String>) -> Self {
-        Self::make(name, InstrumentKind::Clav, "Keys", 0.60)
+        Self::make(
+            name,
+            InstrumentKind::Clav,
+            "Keys",
+            crate::instrument_gains::GAIN_CLAV,
+        )
     }
 
     pub fn brass(name: impl Into<String>) -> Self {
-        Self::make(name, InstrumentKind::Brass, "Brass", 0.60)
+        Self::make(
+            name,
+            InstrumentKind::Brass,
+            "Brass",
+            crate::instrument_gains::GAIN_BRASS,
+        )
     }
 
     pub fn strings(name: impl Into<String>) -> Self {
@@ -208,31 +253,59 @@ impl InstrumentPreset {
 
     /// Sampled FluidR3 strings / orchestra (GM melodic program).
     pub fn strings_sf(name: impl Into<String>, program: u8) -> Self {
-        let mut p = Self::make(name, InstrumentKind::Strings, "Strings", 0.60);
+        let mut p = Self::make(
+            name,
+            InstrumentKind::Strings,
+            "Strings",
+            crate::instrument_gains::melodic_sf(program),
+        );
         p.sf_program = program;
         p
     }
 
     pub fn flute(name: impl Into<String>) -> Self {
-        Self::make(name, InstrumentKind::WindFlute, "Wind", 0.58)
+        Self::make(
+            name,
+            InstrumentKind::WindFlute,
+            "Wind",
+            crate::instrument_gains::GAIN_FLUTE,
+        )
     }
 
     pub fn reed(name: impl Into<String>) -> Self {
-        Self::make(name, InstrumentKind::WindReed, "Wind", 0.58)
+        Self::make(
+            name,
+            InstrumentKind::WindReed,
+            "Wind",
+            crate::instrument_gains::GAIN_REED,
+        )
     }
 
     pub fn perc_tuned(name: impl Into<String>) -> Self {
-        Self::make(name, InstrumentKind::PercussionTuned, "Percussion", 0.58)
+        Self::make(
+            name,
+            InstrumentKind::PercussionTuned,
+            "Percussion",
+            crate::instrument_gains::GAIN_PERC_TUNED,
+        )
     }
 
     /// General-MIDI melodic SoundFont preset (leads, pads, bass, guitars…).
+    ///
+    /// `gain` is kept for call-site compatibility but calibrated table wins
+    /// so FluidR3 programs share a smooth base level.
     pub fn melodic_sf(
         name: impl Into<String>,
         category: impl Into<String>,
         program: u8,
-        gain: f32,
+        _gain: f32,
     ) -> Self {
-        let mut p = Self::make(name, InstrumentKind::MelodicSf, category, gain);
+        let mut p = Self::make(
+            name,
+            InstrumentKind::MelodicSf,
+            category,
+            crate::instrument_gains::melodic_sf(program),
+        );
         p.sf_program = program;
         p
     }
@@ -244,7 +317,12 @@ impl InstrumentPreset {
 
     /// Electric bass; `program` picks finger (32/33/35) vs pick (34) articulation.
     pub fn electric_bass_prog(name: impl Into<String>, program: u8) -> Self {
-        let mut p = Self::make(name, InstrumentKind::ElectricBass, "Bass", 0.68);
+        let mut p = Self::make(
+            name,
+            InstrumentKind::ElectricBass,
+            "Bass",
+            crate::instrument_gains::GAIN_ELECTRIC_BASS,
+        );
         p.sf_program = program;
         p
     }
