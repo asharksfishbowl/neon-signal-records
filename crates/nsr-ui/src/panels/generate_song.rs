@@ -423,7 +423,8 @@ pub fn ensure_play_along_track(project: &mut Project) -> usize {
     if let Some(track) = project.tracks.get_mut(idx) {
         track.muted = false;
         track.solo = false;
-        track.volume = track.volume.max(0.7);
+        // Sit under the mix so live playing doesn't shove the master into the red.
+        track.volume = 0.55;
         track.name = NAME.into();
     }
     idx
@@ -703,13 +704,14 @@ pub fn pick_ensemble_size(rng: &mut Rng, genre: Genre) -> usize {
 /// Set track + master levels so stacked generates don't clip or wash out.
 pub fn balance_ensemble_levels(project: &mut Project, roles: &[(usize, TrackRole)]) {
     let n = roles.len().max(1) as f32;
-    // Uncorrelated voices grow ~sqrt(N); keep headroom as the band grows.
-    let headroom = (4.5 / n.sqrt()).clamp(0.32, 1.0);
+    // Uncorrelated voices grow ~√N. Previous `4.5 / √N` never dipped below 1.0
+    // for ensembles ≤20, so every fader sat at full base and the master went red.
+    let headroom = (2.15 / n.sqrt()).clamp(0.30, 0.92);
     let master = match roles.len() {
-        0..=5 => 0.72,
-        6..=8 => 0.62,
-        9..=12 => 0.52,
-        _ => 0.44,
+        0..=5 => 0.60,
+        6..=8 => 0.50,
+        9..=12 => 0.42,
+        _ => 0.36,
     };
     project.master_volume = master;
 
@@ -718,25 +720,26 @@ pub fn balance_ensemble_levels(project: &mut Project, roles: &[(usize, TrackRole
         let dup = seen[role as usize];
         seen[role as usize] += 1;
         let base = match role {
-            TrackRole::Drums => 0.70,
-            TrackRole::Bass => 0.66,
+            TrackRole::Drums => 0.64,
+            TrackRole::Bass => 0.58,
             TrackRole::Harmony => {
                 if dup == 0 {
-                    0.42
+                    0.36
                 } else {
-                    0.28
+                    0.24
                 }
             }
             TrackRole::Melody => {
                 if dup == 0 {
-                    0.52
+                    0.48
                 } else {
-                    0.36
+                    0.32
                 }
             }
         };
         if let Some(track) = project.tracks.get_mut(t) {
-            track.volume = (base * headroom).clamp(0.12, 0.85);
+            track.volume = (base * headroom).clamp(0.10, 0.70);
+            track.controls.tone_gain = 1.0;
         }
     }
 }
@@ -1262,6 +1265,112 @@ mod tests {
         eprintln!("{msg}: peak {peak:.3} rms {rms:.3}");
         assert!(rms > 0.01, "song too quiet: rms {rms}");
         assert!(peak <= 1.0, "song clipped: peak {peak}");
+    }
+
+    #[test]
+    fn song_balances_levels_and_arms_play_along() {
+        let mut project = Project::blank();
+        let mut state = GenerateState {
+            seed: 77,
+            ..GenerateState::default()
+        };
+        apply_generate_song(&mut project, &mut state, true).expect("song");
+
+        let play = project
+            .tracks
+            .iter()
+            .position(|t| t.name == "Play Along")
+            .expect("Play Along track");
+        assert!(project.tracks[play].armed, "Play Along should be armed");
+        assert!(
+            project.tracks.iter().enumerate().all(|(i, t)| i == play || !t.armed),
+            "only Play Along armed"
+        );
+        assert!(
+            (0.45..=0.60).contains(&project.tracks[play].volume),
+            "play along volume {}",
+            project.tracks[play].volume
+        );
+
+        let band: Vec<_> = project
+            .tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Midi && t.name != "Play Along")
+            .collect();
+        assert!(band.len() >= 4, "ensemble too small");
+        for t in &band {
+            assert!(
+                t.volume <= 0.70,
+                "{} volume {} too hot",
+                t.name,
+                t.volume
+            );
+        }
+        // Larger bands must pull faders down — √N headroom must actually engage.
+        if band.len() >= 8 {
+            let max_vol = band.iter().map(|t| t.volume).fold(0.0f32, f32::max);
+            assert!(
+                max_vol < 0.65,
+                "8+ track max volume {max_vol} should leave headroom"
+            );
+        }
+        assert!(
+            project.master_volume <= 0.60,
+            "master {} too hot",
+            project.master_volume
+        );
+    }
+
+    #[test]
+    fn balance_headroom_shrinks_with_ensemble_size() {
+        let roles_small: Vec<_> = (0..4)
+            .map(|i| {
+                (
+                    i,
+                    [
+                        TrackRole::Drums,
+                        TrackRole::Bass,
+                        TrackRole::Harmony,
+                        TrackRole::Melody,
+                    ][i],
+                )
+            })
+            .collect();
+        let roles_big: Vec<_> = (0..12)
+            .map(|i| {
+                (
+                    i,
+                    [
+                        TrackRole::Drums,
+                        TrackRole::Bass,
+                        TrackRole::Harmony,
+                        TrackRole::Melody,
+                    ][i % 4],
+                )
+            })
+            .collect();
+
+        let mut small = Project::blank();
+        while small.tracks.len() < 4 {
+            small.add_midi_track(format!("T{}", small.tracks.len()));
+        }
+        balance_ensemble_levels(&mut small, &roles_small);
+        let small_avg: f32 =
+            small.tracks.iter().map(|t| t.volume).sum::<f32>() / small.tracks.len() as f32;
+
+        let mut big = Project::blank();
+        while big.tracks.len() < 12 {
+            big.add_midi_track(format!("T{}", big.tracks.len()));
+        }
+        balance_ensemble_levels(&mut big, &roles_big);
+        let big_avg: f32 =
+            big.tracks.iter().map(|t| t.volume).sum::<f32>() / big.tracks.len() as f32;
+
+        assert!(
+            big_avg < small_avg * 0.85,
+            "12-track avg {big_avg} should be quieter than 4-track avg {small_avg}"
+        );
+        assert!(big.master_volume < small.master_volume);
     }
 
     #[test]

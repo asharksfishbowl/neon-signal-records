@@ -1462,18 +1462,19 @@ function balanceEnsembleLevels(
   ensemble: { track: Track; role: TrackRole; index: number }[],
 ) {
   const n = Math.max(1, ensemble.length);
-  const headroom = Math.min(1, Math.max(0.32, 4.5 / Math.sqrt(n)));
-  project.masterVolume = n <= 5 ? 0.72 : n <= 8 ? 0.62 : n <= 12 ? 0.52 : 0.44;
+  // Match desktop: √N headroom must actually shrink for bands ≤20.
+  const headroom = Math.min(0.92, Math.max(0.3, 2.15 / Math.sqrt(n)));
+  project.masterVolume = n <= 5 ? 0.6 : n <= 8 ? 0.5 : n <= 12 ? 0.42 : 0.36;
   const seen: Record<TrackRole, number> = { drums: 0, bass: 0, harmony: 0, melody: 0 };
   for (const { track, role } of ensemble) {
     const dup = seen[role];
     seen[role] += 1;
     let base = 0.5;
-    if (role === "drums") base = 0.7;
-    else if (role === "bass") base = 0.66;
-    else if (role === "harmony") base = dup === 0 ? 0.42 : 0.28;
-    else base = dup === 0 ? 0.52 : 0.36;
-    track.volume = Math.min(0.85, Math.max(0.12, base * headroom));
+    if (role === "drums") base = 0.64;
+    else if (role === "bass") base = 0.58;
+    else if (role === "harmony") base = dup === 0 ? 0.36 : 0.24;
+    else base = dup === 0 ? 0.48 : 0.32;
+    track.volume = Math.min(0.7, Math.max(0.1, base * headroom));
   }
 }
 
@@ -1563,7 +1564,11 @@ export function ensurePlayAlongTrack(project: Project) {
   track.armed = true;
   track.muted = false;
   track.solo = false;
-  track.volume = Math.max(track.volume, 0.7);
+  // Sit under the mix so live playing doesn't shove the master into the red.
+  track.volume = 0.55;
+  for (const t of project.tracks) {
+    if (t !== track) t.armed = false;
+  }
   while (track.clips.length < project.scenes.length) {
     track.clips.push({
       id: `play-${track.clips.length}-${Date.now()}`,

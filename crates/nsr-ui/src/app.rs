@@ -2038,6 +2038,18 @@ impl NeonSignalApp {
                 self.generate = generate;
                 let arrangement = action.apply_song;
                 self.stop_and_play_after_generate(arrangement);
+                // Band / song always leave a Play Along track — focus it so the
+                // piano / MIDI input is ready to jam over the generate.
+                if action.apply_song || action.apply_all {
+                    if let Some(idx) = self
+                        .project
+                        .tracks
+                        .iter()
+                        .position(|t| t.name == "Play Along")
+                    {
+                        self.focus_track(idx);
+                    }
+                }
                 self.mark_dirty();
                 self.status_message = format!("{msg} — playing");
             }

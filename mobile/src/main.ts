@@ -1324,11 +1324,24 @@ function bind() {
     render();
   });
 
-  const afterGenerate = async (msg: string) => {
+  const afterGenerate = async (msg: string, preferPlayAlong = false) => {
     engine.setProject(project);
     // Match desktop: stop whatever was playing, then audition the new material.
     engine.stop();
-    selected = { track: gen.targetTrack, scene: 0 };
+    const playAlong = preferPlayAlong
+      ? project.tracks.findIndex((t) => t.name === "Play Along")
+      : -1;
+    const focus =
+      playAlong >= 0 ? playAlong : Math.min(gen.targetTrack, project.tracks.length - 1);
+    if (focus >= 0) {
+      gen.targetTrack = focus;
+      selected = { track: focus, scene: 0 };
+      project.tracks.forEach((t, i) => {
+        t.armed = i === focus;
+      });
+    } else {
+      selected = { track: gen.targetTrack, scene: 0 };
+    }
     const ok = await ensureDesktopVoices();
     if (project.arrangementPlay) {
       tab = "arrangement";
@@ -1458,14 +1471,14 @@ function bind() {
     await tap();
     gen.seed = freshSeed();
     if (runGenerateSafe("band", () => applyGenerateBand(project, gen))) {
-      await afterGenerate("Random band generated");
+      await afterGenerate("Random band generated", true);
     }
   });
   root.querySelector<HTMLElement>('[data-act="gen-song"]')?.addEventListener("click", async () => {
     await tap();
     gen.seed = freshSeed();
     if (runGenerateSafe("song", () => applyGenerateSong(project, gen))) {
-      await afterGenerate("Random song generated");
+      await afterGenerate("Random song generated", true);
     }
   });
 
