@@ -14,6 +14,8 @@ pub enum FileAction {
     Save,
     SaveAs,
     Export,
+    ExportWav,
+    ExportMidi,
 }
 
 /// Draw a macOS-style File menu. Returns the chosen action.
@@ -62,6 +64,22 @@ pub fn draw_file_menu(ui: &mut Ui, project_path: Option<&Path>, dirty: bool) -> 
             .clicked()
         {
             action = FileAction::Export;
+            ui.close_menu();
+        }
+        if ui
+            .add(egui::Button::new("Export WAV…"))
+            .on_hover_text("Offline bounce of the Arrangement (or Session scenes) to a WAV file")
+            .clicked()
+        {
+            action = FileAction::ExportWav;
+            ui.close_menu();
+        }
+        if ui
+            .add(egui::Button::new("Export MIDI…"))
+            .on_hover_text("Standard MIDI File (.mid) with one track per part")
+            .clicked()
+        {
+            action = FileAction::ExportMidi;
             ui.close_menu();
         }
         if let Some(path) = project_path {
@@ -128,14 +146,18 @@ pub fn pick_save_path(suggested: Option<&Path>) -> Option<PathBuf> {
     Some(path)
 }
 
-/// Native export dialog for shareable JSON.
-pub fn pick_export_path(project_name: &str) -> Option<PathBuf> {
-    let stem = project_name
+fn sanitize_stem(project_name: &str) -> String {
+    project_name
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect::<String>()
         .trim_matches('-')
-        .to_string();
+        .to_string()
+}
+
+/// Native export dialog for shareable JSON.
+pub fn pick_export_path(project_name: &str) -> Option<PathBuf> {
+    let stem = sanitize_stem(project_name);
     let name = if stem.is_empty() {
         "neon-signal.nsrshare.json".into()
     } else {
@@ -148,6 +170,44 @@ pub fn pick_export_path(project_name: &str) -> Option<PathBuf> {
         .save_file()?;
     if path.extension().is_none() {
         path.set_extension("json");
+    }
+    Some(path)
+}
+
+/// Native save dialog for a bounced WAV.
+pub fn pick_export_wav_path(project_name: &str) -> Option<PathBuf> {
+    let stem = sanitize_stem(project_name);
+    let name = if stem.is_empty() {
+        "neon-signal.wav".into()
+    } else {
+        format!("{stem}.wav")
+    };
+    let mut path = rfd::FileDialog::new()
+        .set_title("Export WAV")
+        .add_filter("WAV audio", &["wav"])
+        .set_file_name(&name)
+        .save_file()?;
+    if path.extension().is_none() {
+        path.set_extension("wav");
+    }
+    Some(path)
+}
+
+/// Native save dialog for a Standard MIDI File.
+pub fn pick_export_midi_path(project_name: &str) -> Option<PathBuf> {
+    let stem = sanitize_stem(project_name);
+    let name = if stem.is_empty() {
+        "neon-signal.mid".into()
+    } else {
+        format!("{stem}.mid")
+    };
+    let mut path = rfd::FileDialog::new()
+        .set_title("Export MIDI")
+        .add_filter("MIDI file", &["mid", "midi"])
+        .set_file_name(&name)
+        .save_file()?;
+    if path.extension().is_none() {
+        path.set_extension("mid");
     }
     Some(path)
 }

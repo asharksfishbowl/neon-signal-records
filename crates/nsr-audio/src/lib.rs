@@ -34,7 +34,8 @@ pub use mixer::{MeterLevels, Mixer};
 pub use piano::{PianoPoly, PianoVoice};
 pub use record::RecordBuffer;
 pub use render::{
-    bounce_project_wav, launches_for_scene, render_progression, write_wav, RenderLaunch,
+    bounce_project_wav, launches_for_scene, render_arrangement, render_progression, render_project,
+    write_wav, RenderLaunch,
 };
 pub use sampled_bass::{BassArticulation, SampledBass};
 pub use section::{SectionPoly, SectionVoice};

@@ -494,6 +494,8 @@ pub struct GenerateAction {
     /// Generate a whole song (sections + arrangement) across all tracks.
     pub apply_song: bool,
     pub reshuffle: bool,
+    /// Restore the project snapshot from before the last generate.
+    pub undo: bool,
 }
 
 #[allow(dead_code)] // panel form; UI uses draw_generate_window
@@ -842,6 +844,7 @@ pub fn draw_generate_window(
     project: &Project,
     track: usize,
     state: &mut GenerateState,
+    can_undo: bool,
 ) -> GenerateAction {
     let mut action = GenerateAction::default();
     if !*open {
@@ -969,6 +972,17 @@ pub fn draw_generate_window(
                     action.apply_all = true;
                 }
                 random_song_button(ui, state, &mut action);
+            });
+            ui.horizontal(|ui| {
+                let undo = ui
+                    .add_enabled(
+                        can_undo,
+                        egui::Button::new(RichText::new("Undo generate").color(NEON_CYAN)),
+                    )
+                    .on_hover_text("Restore the project from before the last generate (one step)");
+                if undo.clicked() {
+                    action.undo = true;
+                }
             });
 
             ui.collapsing("Voicing & rhythm", |ui| {

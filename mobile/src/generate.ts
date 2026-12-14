@@ -1017,105 +1017,203 @@ function ensureScenes(project: Project, count: number, names: string[]) {
   }
 }
 
-function pickInst(pool: InstrumentKind[], dup: number): InstrumentKind {
-  return pool[dup % pool.length]!;
+function pickInst(pool: InstrumentKind[], dup: number, seed = 0): InstrumentKind {
+  if (pool.length === 0) return "piano";
+  // Mix style seed + role duplicate so regenerates switch instruments.
+  const idx = (seed + dup * 17) % pool.length;
+  return pool[idx < 0 ? idx + pool.length : idx]!;
+}
+
+function hasStyle(label: string, ...parts: string[]) {
+  return parts.some((p) => label.includes(p));
+}
+
+/** Style-first palette (prepended), then genre fallback — mirrors desktop. */
+function styleRolePool(role: TrackRole, styleLabel: string): InstrumentKind[] {
+  const l = styleLabel;
+  if (role === "bass") {
+    if (hasStyle(l, "Future Bass", "Bass House", "UK Garage", "Dubstep", "Techno", "House", "Trance", "Synthwave")) {
+      return ["gm-038-synth-bass-1", "gm-039-synth-bass-2", "bass"];
+    }
+    if (hasStyle(l, "Boom-Bap", "Lo-Fi", "Neo-Soul", "Jazz")) {
+      return ["gm-032-acoustic-bass", "bass", "gm-035-fretless-bass"];
+    }
+    if (hasStyle(l, "G-Funk", "Funk", "Phonk")) {
+      return ["gm-036-slap-bass-1", "gm-037-slap-bass-2", "gm-038-synth-bass-1", "bass"];
+    }
+    if (hasStyle(l, "Metal", "Punk", "Rock")) return ["gm-034-pick-bass", "bass", "gm-036-slap-bass-1"];
+    if (hasStyle(l, "Country", "Folk")) return ["gm-032-acoustic-bass", "bass", "gm-033-finger-bass"];
+    if (hasStyle(l, "Drum & Bass", "Jungle", "Neurofunk")) {
+      return ["gm-039-synth-bass-2", "gm-038-synth-bass-1", "bass"];
+    }
+  }
+  if (role === "harmony") {
+    if (hasStyle(l, "Future Bass", "Trance", "Progressive", "Techno")) {
+      return ["pad", "gm-090-poly-pad", "gm-095-sweep-pad", "gm-088-new-age-pad"];
+    }
+    if (hasStyle(l, "Lo-Fi", "Chill", "Downtempo", "Vaporwave", "Boom-Bap", "Neo-Soul", "Quiet Storm")) {
+      return ["epiano", "gm-005-ep-2", "pad", "gm-011-vibraphone"];
+    }
+    if (hasStyle(l, "G-Funk", "Funk")) return ["gm-007-clavinet", "epiano", "organ"];
+    if (hasStyle(l, "Shoegaze", "Dream Pop", "Post-Rock")) {
+      return ["pad", "gm-027-clean-electric", "strings", "gm-088-new-age-pad"];
+    }
+    if (hasStyle(l, "Reggae", "Ska", "Dancehall")) return ["organ", "gm-027-clean-electric", "epiano"];
+    if (hasStyle(l, "Salsa", "Latin", "Samba", "Bossa")) {
+      return ["piano", "gm-024-nylon-guitar", "gm-012-marimba"];
+    }
+    if (hasStyle(l, "Country", "Folk")) return ["gm-025-steel-guitar", "guitar", "piano"];
+    if (hasStyle(l, "Metal")) return ["guitar", "gm-030-distortion-guitar", "gm-029-overdrive-guitar"];
+    if (hasStyle(l, "Indie", "Punk", "Rock")) {
+      return ["gm-027-clean-electric", "gm-029-overdrive-guitar", "organ", "epiano"];
+    }
+    if (hasStyle(l, "Nocturne", "Piano", "Ballad", "Singer-Songwriter")) return ["piano", "pad", "epiano"];
+    if (hasStyle(l, "Afro")) return ["gm-012-marimba", "gm-108-kalimba", "gm-114-steel-drums", "epiano"];
+  }
+  if (role === "melody") {
+    if (hasStyle(l, "Future Bass", "Trance", "Synthwave", "House")) {
+      return ["gm-081-saw-lead", "lead", "gm-080-square-lead", "gm-084-charang"];
+    }
+    if (hasStyle(l, "Trap", "Drill", "Phonk")) {
+      return ["gm-010-music-box", "gm-009-glockenspiel", "gm-011-vibraphone", "gm-081-saw-lead"];
+    }
+    if (hasStyle(l, "Boom-Bap", "Lo-Fi", "Hip-Hop")) {
+      return ["gm-011-vibraphone", "epiano", "gm-059-muted-trumpet", "flute"];
+    }
+    if (hasStyle(l, "G-Funk", "Funk")) return ["gm-081-saw-lead", "gm-007-clavinet", "gm-065-alto-sax"];
+    if (hasStyle(l, "Neo-Soul", "Quiet Storm", "R&B", "RnB")) {
+      return ["epiano", "gm-005-ep-2", "gm-065-alto-sax", "flute"];
+    }
+    if (hasStyle(l, "Jazz", "Bebop", "Swing")) {
+      return ["gm-066-tenor-sax", "reed", "gm-065-alto-sax", "gm-056-trumpet"];
+    }
+    if (hasStyle(l, "Metal", "Punk")) {
+      return ["gm-030-distortion-guitar", "gm-029-overdrive-guitar", "guitar"];
+    }
+    if (hasStyle(l, "Rock", "Indie")) {
+      return ["gm-029-overdrive-guitar", "gm-027-clean-electric", "guitar", "gm-084-charang"];
+    }
+    if (hasStyle(l, "Salsa", "Mambo", "Latin")) return ["gm-056-trumpet", "brass", "gm-057-trombone", "flute"];
+    if (hasStyle(l, "Bossa", "Samba")) return ["flute", "gm-024-nylon-guitar", "gm-066-tenor-sax"];
+    if (hasStyle(l, "Country", "Folk", "Bluegrass")) {
+      return ["gm-025-steel-guitar", "gm-022-harmonica", "gm-110-fiddle", "gm-105-banjo"];
+    }
+    if (hasStyle(l, "Ambient", "Shoegaze", "Dream", "Chill")) {
+      return ["gm-008-celesta", "bell", "pad", "gm-075-pan-flute", "gm-046-harp"];
+    }
+    if (hasStyle(l, "K-Pop", "Pop", "City Pop")) {
+      return ["epiano", "gm-080-square-lead", "gm-027-clean-electric", "flute", "gm-081-saw-lead"];
+    }
+    if (hasStyle(l, "Nocturne", "Piano")) return ["piano"];
+  }
+  return [];
 }
 
 /** Desktop instrument_for → mobile InstrumentKind (rich GM presets). */
-export function roleInstrument(role: TrackRole, genre: Genre, styleLabel = "", dup = 0): InstrumentKind {
+export function roleInstrument(
+  role: TrackRole,
+  genre: Genre,
+  styleLabel = "",
+  dup = 0,
+  seed = 0,
+): InstrumentKind {
+  const stylePool = styleRolePool(role, styleLabel);
+  const pick = (pool: InstrumentKind[]) =>
+    pickInst([...stylePool, ...pool.filter((p) => !stylePool.includes(p))], dup, seed);
+
   if (isOrchestral(genre)) {
-    if (role === "drums") return pickInst(["perc", "gm-047-timpani", "gm-012-marimba"], dup);
-    if (role === "bass") return pickInst(["gm-043-contrabass", "gm-042-cello", "strings"], dup);
+    if (role === "drums") return pick(["perc", "gm-047-timpani", "gm-012-marimba"]);
+    if (role === "bass") return pick(["gm-043-contrabass", "gm-042-cello", "strings"]);
     if (role === "harmony") {
-      if (styleLabel.includes("Pizzicato")) return pickInst(["gm-045-pizzicato", "gm-046-harp"], dup);
-      return pickInst(["strings", "gm-048-string-ensemble-1", "gm-049-string-ensemble-2", "pad", "piano"], dup);
+      if (styleLabel.includes("Pizzicato")) return pick(["gm-045-pizzicato", "gm-046-harp"]);
+      return pick(["strings", "gm-048-string-ensemble-1", "gm-049-string-ensemble-2", "pad", "piano"]);
     }
     if (styleLabel.includes("Nocturne")) return "piano";
-    return pickInst(["flute", "gm-040-violin", "gm-068-oboe", "gm-071-clarinet", "gm-060-french-horn"], dup);
+    return pick(["flute", "gm-040-violin", "gm-068-oboe", "gm-071-clarinet", "gm-060-french-horn"]);
   }
   switch (role) {
     case "drums":
-      return dup > 0 ? pickInst(["perc", "gm-114-steel-drums", "gm-012-marimba"], dup) : "kit";
+      return dup > 0 ? pick(["perc", "gm-114-steel-drums", "gm-012-marimba"]) : "kit";
     case "bass":
       if (genre === "edm" || genre === "synthwave" || genre === "trap") {
-        return pickInst(["gm-038-synth-bass-1", "gm-039-synth-bass-2", "bass"], dup);
+        return pick(["gm-038-synth-bass-1", "gm-039-synth-bass-2", "bass"]);
       }
       if (genre === "jazz" || genre === "blues" || genre === "bossa") {
-        return pickInst(["gm-032-acoustic-bass", "bass", "gm-035-fretless-bass"], dup);
+        return pick(["gm-032-acoustic-bass", "bass", "gm-035-fretless-bass"]);
       }
-      if (genre === "funk") return pickInst(["gm-036-slap-bass-1", "gm-037-slap-bass-2", "bass"], dup);
-      return pickInst(["bass", "gm-033-finger-bass", "gm-034-pick-bass"], dup);
+      if (genre === "funk") return pick(["gm-036-slap-bass-1", "gm-037-slap-bass-2", "bass"]);
+      return pick(["bass", "gm-033-finger-bass", "gm-034-pick-bass"]);
     case "harmony":
       switch (genre) {
         case "jazz":
         case "rnb":
         case "hiphop":
         case "funk":
-          return pickInst(["epiano", "gm-005-ep-2", "gm-007-clavinet", "gm-011-vibraphone"], dup);
+          return pick(["epiano", "gm-005-ep-2", "gm-007-clavinet", "gm-011-vibraphone"]);
         case "ambient":
         case "edm":
         case "synthwave":
         case "trap":
-          return pickInst(["pad", "gm-088-new-age-pad", "gm-090-poly-pad", "gm-095-sweep-pad"], dup);
+          return pick(["pad", "gm-088-new-age-pad", "gm-090-poly-pad", "gm-095-sweep-pad"]);
         case "rock":
-          return pickInst(["organ", "gm-029-overdrive-guitar", "gm-027-clean-electric", "epiano"], dup);
+          return pick(["organ", "gm-029-overdrive-guitar", "gm-027-clean-electric", "epiano"]);
         case "metal":
-          return pickInst(["guitar", "gm-030-distortion-guitar", "gm-029-overdrive-guitar"], dup);
+          return pick(["guitar", "gm-030-distortion-guitar", "gm-029-overdrive-guitar"]);
         case "reggae":
-          return pickInst(["organ", "gm-027-clean-electric", "gm-024-nylon-guitar"], dup);
+          return pick(["organ", "gm-027-clean-electric", "gm-024-nylon-guitar"]);
         case "latin":
         case "bossa":
-          return pickInst(["gm-024-nylon-guitar", "clav", "gm-012-marimba", "piano"], dup);
+          return pick(["gm-024-nylon-guitar", "clav", "gm-012-marimba", "piano"]);
         case "country":
-          return pickInst(["gm-025-steel-guitar", "guitar", "piano", "gm-022-harmonica"], dup);
+          return pick(["gm-025-steel-guitar", "guitar", "piano", "gm-022-harmonica"]);
         case "world":
-          return pickInst(["strings", "gm-104-sitar", "gm-108-kalimba", "gm-107-koto"], dup);
+          return pick(["strings", "gm-104-sitar", "gm-108-kalimba", "gm-107-koto"]);
         case "blues":
-          return pickInst(["organ", "epiano", "gm-022-harmonica"], dup);
+          return pick(["organ", "epiano", "gm-022-harmonica"]);
         case "afro":
-          return pickInst(["gm-012-marimba", "gm-114-steel-drums", "gm-108-kalimba", "epiano"], dup);
+          return pick(["gm-012-marimba", "gm-114-steel-drums", "gm-108-kalimba", "epiano"]);
         default:
-          return pickInst(["piano", "epiano", "pad", "strings", "gm-048-string-ensemble-1"], dup);
+          return pick(["piano", "epiano", "pad", "strings", "gm-048-string-ensemble-1"]);
       }
     case "melody":
     default:
       switch (genre) {
         case "edm":
-          return pickInst(["gm-081-saw-lead", "lead", "gm-080-square-lead", "gm-084-charang"], dup);
+          return pick(["gm-081-saw-lead", "lead", "gm-080-square-lead", "gm-084-charang"]);
         case "synthwave":
-          return pickInst(["pad", "gm-081-saw-lead", "gm-089-warm-pad-gm"], dup);
+          return pick(["pad", "gm-081-saw-lead", "gm-089-warm-pad-gm"]);
         case "trap":
         case "hiphop":
-          return pickInst(["gm-011-vibraphone", "epiano", "gm-010-music-box", "gm-009-glockenspiel"], dup);
+          return pick(["gm-011-vibraphone", "epiano", "gm-010-music-box", "gm-009-glockenspiel"]);
         case "jazz":
-          return pickInst(["gm-066-tenor-sax", "reed", "gm-065-alto-sax", "gm-056-trumpet", "gm-011-vibraphone"], dup);
+          return pick(["gm-066-tenor-sax", "reed", "gm-065-alto-sax", "gm-056-trumpet", "gm-011-vibraphone"]);
         case "blues":
-          return pickInst(["gm-022-harmonica", "reed", "gm-059-muted-trumpet", "guitar"], dup);
+          return pick(["gm-022-harmonica", "reed", "gm-059-muted-trumpet", "guitar"]);
         case "rnb":
-          return pickInst(["epiano", "gm-005-ep-2", "flute", "gm-065-alto-sax"], dup);
+          return pick(["epiano", "gm-005-ep-2", "flute", "gm-065-alto-sax"]);
         case "rock":
         case "metal":
-          return pickInst(["guitar", "gm-029-overdrive-guitar", "gm-030-distortion-guitar", "gm-084-charang"], dup);
+          return pick(["guitar", "gm-029-overdrive-guitar", "gm-030-distortion-guitar", "gm-084-charang"]);
         case "reggae":
-          return pickInst(["gm-022-harmonica", "gm-059-muted-trumpet", "brass", "gm-025-steel-guitar"], dup);
+          return pick(["gm-022-harmonica", "gm-059-muted-trumpet", "brass", "gm-025-steel-guitar"]);
         case "latin":
-          return pickInst(["gm-056-trumpet", "brass", "gm-057-trombone", "flute"], dup);
+          return pick(["gm-056-trumpet", "brass", "gm-057-trombone", "flute"]);
         case "bossa":
-          return pickInst(["flute", "gm-024-nylon-guitar", "gm-066-tenor-sax"], dup);
+          return pick(["flute", "gm-024-nylon-guitar", "gm-066-tenor-sax"]);
         case "afro":
-          return pickInst(["gm-012-marimba", "gm-108-kalimba", "gm-114-steel-drums", "gm-075-pan-flute"], dup);
+          return pick(["gm-012-marimba", "gm-108-kalimba", "gm-114-steel-drums", "gm-075-pan-flute"]);
         case "ambient":
-          return pickInst(["gm-008-celesta", "bell", "pad", "gm-075-pan-flute", "gm-046-harp"], dup);
+          return pick(["gm-008-celesta", "bell", "pad", "gm-075-pan-flute", "gm-046-harp"]);
         case "country":
-          return pickInst(["gm-025-steel-guitar", "gm-022-harmonica", "gm-110-fiddle", "gm-105-banjo"], dup);
+          return pick(["gm-025-steel-guitar", "gm-022-harmonica", "gm-110-fiddle", "gm-105-banjo"]);
         case "world":
-          return pickInst(["gm-068-oboe", "gm-075-pan-flute", "gm-104-sitar", "gm-077-shakuhachi", "reed"], dup);
+          return pick(["gm-068-oboe", "gm-075-pan-flute", "gm-104-sitar", "gm-077-shakuhachi", "reed"]);
         case "funk":
-          return pickInst(["clav", "gm-007-clavinet", "gm-065-alto-sax", "epiano"], dup);
+          return pick(["clav", "gm-007-clavinet", "gm-065-alto-sax", "epiano"]);
         case "pop":
-          return pickInst(["piano", "epiano", "gm-027-clean-electric", "flute"], dup);
+          return pick(["piano", "epiano", "gm-027-clean-electric", "flute"]);
         default:
-          return pickInst(["piano", "flute", "reed", "gm-040-violin", "brass"], dup);
+          return pick(["piano", "flute", "reed", "gm-040-violin", "brass"]);
       }
   }
 }
@@ -1166,7 +1264,7 @@ function fillRoleFromTheory(
 ): FilledClip {
   const style = styleById(state.styleId);
   const genre = styleGenre(style);
-  const instrument = roleInstrument(role, genre, style.label);
+  const instrument = roleInstrument(role, genre, style.label, 0, seed);
   const [swing, swingUnit] = swingFor(style.label, style.family);
   const theoryRng = new Rng(seed);
   const minor = isMinorScale(state.scale);
@@ -1462,19 +1560,33 @@ function balanceEnsembleLevels(
   ensemble: { track: Track; role: TrackRole; index: number }[],
 ) {
   const n = Math.max(1, ensemble.length);
-  // Match desktop: √N headroom must actually shrink for bands ≤20.
-  const headroom = Math.min(0.92, Math.max(0.3, 2.15 / Math.sqrt(n)));
-  project.masterVolume = n <= 5 ? 0.6 : n <= 8 ? 0.5 : n <= 12 ? 0.42 : 0.36;
+  // Match desktop: quieter pads, √N headroom, and stereo spread to cut mud.
+  const headroom = Math.min(0.82, Math.max(0.26, 1.75 / Math.sqrt(n)));
+  project.masterVolume = n <= 5 ? 0.52 : n <= 8 ? 0.44 : n <= 12 ? 0.38 : 0.32;
   const seen: Record<TrackRole, number> = { drums: 0, bass: 0, harmony: 0, melody: 0 };
   for (const { track, role } of ensemble) {
     const dup = seen[role];
     seen[role] += 1;
     let base = 0.5;
-    if (role === "drums") base = 0.64;
-    else if (role === "bass") base = 0.58;
-    else if (role === "harmony") base = dup === 0 ? 0.36 : 0.24;
-    else base = dup === 0 ? 0.48 : 0.32;
-    track.volume = Math.min(0.7, Math.max(0.1, base * headroom));
+    if (role === "drums") base = 0.56;
+    else if (role === "bass") base = 0.5;
+    else if (role === "harmony") base = dup === 0 ? 0.26 : 0.16;
+    else base = dup === 0 ? 0.44 : 0.28;
+    track.volume = Math.min(0.58, Math.max(0.08, base * headroom));
+    if (role === "drums" || role === "bass") {
+      track.pan = 0;
+    } else if (role === "harmony") {
+      const side = dup % 2 === 0 ? -1 : 1;
+      track.pan = side * (0.28 + 0.12 * Math.min(2, Math.floor(dup / 2)));
+    } else {
+      const side = dup % 2 === 0 ? 1 : -1;
+      track.pan = side * (0.18 + 0.1 * Math.min(2, dup));
+    }
+    track.pan = Math.max(-0.55, Math.min(0.55, track.pan));
+    // Soften stacked pads/leads — mobile has no brightness dials, so cut fxGain.
+    if (role === "harmony") track.fxGain = dup === 0 ? 0.72 : 0.55;
+    else if (role === "melody" && dup > 0) track.fxGain = 0.78;
+    else track.fxGain = 1;
   }
 }
 
@@ -1534,19 +1646,31 @@ function ensureEnsemble(
     const i = project.tracks.length;
     const role = plan[i]!;
     const dup = plan.slice(0, i).filter((r) => r === role).length;
+    const inst = roleInstrument(role, genre, styleLabel, dup, seed ^ (i * 31));
     const name = ROLE_NAMES[role][Math.min(dup, ROLE_NAMES[role].length - 1)]!;
-    addTrack(project, name, roleInstrument(role, genre, styleLabel, dup));
+    addTrack(project, name, inst);
   }
   while (project.tracks.length > size) {
     project.tracks.pop();
   }
   const seen: Record<TrackRole, number> = { drums: 0, bass: 0, harmony: 0, melody: 0 };
+  const used = new Set<string>();
   const ensemble = project.tracks.map((track, index) => {
     const role = plan[index]!;
     const dup = seen[role];
     seen[role] += 1;
-    track.instrument = roleInstrument(role, genre, styleLabel, dup);
-    track.name = ROLE_NAMES[role][Math.min(dup, ROLE_NAMES[role].length - 1)]!;
+    let inst = roleInstrument(role, genre, styleLabel, dup, seed ^ (index * 31));
+    // Nudge away from duplicates when the style pool has more options.
+    for (let n = 0; n < 6 && used.has(inst) && role !== "drums"; n++) {
+      inst = roleInstrument(role, genre, styleLabel, dup + n + 1, seed ^ ((index + n + 1) * 31));
+    }
+    used.add(inst);
+    track.instrument = inst;
+    track.name =
+      role === "drums"
+        ? ROLE_NAMES[role][Math.min(dup, ROLE_NAMES[role].length - 1)]!
+        : inst.replace(/^gm-\d+-/, "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+    if (dup > 0 && role !== "drums") track.name = `${track.name} ${dup + 1}`;
     return { track, role, index };
   });
   if (playAlong) project.tracks.push(playAlong);
@@ -1565,7 +1689,9 @@ export function ensurePlayAlongTrack(project: Project) {
   track.muted = false;
   track.solo = false;
   // Sit under the mix so live playing doesn't shove the master into the red.
-  track.volume = 0.55;
+  track.volume = 0.48;
+  track.pan = 0;
+  track.fxGain = 1;
   for (const t of project.tracks) {
     if (t !== track) t.armed = false;
   }

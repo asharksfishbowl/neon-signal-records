@@ -158,6 +158,8 @@ pub struct NeonSignalApp {
     selected_region: Option<usize>,
     generate: GenerateState,
     generate_open: bool,
+    /// One-step undo snapshot taken right before the last successful generate.
+    generate_undo: Option<Box<Project>>,
     settings: SettingsState,
     new_track_name: String,
     status_message: String,
@@ -279,6 +281,7 @@ impl NeonSignalApp {
             selected_region: None,
             generate: GenerateState::default(),
             generate_open: false,
+            generate_undo: None,
             settings: SettingsState::default(),
             new_track_name: String::new(),
             status_message,
@@ -2003,6 +2006,10 @@ impl NeonSignalApp {
     }
 
     fn run_generate_action(&mut self, action: GenerateAction) {
+        if action.undo {
+            self.undo_last_generate();
+            return;
+        }
         if !(action.apply_song || action.apply_all || action.apply) {
             return;
         }
@@ -2034,6 +2041,8 @@ impl NeonSignalApp {
 
         match outcome {
             Ok(Ok(msg)) => {
+                // Keep one step of undo for the generate that is about to land.
+                self.generate_undo = Some(Box::new(self.project.clone()));
                 self.project = project;
                 self.generate = generate;
                 let arrangement = action.apply_song;
@@ -2128,6 +2137,8 @@ impl NeonSignalApp {
             FileAction::Save => self.file_save(false),
             FileAction::SaveAs => self.file_save(true),
             FileAction::Export => self.file_export(),
+            FileAction::ExportWav => self.file_export_wav(),
+            FileAction::ExportMidi => self.file_export_midi(),
         }
     }
 
@@ -2144,6 +2155,7 @@ impl NeonSignalApp {
         }
         self.stop_for_project_swap();
         self.project = Project::blank();
+        self.generate_undo = None;
         if let Some(t) = self.project.tracks.get_mut(0) {
             t.armed = true;
         }
@@ -2167,6 +2179,7 @@ impl NeonSignalApp {
                 Ok(project) => {
                     self.stop_for_project_swap();
                     self.project = project;
+                    self.generate_undo = None;
                     self.reset_ui_after_project_load();
                     self.project_path = Some(path.clone());
                     self.project_dirty = false;
@@ -2220,6 +2233,65 @@ impl NeonSignalApp {
             Ok(_) => self.toast_ok(format!("Exported {}", path.display())),
             Err(e) => self.toast_err(format!("Export failed: {e}")),
         }
+    }
+
+    fn file_export_wav(&mut self) {
+        let Some(path) = crate::panels::file_menu::pick_export_wav_path(&self.project.name) else {
+            self.toast_ok("WAV export cancelled");
+            return;
+        };
+        self.status_message = "Bouncing WAV…".into();
+        match nsr_audio::bounce_project_wav(&self.project, &path, 44_100.0) {
+            Ok(samples) => {
+                let secs = samples as f32 / 44_100.0;
+                self.toast_ok(format!(
+                    "Exported WAV ({secs:.1}s) → {}",
+                    path.display()
+                ));
+                self.status_message = format!("WAV exported ({secs:.1}s)");
+            }
+            Err(e) => {
+                self.toast_err(format!("WAV export failed: {e}"));
+                self.status_message = format!("WAV export failed: {e}");
+            }
+        }
+    }
+
+    fn file_export_midi(&mut self) {
+        let Some(path) = crate::panels::file_menu::pick_export_midi_path(&self.project.name) else {
+            self.toast_ok("MIDI export cancelled");
+            return;
+        };
+        match nsr_core::export_project_midi(&self.project, &path) {
+            Ok(bytes) => {
+                self.toast_ok(format!("Exported MIDI ({bytes} bytes) → {}", path.display()));
+                self.status_message = format!("MIDI exported → {}", path.display());
+            }
+            Err(e) => {
+                self.toast_err(format!("MIDI export failed: {e}"));
+                self.status_message = format!("MIDI export failed: {e}");
+            }
+        }
+    }
+
+    fn undo_last_generate(&mut self) {
+        let Some(prev) = self.generate_undo.take() else {
+            self.status_message = "Nothing to undo".into();
+            return;
+        };
+        self.finish_midi_clip_record();
+        self.pending_launches.clear();
+        self.audio.stop_all_clips();
+        self.audio.set_playing(false);
+        self.project = *prev;
+        self.selected_track = self
+            .selected_track
+            .min(self.project.tracks.len().saturating_sub(1));
+        self.clip_started_beat = vec![0.0; self.project.tracks.len()];
+        self.region_anchor = vec![None; self.project.tracks.len()];
+        self.mark_dirty();
+        self.toast_ok("Generate undone");
+        self.status_message = "Restored previous project (generate undo)".into();
     }
 
     fn stop_for_project_swap(&mut self) {
@@ -2496,12 +2568,14 @@ impl eframe::App for NeonSignalApp {
             PushBackend::Midir(m) => m.is_connected(),
         };
         let push_label = self.push.label();
+        let can_undo = self.generate_undo.is_some();
         let gen_action = draw_generate_window(
             ctx,
             &mut self.generate_open,
             &self.project,
             self.selected_track,
             &mut self.generate,
+            can_undo,
         );
         self.run_generate_action(gen_action);
 

@@ -373,13 +373,150 @@ fn find_instrument(project: &Project, names: &[&str], kind: Option<InstrumentKin
     kind.and_then(|k| project.instruments.iter().find(|i| i.kind == k).map(|i| i.id))
 }
 
-fn pick_named(project: &Project, names: &[&str], dup: usize, kind: Option<InstrumentKind>) -> Option<InstrumentId> {
-    if names.is_empty() {
-        return find_instrument(project, &[], kind);
+fn merge_name_pools<'a>(primary: &[&'a str], fallback: &[&'a str]) -> Vec<&'a str> {
+    let mut out = Vec::with_capacity(primary.len() + fallback.len());
+    for n in primary.iter().chain(fallback.iter()) {
+        if !out.iter().any(|x| x == n) {
+            out.push(*n);
+        }
     }
-    let start = dup % names.len();
-    let rotated: Vec<&str> = names[start..].iter().chain(names[..start].iter()).copied().collect();
-    find_instrument(project, &rotated, kind)
+    out
+}
+
+/// Shuffle a style-matched name pool and prefer instruments not already used.
+fn pick_named(
+    project: &Project,
+    names: &[&str],
+    rng: &mut Rng,
+    kind: Option<InstrumentKind>,
+    avoid: &[InstrumentId],
+) -> Option<InstrumentId> {
+    if names.is_empty() {
+        return find_instrument(project, &[], kind)
+            .filter(|id| !avoid.contains(id))
+            .or_else(|| find_instrument(project, &[], kind));
+    }
+    let mut order: Vec<usize> = (0..names.len()).collect();
+    for i in (1..order.len()).rev() {
+        let j = rng.range(i + 1);
+        order.swap(i, j);
+    }
+    for pass_avoid in [true, false] {
+        for &i in &order {
+            if let Some(id) = find_instrument(project, &[names[i]], None) {
+                if !pass_avoid || !avoid.contains(&id) {
+                    return Some(id);
+                }
+            }
+        }
+    }
+    find_instrument(project, &[], kind)
+}
+
+/// Style-label hints so a Future Bass song doesn't get the same jazz kit as Boom-Bap.
+fn style_role_names(style: GenerateStyle, role: TrackRole) -> &'static [&'static str] {
+    let l = style.label();
+    let has = |s: &str| l.contains(s);
+    match role {
+        TrackRole::Bass => {
+            if has("Future Bass") || has("Bass House") || has("UK Garage") || has("Dubstep") {
+                &["Synth Bass 1", "Synth Bass 2", "Bass + Lead", "Neon Finger Bass"]
+            } else if has("Boom-Bap") || has("Lo-Fi") || has("Neo-Soul") || has("Jazz") {
+                &["Round Jazz Bass", "Acoustic Bass", "Fretless Bass", "Neon Finger Bass"]
+            } else if has("G-Funk") || has("Funk") || has("Phonk") {
+                &["Slap Bass 1", "Slap Bass 2", "Synth Bass 1", "Neon Finger Bass"]
+            } else if has("Reggae") || has("Dancehall") || has("Dub") {
+                &["Finger Bass", "Neon Finger Bass", "Fretless Bass", "Synth Bass 2"]
+            } else if has("Metal") || has("Punk") || has("Rock") {
+                &["Pick Bass", "Neon Finger Bass", "Slap Bass 1"]
+            } else if has("Country") || has("Folk") || has("Bluegrass") {
+                &["Acoustic Bass", "Finger Bass", "Neon Finger Bass"]
+            } else if has("Techno") || has("House") || has("Trance") || has("Synthwave") {
+                &["Synth Bass 1", "Synth Bass 2", "Bass + Lead", "Neon Finger Bass"]
+            } else if has("Drum & Bass") || has("Jungle") || has("Neurofunk") || has("DnB") {
+                &["Synth Bass 2", "Bass + Lead", "Synth Bass 1", "Neon Finger Bass"]
+            } else {
+                &[]
+            }
+        }
+        TrackRole::Harmony => {
+            if has("Future Bass") || has("Trance") || has("Progressive") {
+                &["Poly Synth Pad", "Warm Pad", "Sweep Pad", "New Age Pad", "Choir Pad"]
+            } else if has("Lo-Fi") || has("Chill") || has("Downtempo") || has("Vaporwave") {
+                &["Neon Rhodes", "Electric Piano 1", "Warm Pad", "New Age Pad", "Vibraphone"]
+            } else if has("Boom-Bap") || has("Neo-Soul") || has("Quiet Storm") || has("Slow Jam") {
+                &["Neon Rhodes", "Electric Piano 1", "Electric Piano 2", "Bright EP", "Warm Pad"]
+            } else if has("G-Funk") || has("Funk") {
+                &["Clavinet", "Neon Rhodes", "Drawbar Organ", "Electric Piano 1"]
+            } else if has("Shoegaze") || has("Dream Pop") || has("Post-Rock") {
+                &["Warm Pad", "Clean Electric Guitar", "String Ensemble 1", "New Age Pad", "Halo Pad"]
+            } else if has("House") || has("Disco") || has("City Pop") || has("K-Pop") {
+                &["Electric Piano 1", "Neon Rhodes", "Poly Synth Pad", "Bright EP", "Warm Pad"]
+            } else if has("Techno") || has("Industrial") {
+                &["Poly Synth Pad", "Atmosphere", "Sweep Pad", "Warm Pad"]
+            } else if has("Reggae") || has("Ska") || has("Dancehall") {
+                &["Drawbar Organ", "Clean Electric Guitar", "Rock Organ", "Neon Rhodes"]
+            } else if has("Salsa") || has("Mambo") || has("Latin") || has("Samba") || has("Bossa") {
+                &["Acoustic Grand Piano", "Nylon Guitar", "Marimba", "Steel Guitar"]
+            } else if has("Country") || has("Folk") || has("Americana") {
+                &["Steel Guitar", "Folk Acoustic", "Acoustic Grand Piano", "Harmonica"]
+            } else if has("Metal") {
+                &["Distortion Guitar", "Overdriven Guitar", "Metal Guitar", "Crunch Guitar"]
+            } else if has("Indie") || has("Punk") || has("Rock") {
+                &["Clean Electric Guitar", "Overdriven Guitar", "Rock Organ", "Electric Piano 1"]
+            } else if has("Nocturne") || has("Piano") || has("Ballad") || has("Singer-Songwriter") {
+                &["Grand Piano", "Acoustic Grand Piano", "Bright Acoustic Piano", "Warm Pad"]
+            } else if has("Orchestral") || has("Film") || has("Trailer") || has("Cinematic") {
+                &["Cinema Strings", "String Section", "Choir Aahs", "Harp", "French Horn"]
+            } else if has("Afro") {
+                &["Marimba", "Kalimba", "Steel Drums", "Nylon Guitar", "Electric Piano 1"]
+            } else {
+                &[]
+            }
+        }
+        TrackRole::Melody => {
+            if has("Future Bass") || has("Trance") || has("Synthwave") || has("House") {
+                &["Saw Lead", "Neon Solo", "Square Lead", "Charang Lead", "Wire Lead", "Calliope Lead"]
+            } else if has("Trap") || has("Drill") || has("Phonk") {
+                &["Music Box", "Glockenspiel", "Celesta", "Vibraphone", "Crystal", "Saw Lead"]
+            } else if has("Boom-Bap") || has("Lo-Fi") || has("Hip-Hop") {
+                &["Vibraphone", "Marimba", "Electric Piano 2", "Muted Trumpet", "Flute", "Neon Rhodes"]
+            } else if has("G-Funk") || has("Funk") {
+                &["Saw Lead", "Clavinet", "Alto Sax", "Muted Trumpet", "Neon Solo"]
+            } else if has("Neo-Soul") || has("RnB") || has("R&B") || has("Quiet Storm") {
+                &["Bright EP", "Electric Piano 2", "Alto Sax", "Concert Flute", "Voice Oohs"]
+            } else if has("Jazz") || has("Bebop") || has("Swing") {
+                &["Tenor Sax", "Jazz Tenor Sax", "Alto Sax", "Trumpet", "Vibraphone", "Clarinet"]
+            } else if has("Blues") {
+                &["Harmonica", "Tenor Sax", "Muted Trumpet", "Overdriven Guitar"]
+            } else if has("Metal") || has("Punk") {
+                &["Distortion Guitar", "Overdriven Guitar", "Metal Guitar", "Crunch Guitar"]
+            } else if has("Rock") || has("Indie") {
+                &["Overdriven Guitar", "Clean Electric Guitar", "Charang Lead", "Crunch Guitar"]
+            } else if has("Reggae") || has("Dancehall") || has("Ska") {
+                &["Harmonica", "Muted Trumpet", "Steel Guitar", "Alto Sax"]
+            } else if has("Salsa") || has("Mambo") || has("Merengue") || has("Latin") {
+                &["Trumpet", "Solo Trumpet", "Trombone", "Flute", "Nylon Guitar"]
+            } else if has("Bossa") || has("Samba") {
+                &["Concert Flute", "Nylon Guitar", "Classical Guitar", "Tenor Sax"]
+            } else if has("Country") || has("Folk") || has("Bluegrass") {
+                &["Steel Guitar", "Folk Acoustic", "Harmonica", "Fiddle", "Banjo"]
+            } else if has("Ambient") || has("Shoegaze") || has("Dream") || has("Chill") {
+                &["Celesta", "Vibraphone", "Pan Flute", "Warm Pad", "Harp", "New Age Pad"]
+            } else if has("Afro") {
+                &["Marimba", "Kalimba", "Steel Drums", "Pan Flute", "Trumpet"]
+            } else if has("K-Pop") || has("Pop") || has("City Pop") {
+                &["Bright EP", "Square Lead", "Clean Electric Guitar", "Concert Flute", "Saw Lead"]
+            } else if has("Orchestral") || has("Film") || has("Trailer") || has("Cinematic") {
+                &["French Horn", "Solo Violin", "Brass Section", "Concert Flute", "Oboe"]
+            } else if has("Nocturne") || has("Piano") {
+                &["Grand Piano", "Acoustic Grand Piano", "Bright Acoustic Piano"]
+            } else {
+                &[]
+            }
+        }
+        TrackRole::Drums => &[],
+    }
 }
 
 /// Empty armed track so the player can jam over a generated band/song.
@@ -424,7 +561,8 @@ pub fn ensure_play_along_track(project: &mut Project) -> usize {
         track.muted = false;
         track.solo = false;
         // Sit under the mix so live playing doesn't shove the master into the red.
-        track.volume = 0.55;
+        track.volume = 0.48;
+        track.controls.pan = 0.0;
         track.name = NAME.into();
     }
     idx
@@ -469,37 +607,41 @@ fn orchestral_names(genre: Genre, role: TrackRole, dup: usize) -> &'static [&'st
     }
 }
 
-/// Genre-appropriate sound for a role — picks from rich real-instrument pools.
+/// Genre + style-matched sound for a role — varies with seed and avoids duplicates.
 fn instrument_for(
     project: &Project,
     genre: Genre,
     role: TrackRole,
     style: GenerateStyle,
     dup: usize,
+    rng: &mut Rng,
+    avoid: &[InstrumentId],
 ) -> Option<InstrumentId> {
     use Genre::*;
     if genre.is_orchestral() {
         let label = style.label();
-        let names = match (role, dup) {
-            (TrackRole::Harmony, 0) if label.contains("Pizzicato") => {
+        let style_hint = style_role_names(style, role);
+        let base = match (role, dup) {
+            (TrackRole::Harmony, _) if label.contains("Pizzicato") => {
                 &["Pizzicato Strings", "Harp", "Orchestral Harp"][..]
             }
-            (TrackRole::Melody, 0) if label.contains("Nocturne") => {
+            (TrackRole::Melody, _) if label.contains("Nocturne") => {
                 &["Grand Piano", "Acoustic Grand Piano", "Bright Acoustic Piano"][..]
             }
             _ => orchestral_names(genre, role, dup),
         };
+        let names = merge_name_pools(style_hint, base);
         let kind = match role {
             TrackRole::Drums => None,
             TrackRole::Bass => Some(InstrumentKind::Strings),
             _ => Some(InstrumentKind::GrandPiano),
         };
-        return pick_named(project, names, dup, kind);
+        return pick_named(project, &names, rng, kind, avoid);
     }
     match role {
         TrackRole::Drums => prefer_drum_kit(project, style),
         TrackRole::Bass => {
-            let names: &[&str] = match genre {
+            let genre_names: &[&str] = match genre {
                 Edm | Synthwave | Trap => &[
                     "Synth Bass 1",
                     "Synth Bass 2",
@@ -524,11 +666,11 @@ fn instrument_for(
                     "Pick Bass",
                 ],
             };
-            pick_named(project, names, dup, Some(InstrumentKind::ElectricBass))
+            let names = merge_name_pools(style_role_names(style, role), genre_names);
+            pick_named(project, &names, rng, Some(InstrumentKind::ElectricBass), avoid)
         }
-        TrackRole::Harmony if dup > 0 => pick_named(
-            project,
-            &[
+        TrackRole::Harmony if dup > 0 => {
+            let pads: &[&str] = &[
                 "Warm Pad",
                 "String Ensemble 1",
                 "String Section",
@@ -537,12 +679,14 @@ fn instrument_for(
                 "Poly Synth Pad",
                 "Synth Strings 1",
                 "Halo Pad",
-            ],
-            dup,
-            Some(InstrumentKind::GrandPiano),
-        ),
+                "Atmosphere",
+                "Sweep Pad",
+            ];
+            let names = merge_name_pools(style_role_names(style, role), pads);
+            pick_named(project, &names, rng, Some(InstrumentKind::GrandPiano), avoid)
+        }
         TrackRole::Harmony => {
-            let names: &[&str] = match genre {
+            let genre_names: &[&str] = match genre {
                 Jazz | RnB | HipHop | Funk => &[
                     "Neon Rhodes",
                     "Electric Piano 1",
@@ -595,10 +739,11 @@ fn instrument_for(
                     "String Ensemble 1",
                 ],
             };
-            pick_named(project, names, dup, Some(InstrumentKind::GrandPiano))
+            let names = merge_name_pools(style_role_names(style, role), genre_names);
+            pick_named(project, &names, rng, Some(InstrumentKind::GrandPiano), avoid)
         }
         TrackRole::Melody => {
-            let names: &[&str] = match genre {
+            let genre_names: &[&str] = match genre {
                 Edm | Synthwave => &[
                     "Saw Lead",
                     "Neon Solo",
@@ -664,7 +809,8 @@ fn instrument_for(
                     "Clean Electric Guitar",
                 ],
             };
-            pick_named(project, names, dup, Some(InstrumentKind::MelodicSf))
+            let names = merge_name_pools(style_role_names(style, role), genre_names);
+            pick_named(project, &names, rng, Some(InstrumentKind::MelodicSf), avoid)
         }
     }
 }
@@ -678,6 +824,33 @@ fn role_track_name(role: TrackRole, dup: usize, orchestral: bool) -> &'static st
         (TrackRole::Harmony, true, _) => "String Pad",
         (TrackRole::Harmony, false, _) => "Chords",
         (TrackRole::Melody, _, _) => "Lead",
+    }
+}
+
+/// Prefer a short instrument name on the track so the session reads like the song.
+fn track_name_for_instrument(
+    project: &Project,
+    role: TrackRole,
+    inst: InstrumentId,
+    dup: usize,
+    orchestral: bool,
+) -> String {
+    if role == TrackRole::Drums {
+        return role_track_name(role, dup, orchestral).to_string();
+    }
+    let Some(preset) = project.instrument(inst) else {
+        return role_track_name(role, dup, orchestral).to_string();
+    };
+    let short = preset
+        .name
+        .split_whitespace()
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ");
+    if dup == 0 {
+        short
+    } else {
+        format!("{short} {}", dup + 1)
     }
 }
 
@@ -702,16 +875,18 @@ pub fn pick_ensemble_size(rng: &mut Rng, genre: Genre) -> usize {
 }
 
 /// Set track + master levels so stacked generates don't clip or wash out.
+///
+/// Harmony/pads get the deepest cut and a darker tone — they are the usual
+/// mud source when every voice sits loud and centered.
 pub fn balance_ensemble_levels(project: &mut Project, roles: &[(usize, TrackRole)]) {
     let n = roles.len().max(1) as f32;
-    // Uncorrelated voices grow ~√N. Previous `4.5 / √N` never dipped below 1.0
-    // for ensembles ≤20, so every fader sat at full base and the master went red.
-    let headroom = (2.15 / n.sqrt()).clamp(0.30, 0.92);
+    // Uncorrelated voices grow ~√N; pull faders sooner so mid-size bands stay clean.
+    let headroom = (1.75 / n.sqrt()).clamp(0.26, 0.82);
     let master = match roles.len() {
-        0..=5 => 0.60,
-        6..=8 => 0.50,
-        9..=12 => 0.42,
-        _ => 0.36,
+        0..=5 => 0.52,
+        6..=8 => 0.44,
+        9..=12 => 0.38,
+        _ => 0.32,
     };
     project.master_volume = master;
 
@@ -720,26 +895,62 @@ pub fn balance_ensemble_levels(project: &mut Project, roles: &[(usize, TrackRole
         let dup = seen[role as usize];
         seen[role as usize] += 1;
         let base = match role {
-            TrackRole::Drums => 0.64,
-            TrackRole::Bass => 0.58,
+            TrackRole::Drums => 0.56,
+            TrackRole::Bass => 0.50,
             TrackRole::Harmony => {
+                // Pads/chords dominate the midrange — keep them well under the lead.
                 if dup == 0 {
-                    0.36
+                    0.26
                 } else {
-                    0.24
+                    0.16
                 }
             }
             TrackRole::Melody => {
                 if dup == 0 {
-                    0.48
+                    0.44
                 } else {
-                    0.32
+                    0.28
                 }
             }
         };
+        // Stereo spread: keep kick/bass centered, fan pads L/R, lead slightly opposite.
+        let pan = match role {
+            TrackRole::Drums | TrackRole::Bass => 0.0,
+            TrackRole::Harmony => {
+                let side = if dup % 2 == 0 { -1.0 } else { 1.0 };
+                side * (0.28 + 0.12 * (dup / 2).min(2) as f32)
+            }
+            TrackRole::Melody => {
+                let side = if dup % 2 == 0 { 1.0 } else { -1.0 };
+                side * (0.18 + 0.10 * dup.min(2) as f32)
+            }
+        };
         if let Some(track) = project.tracks.get_mut(t) {
-            track.volume = (base * headroom).clamp(0.10, 0.70);
+            track.volume = (base * headroom).clamp(0.08, 0.58);
+            track.controls.pan = pan.clamp(-0.55, 0.55);
             track.controls.tone_gain = 1.0;
+            match role {
+                TrackRole::Harmony => {
+                    // Darker pads leave headroom for leads and reduce mid mud.
+                    track.controls.brightness = 0.32;
+                    track.controls.cutoff = 0.38;
+                    track.controls.resonance = 0.08;
+                }
+                TrackRole::Bass => {
+                    track.controls.brightness = 0.36;
+                    track.controls.cutoff = 0.42;
+                    track.controls.resonance = 0.05;
+                }
+                TrackRole::Melody if dup > 0 => {
+                    track.controls.brightness = 0.48;
+                    track.controls.cutoff = 0.50;
+                }
+                TrackRole::Melody => {
+                    track.controls.brightness = 0.58;
+                    track.controls.cutoff = 0.58;
+                }
+                TrackRole::Drums => {}
+            }
         }
     }
 }
@@ -870,6 +1081,7 @@ fn resize_ensemble(
         .collect();
 
     let mut seen = [0usize; 4];
+    let mut used: Vec<InstrumentId> = Vec::new();
     for &(t, role) in &roles {
         let dup = seen[role as usize];
         seen[role as usize] += 1;
@@ -880,11 +1092,18 @@ fn resize_ensemble(
         let wrong_drums = role == TrackRole::Drums
             && (orchestral || current_kind != Some(InstrumentKind::DrumKit));
         if reinstrument || wrong_drums || current_kind.is_none() {
-            if let Some(inst) = instrument_for(project, genre, role, style, dup) {
+            if let Some(inst) = instrument_for(project, genre, role, style, dup, rng, &used) {
                 let _ = project.assign_instrument(t, inst);
+                if role != TrackRole::Drums {
+                    used.push(inst);
+                }
             }
         }
-        project.tracks[t].name = role_track_name(role, dup, orchestral).to_string();
+        let name = project.tracks[t]
+            .instrument
+            .map(|id| track_name_for_instrument(project, role, id, dup, orchestral))
+            .unwrap_or_else(|| role_track_name(role, dup, orchestral).to_string());
+        project.tracks[t].name = name;
     }
     balance_ensemble_levels(project, &roles);
     roles
@@ -1287,7 +1506,7 @@ mod tests {
             "only Play Along armed"
         );
         assert!(
-            (0.45..=0.60).contains(&project.tracks[play].volume),
+            (0.40..=0.55).contains(&project.tracks[play].volume),
             "play along volume {}",
             project.tracks[play].volume
         );
@@ -1300,24 +1519,119 @@ mod tests {
         assert!(band.len() >= 4, "ensemble too small");
         for t in &band {
             assert!(
-                t.volume <= 0.70,
+                t.volume <= 0.58,
                 "{} volume {} too hot",
                 t.name,
                 t.volume
+            );
+        }
+        // Pads should sit under leads so the midrange stays clear.
+        let harm_max = band
+            .iter()
+            .filter(|t| {
+                t.name.contains("Chord")
+                    || t.name.contains("Pad")
+                    || t.name.contains("Keys")
+                    || t.name.contains("String")
+            })
+            .map(|t| t.volume)
+            .fold(0.0f32, f32::max);
+        let lead_max = band
+            .iter()
+            .filter(|t| {
+                t.name.contains("Lead")
+                    || t.name.contains("Melody")
+                    || t.name.contains("Hook")
+                    || t.name.contains("Counter")
+                    || t.name.contains("Theme")
+            })
+            .map(|t| t.volume)
+            .fold(0.0f32, f32::max);
+        if harm_max > 0.0 && lead_max > 0.0 {
+            assert!(
+                harm_max < lead_max,
+                "harmony {harm_max} should be under lead {lead_max}"
             );
         }
         // Larger bands must pull faders down — √N headroom must actually engage.
         if band.len() >= 8 {
             let max_vol = band.iter().map(|t| t.volume).fold(0.0f32, f32::max);
             assert!(
-                max_vol < 0.65,
+                max_vol < 0.52,
                 "8+ track max volume {max_vol} should leave headroom"
             );
         }
         assert!(
-            project.master_volume <= 0.60,
+            project.master_volume <= 0.52,
             "master {} too hot",
             project.master_volume
+        );
+    }
+
+    #[test]
+    fn song_instruments_follow_style_and_vary() {
+        // Same seed, different styles → different lead/harmony character.
+        let mut jazz = Project::blank();
+        let mut jazz_state = GenerateState {
+            seed: 42,
+            style: GenerateStyle::named("Swing Jazz").unwrap(),
+            ..GenerateState::default()
+        };
+        apply_generate_song(&mut jazz, &mut jazz_state, false).expect("jazz");
+
+        let mut edm = Project::blank();
+        let mut edm_state = GenerateState {
+            seed: 42,
+            style: GenerateStyle::named("Future Bass").unwrap_or_else(|| {
+                GenerateStyle::named("House").expect("house")
+            }),
+            ..GenerateState::default()
+        };
+        apply_generate_song(&mut edm, &mut edm_state, false).expect("edm");
+
+        let names = |p: &Project| -> Vec<String> {
+            p.tracks
+                .iter()
+                .filter(|t| t.name != "Play Along")
+                .filter_map(|t| {
+                    t.instrument
+                        .and_then(|id| p.instrument(id))
+                        .map(|i| i.name.clone())
+                })
+                .collect()
+        };
+        let jazz_names = names(&jazz);
+        let edm_names = names(&edm);
+        assert_ne!(
+            jazz_names, edm_names,
+            "jazz vs electronic should pick different instruments"
+        );
+
+        // Regenerating with a new seed should reshuffle within the style pool.
+        let mut again = Project::blank();
+        let mut again_state = GenerateState {
+            seed: 99,
+            style: edm_state.style,
+            ..GenerateState::default()
+        };
+        apply_generate_song(&mut again, &mut again_state, false).expect("again");
+        let again_names = names(&again);
+        assert_ne!(
+            edm_names, again_names,
+            "new seed should switch up instruments"
+        );
+
+        // Melodic tracks shouldn't all share one voice.
+        let melodic: Vec<_> = edm
+            .tracks
+            .iter()
+            .filter(|t| t.name != "Play Along" && !t.name.contains("Drum"))
+            .filter_map(|t| t.instrument)
+            .collect();
+        let unique: std::collections::HashSet<_> = melodic.iter().copied().collect();
+        assert!(
+            unique.len() >= melodic.len().saturating_sub(1).max(2),
+            "expected mostly unique instruments, got {unique:?} from {melodic:?}"
         );
     }
 

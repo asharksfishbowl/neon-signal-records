@@ -186,13 +186,156 @@ pub fn write_wav(path: &Path, sample_rate: u32, samples: &[f32]) -> std::io::Res
     Ok(())
 }
 
-/// Bounce the demo (or any) project progression to a WAV file.
+/// Offline bounce that prefers the Arrangement timeline when present.
+pub fn render_project(project: &Project, sample_rate: f32) -> Vec<f32> {
+    if !project.arrangement.regions.is_empty() && project.arrangement.length_beats > 0.25 {
+        render_arrangement(project, sample_rate)
+    } else {
+        render_progression(project, sample_rate, None)
+    }
+}
+
+/// Render the Arrangement timeline (song form) to mono PCM.
+pub fn render_arrangement(project: &Project, sample_rate: f32) -> Vec<f32> {
+    let tracks = project.tracks.len().max(1);
+    let mut clock = TransportClock::new(project.tempo_bpm, sample_rate);
+    let mut sequencer = SessionSequencer::new(tracks, sample_rate);
+    let mut mixer = Mixer::new(tracks);
+    let mut track_fx = TrackFxBank::new(tracks, sample_rate);
+    let racks: Vec<Vec<FxSlotSync>> = project
+        .tracks
+        .iter()
+        .map(|t| {
+            t.device_rack
+                .iter()
+                .map(|slot| FxSlotSync {
+                    name: slot.plugin.name.clone(),
+                    bypassed: slot.bypassed,
+                    params: slot.params.clone(),
+                })
+                .collect()
+        })
+        .collect();
+    track_fx.sync(&racks);
+
+    let any_solo = project.tracks.iter().any(|t| t.solo);
+    for (i, t) in project.tracks.iter().enumerate() {
+        let muted = t.muted || (any_solo && !t.solo);
+        mixer.set_channel_level(i, t.volume, muted);
+        mixer.set_channel_pan(i, t.controls.pan);
+    }
+    mixer.set_master(project.master_volume);
+
+    let mut sampled = crate::SampledPiano::try_load(sample_rate);
+    let mut bass = crate::SampledBass::try_load(sample_rate);
+    let mut scratch = vec![0.0f32; tracks];
+    let mut pcm = Vec::new();
+    clock.playing = true;
+
+    // Boundary beats: every region start + song end.
+    let mut bounds: Vec<f32> = project
+        .arrangement
+        .regions
+        .iter()
+        .map(|r| r.start_beats)
+        .collect();
+    let song_end = project
+        .arrangement
+        .regions
+        .iter()
+        .map(|r| r.end_beats())
+        .fold(project.arrangement.length_beats, f32::max)
+        .max(4.0);
+    bounds.push(0.0);
+    bounds.push(song_end);
+    bounds.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    bounds.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+
+    for w in bounds.windows(2) {
+        let start = w[0];
+        let end = w[1];
+        let dur = end - start;
+        if dur < 1e-4 {
+            continue;
+        }
+
+        // Launch every region active at this window start.
+        sequencer.stop_all(&mut sampled, &mut bass);
+        let mut any = false;
+        for region in &project.arrangement.regions {
+            if region.start_beats > start + 1e-4 || region.end_beats() <= start + 1e-4 {
+                continue;
+            }
+            let Some(track) = project.tracks.get(region.track) else {
+                continue;
+            };
+            let Some(clip) = track.clips.get(region.scene) else {
+                continue;
+            };
+            if clip.kind == ClipKind::Empty || clip.notes.is_empty() {
+                continue;
+            }
+            let preset = clip
+                .instrument
+                .or(track.instrument)
+                .and_then(|id| project.instrument(id));
+            // Offset into the clip so mid-region windows stay in sync.
+            let into = (start - region.start_beats).max(0.0);
+            sequencer.ensure_tracks(region.track + 1, sample_rate);
+            sequencer.launch_track(
+                region.track,
+                clip.notes.clone(),
+                clip.poly.clone(),
+                clip.length_beats.max(0.25),
+                preset.map(|p| p.kind).unwrap_or(InstrumentKind::SineSynth),
+                preset.map(|p| p.gain).unwrap_or(0.35),
+                preset.map(|p| p.drum_program).unwrap_or(0),
+                preset.map(|p| p.sf_program).unwrap_or(0),
+                ClipFeel::from_clip(clip, Some(clock.beat_position - into as f64)),
+            );
+            any = true;
+        }
+        if !any {
+            // Keep timeline length even through silence.
+            let samples = ((dur as f64) * (60.0 / project.tempo_bpm as f64) * sample_rate as f64)
+                .round() as usize;
+            for _ in 0..samples {
+                clock.advance(1);
+                pcm.push(0.0);
+            }
+            continue;
+        }
+
+        let scene_start = clock.beat_position;
+        let scene_end = scene_start + dur as f64;
+        let fade_beats = 0.08f64;
+        while clock.beat_position < scene_end {
+            clock.advance(1);
+            scratch.fill(0.0);
+            sequencer.process_tracks(clock.beat_position, &mut scratch, &mut sampled, &mut bass);
+            bass.mix_into(&mut scratch);
+            let sf_return = sampled.process_tracks(&mut scratch);
+            track_fx.process_tracks(&mut scratch);
+            let (l, r) = mixer.mix_with_return(&scratch, sf_return);
+            let mono = (l + r) * 0.5;
+            let into = clock.beat_position - scene_start;
+            let left = scene_end - clock.beat_position;
+            let fade_in = (into / fade_beats).clamp(0.0, 1.0) as f32;
+            let fade_out = (left / fade_beats).clamp(0.0, 1.0) as f32;
+            pcm.push(mono * fade_in * fade_out);
+        }
+    }
+
+    pcm
+}
+
+/// Bounce the project (arrangement when available, else session scenes) to WAV.
 pub fn bounce_project_wav(
     project: &Project,
     path: &Path,
     sample_rate: f32,
 ) -> std::io::Result<usize> {
-    let pcm = render_progression(project, sample_rate, None);
+    let pcm = render_project(project, sample_rate);
     write_wav(path, sample_rate as u32, &pcm)?;
     Ok(pcm.len())
 }

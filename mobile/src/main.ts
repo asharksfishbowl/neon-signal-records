@@ -79,11 +79,14 @@ import {
   openUpdateDownload,
   type UpdateInfo,
 } from "./updates";
+import { buildMidiBlob } from "./midiExport";
 import { APP_VERSION, DONATE_URL, GITHUB_REPO_URL } from "./version";
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
 let project: Project = loadProjectLocal() ?? createDemoProject();
 let projectDirty = false;
+/** One-step undo snapshot from before the last successful generate. */
+let generateUndo: Project | null = null;
 const engine = new MobileEngine(project);
 
 type TabId =
@@ -240,9 +243,15 @@ async function submitFeedback() {
   render();
 }
 
+function snapshotProject(): Project {
+  return JSON.parse(exportProjectJson(project)) as Project;
+}
+
 function runGenerateSafe(kind: string, fn: () => void) {
+  const before = snapshotProject();
   try {
     fn();
+    generateUndo = before;
     return true;
   } catch (e) {
     console.error(`Generate ${kind} failed`, e);
@@ -337,12 +346,13 @@ function render() {
         <button type="button" class="btn btn-primary" data-act="file-save">Save</button>
         <button type="button" class="btn btn-ghost" data-act="file-save-as">Save As…</button>
         <button type="button" class="btn btn-ghost" data-act="file-export">Export JSON…</button>
+        <button type="button" class="btn btn-ghost" data-act="bounce">Export WAV…</button>
+        <button type="button" class="btn btn-ghost" data-act="file-export-midi">Export MIDI…</button>
       </div>
       <div class="drawer-section project-actions">
         <h2>Project</h2>
         <button type="button" class="btn btn-ghost" data-act="add-track">Add track</button>
         <button type="button" class="btn btn-ghost" data-act="add-scene">Add scene</button>
-        <button type="button" class="btn btn-ghost" data-act="bounce">Bounce WAV</button>
         <button type="button" class="btn btn-ghost" data-act="reset-demo">Reset demo</button>
       </div>
       <p class="drawer-note">Session, Arrangement, Generate (desktop motifs / voice-led harmony / bass idioms), Piano, Push, Devices, Levels, Settings — FluidR3 packaged; Web MIDI for controllers.</p>
@@ -672,9 +682,10 @@ function renderGenerate(): string {
       <button type="button" class="btn btn-primary" data-act="gen-track">Generate ${ROLES.find((r) => r.id === gen.role)?.label ?? "role"} on track</button>
       <button type="button" class="btn btn-ghost" data-act="gen-band">Random band</button>
       <button type="button" class="btn btn-ghost" data-act="gen-song">Random song</button>
+      <button type="button" class="btn btn-ghost" data-act="gen-undo" ${generateUndo ? "" : "disabled"}>Undo generate</button>
       <label class="check"><input type="checkbox" data-act="gen-surprise" ${gen.songSurprise ? "checked" : ""} /> Surprise (random style &amp; key)</label>
     </div>
-    <p class="kicker">Tip: Random band / song size the ensemble to the style and balance levels — or Generate one track.</p>
+    <p class="kicker">Tip: Random band / song size the ensemble to the style and balance levels — or Generate one track. Undo restores the previous project.</p>
   </section>`;
 }
 
@@ -1239,6 +1250,22 @@ function bind() {
       render();
     });
   });
+  root.querySelectorAll<HTMLElement>('[data-act="file-export-midi"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      try {
+        const blob = buildMidiBlob(project);
+        downloadBlob(blob, `${project.name || "neon-signal"}.mid`);
+        closeMenu();
+        showToast("MIDI exported");
+        setStatus("MIDI exported.");
+      } catch (e) {
+        showToast(e instanceof Error ? e.message : "MIDI export failed", true);
+        setStatus("MIDI export failed", true);
+      }
+      render();
+    });
+  });
   root.querySelector<HTMLInputElement>('[data-act="import-file"]')?.addEventListener("change", async (ev) => {
     const file = (ev.target as HTMLInputElement).files?.[0];
     if (!file) return;
@@ -1480,6 +1507,22 @@ function bind() {
     if (runGenerateSafe("song", () => applyGenerateSong(project, gen))) {
       await afterGenerate("Random song generated", true);
     }
+  });
+  root.querySelector<HTMLElement>('[data-act="gen-undo"]')?.addEventListener("click", async () => {
+    await tap();
+    if (!generateUndo) {
+      showToast("Nothing to undo", true);
+      return;
+    }
+    project = generateUndo;
+    generateUndo = null;
+    engine.stop();
+    engine.setProject(project);
+    selected = { track: 0, scene: 0 };
+    showToast("Generate undone");
+    setStatus("Restored previous project (generate undo)");
+    persistProject(true);
+    render();
   });
 
   root.querySelector<HTMLElement>('[data-act="piano-oct-down"]')?.addEventListener("click", async () => {
