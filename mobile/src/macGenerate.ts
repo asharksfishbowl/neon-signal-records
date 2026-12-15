@@ -124,7 +124,22 @@ function melodicIdFromPreset(inst: CoreInstrument): InstrumentKind {
   const kind = inst.kind;
   const prog = inst.sf_program ?? 0;
 
-  if (kind === "DrumKit") return kitIdFromName(inst.name);
+  if (kind === "DrumKit") {
+    // Prefer exact mobile kit id by desktop preset name / drum program.
+    const byLabel = INSTRUMENTS.find(
+      (i) =>
+        (i.id === "kit" || i.id.startsWith("kit-")) &&
+        i.label.toLowerCase() === inst.name.toLowerCase(),
+    );
+    if (byLabel) return byLabel.id;
+    const byProg = INSTRUMENTS.find(
+      (i) =>
+        (i.id === "kit" || i.id.startsWith("kit-")) &&
+        i.program === ((inst.drum_program ?? 0) & 127),
+    );
+    if (byProg) return byProg.id;
+    return kitIdFromName(inst.name);
+  }
 
   // Desktop MelodicSf / named factory presets → exact GM program (never sine/saw
   // oscillators — those were the "retro video game" path).

@@ -266,14 +266,20 @@ export class MobileEngine {
     sfAllSoundsOff();
   }
 
+  /** Desktop `Clip::hits_at` — primary `notes` plus layered `poly`, not poly-only. */
   private hitsForStep(clip: Clip, step: number): number[] {
-    if (clip.poly.length) {
-      const idx = step % clip.poly.length;
-      return clip.poly[idx] ?? [];
+    const out: number[] = [];
+    if (clip.notes.length) {
+      const n = clip.notes[step % clip.notes.length] ?? 0;
+      if (n > 0) out.push(n);
     }
-    if (!clip.notes.length) return [];
-    const n = clip.notes[step % clip.notes.length] ?? 0;
-    return n ? [n] : [];
+    if (clip.poly.length) {
+      const extra = clip.poly[step % clip.poly.length] ?? [];
+      for (const n of extra) {
+        if (n > 0 && !out.includes(n)) out.push(n);
+      }
+    }
+    return out;
   }
 
   private playNote(
