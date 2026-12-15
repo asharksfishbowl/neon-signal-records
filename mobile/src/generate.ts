@@ -1557,7 +1557,8 @@ export function pickEnsembleSize(seed: number, genre: Genre): number {
 
 /** Shared defaults — relative loudness lives in instrument/SF voice gains, not faders. */
 const DEFAULT_TRACK_LEVEL = 1;
-const DEFAULT_MASTER_LEVEL = 0.85;
+/** Ableton-style unity master — instrument gains carry relative loudness. */
+const DEFAULT_MASTER_LEVEL = 1;
 
 function balanceEnsembleLevels(
   project: Project,

@@ -374,7 +374,7 @@ pub fn generate_gains_rs(levels: &[InstrumentLevel]) -> String {
     out.push_str("//! Auto-generated instrument gains — do not edit by hand.\n");
     out.push_str("//! Regenerate: `./scripts/check-instrument-levels.sh --write`\n");
     out.push_str(
-        "//! Target peak ≈ -12 dBFS at DEFAULT_TRACK_LEVEL / DEFAULT_MASTER_LEVEL (probe gain 0.50).\n\n",
+        "//! Target peak ≈ -6 dBFS at DEFAULT_TRACK_LEVEL / DEFAULT_MASTER_LEVEL (probe gain 0.50).\n\n",
     );
     out.push_str("#![allow(clippy::unreadable_literal)]\n\n");
     out.push_str("/// Calibrated GM melodic program gains (index = sf_program).\n");

@@ -25,7 +25,10 @@ fn main() -> ExitCode {
         .windows(2)
         .find(|w| w[0] == "--target-db")
         .and_then(|w| w[1].parse().ok())
-        .unwrap_or(-12.0f32);
+        // Ableton clip/instrument working range tops out near −6 dBFS with
+        // faders at unity — hotter than classic −18/−12 staging so playback
+        // feels present without early limiting.
+        .unwrap_or(-6.0f32);
     let sample_rate = 22_050.0f32;
     // Default: calibrate from a fixed probe gain. `--verify --write` refines
     // from each preset's *current* gain (handles soft-knee nonlinearity).

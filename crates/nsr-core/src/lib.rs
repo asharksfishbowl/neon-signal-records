@@ -34,5 +34,6 @@ pub const DEFAULT_TEMPO_BPM: f32 = 120.0;
 /// so moving a fader from this position is an intentional mix move.
 pub const DEFAULT_TRACK_LEVEL: f32 = 1.0;
 
-/// Shared master fader default (unity-ish with headroom for stacks + soft-knee).
-pub const DEFAULT_MASTER_LEVEL: f32 = 0.85;
+/// Shared master fader default — Ableton-style unity (0 dB). Output soft-knee
+/// on the mixer catches DAC/export peaks; do not hide gain staging here.
+pub const DEFAULT_MASTER_LEVEL: f32 = 1.0;

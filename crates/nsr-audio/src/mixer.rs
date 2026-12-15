@@ -21,7 +21,8 @@ pub struct MeterLevels {
 impl Mixer {
     pub fn new(channels: usize) -> Self {
         Self {
-            master_gain: 0.85,
+            // Ableton-style unity on the Main bus; soft-knee only near full scale.
+            master_gain: 1.0,
             channel_gains: vec![1.0; channels],
             channel_pans: vec![0.0; channels],
             channel_muted: vec![false; channels],
@@ -98,12 +99,12 @@ impl Mixer {
                 }
                 continue;
             }
-            let g = self.channel_gains.get(i).copied().unwrap_or(0.8);
+            let g = self.channel_gains.get(i).copied().unwrap_or(1.0);
             let pan = self.channel_pans.get(i).copied().unwrap_or(0.0);
             let (gl, gr) = Self::pan_gains(pan);
-            // Per-track safety ceiling: linear below the knee, so faders stay
-            // proportional and one loud track can't change another's level.
-            let wet = soft_knee(s * g, 0.85, 1.2);
+            // Ableton/FL/Logic float path: tracks stay linear. Summing can exceed
+            // 0 dBFS internally; only the master output protects the DAC.
+            let wet = s * g;
             left += wet * gl;
             right += wet * gr;
             if let Some(p) = self.channel_peaks.get_mut(i) {
@@ -113,9 +114,10 @@ impl Mixer {
         }
         left += ret.0;
         right += ret.1;
-        // Master: linear up to −3 dBFS, then a soft knee into a 0.98 ceiling.
-        let out_l = soft_knee(left * self.master_gain, 0.7, 0.98);
-        let out_r = soft_knee(right * self.master_gain, 0.7, 0.98);
+        // Master: linear until near full scale, then a soft knee into ~0 dBFS.
+        // Matches “limit last / only when leaving” — not a mix compressor.
+        let out_l = soft_knee(left * self.master_gain, 0.92, 0.995);
+        let out_r = soft_knee(right * self.master_gain, 0.92, 0.995);
         self.master_peak = (self.master_peak * 0.9995).max(out_l.abs().max(out_r.abs()));
         (out_l, out_r)
     }
@@ -136,7 +138,7 @@ impl Mixer {
             if self.channel_muted.get(src).copied().unwrap_or(false) {
                 continue;
             }
-            let dry = scratch[src] * self.channel_gains.get(src).copied().unwrap_or(0.8);
+            let dry = scratch[src] * self.channel_gains.get(src).copied().unwrap_or(1.0);
             for &(ret, amt) in routes {
                 if ret < buses.len() && amt > 0.0001 {
                     buses[ret] += dry * amt.clamp(0.0, 1.0);
@@ -187,12 +189,12 @@ mod tests {
 
     #[test]
     fn soft_knee_is_continuous_and_bounded() {
-        assert_eq!(soft_knee(0.5, 0.7, 0.98), 0.5);
-        let below = soft_knee(0.7, 0.7, 0.98);
-        let above = soft_knee(0.7001, 0.7, 0.98);
+        assert_eq!(soft_knee(0.5, 0.92, 0.995), 0.5);
+        let below = soft_knee(0.92, 0.92, 0.995);
+        let above = soft_knee(0.9201, 0.92, 0.995);
         assert!((above - below).abs() < 1e-3);
-        assert!(soft_knee(10.0, 0.7, 0.98) <= 0.98);
-        assert!(soft_knee(-10.0, 0.7, 0.98) >= -0.98);
+        assert!(soft_knee(10.0, 0.92, 0.995) <= 0.995);
+        assert!(soft_knee(-10.0, 0.92, 0.995) >= -0.995);
     }
 
     #[test]

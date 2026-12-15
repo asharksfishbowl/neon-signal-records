@@ -146,7 +146,7 @@ impl Project {
             scenes,
             tracks,
             instruments,
-            master_volume: 0.85,
+            master_volume: crate::DEFAULT_MASTER_LEVEL,
             arrangement_markers: Vec::new(),
             arrangement: Arrangement::default(),
             launch_quantize: LaunchQuantize::Beat,
@@ -372,7 +372,7 @@ impl Project {
             scenes,
             tracks,
             instruments,
-            master_volume: 0.75,
+            master_volume: crate::DEFAULT_MASTER_LEVEL,
             arrangement_markers: vec![
                 "Am Intro".into(),
                 "F Drive".into(),

@@ -60,9 +60,10 @@ through **one shared synth bus**, which was mixed in after the master limiter:
   only gates muted tracks, so their reverb send also goes silent.
 - **Shared reverb as a return.** The SoundFont's built-in reverb is summed
   pre-master like a send/return bus, so it shares master gain and limiting.
-- **Soft-knee limiting.** The per-track safety ceiling and the master limiter are
-  linear below the knee (master: linear to about −3 dBFS, ceiling 0.98) with a
-  smooth shoulder above it. A unit test checks that changing one fader can't move
-  another track's level.
+- **Ableton-style float summing.** Tracks stay linear (no per-track soft-knee).
+  The master applies a soft knee only near full scale (≈ −0.7 dBFS → 0.995
+  ceiling) so the DAC/export is protected without squashing the mix. See
+  `daw-volume-ableton-comparison.md`. A unit test checks that changing one fader
+  can't move another track's level.
 
 Offline bounces (`render.rs`) use the same path, so what you hear is what you export.

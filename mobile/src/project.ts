@@ -150,7 +150,7 @@ export function createEmptyProject(): Project {
   return {
     name: "Untitled",
     tempoBpm: 120,
-    masterVolume: 0.85,
+    masterVolume: 1,
     launchQuantize: "bar",
     arrangementPlay: false,
     scenes: [{ id: id("scene"), name: "Scene 1", color: "#b967ff" }],
@@ -239,7 +239,7 @@ export function createDemoProject(): Project {
   return {
     name: "Neon Signal Demo",
     tempoBpm: 120,
-    masterVolume: 0.75,
+    masterVolume: 1,
     launchQuantize: "bar",
     arrangementPlay: false,
     scenes,
