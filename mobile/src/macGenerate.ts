@@ -123,6 +123,23 @@ function kitIdFromName(name: string): InstrumentKind {
 function melodicIdFromPreset(inst: CoreInstrument): InstrumentKind {
   const kind = inst.kind;
   const prog = inst.sf_program ?? 0;
+
+  if (kind === "DrumKit") return kitIdFromName(inst.name);
+
+  // Desktop MelodicSf / named factory presets → exact GM program (never sine/saw
+  // oscillators — those were the "retro video game" path).
+  if (kind === "MelodicSf" || kind === "ElectricBass") {
+    const byLabel = INSTRUMENTS.find(
+      (i) => i.label.toLowerCase() === inst.name.toLowerCase(),
+    );
+    if (byLabel) return byLabel.id;
+    const gm = INSTRUMENTS.find(
+      (i) => i.id.startsWith("gm-") && i.program === (prog & 127),
+    );
+    if (gm) return gm.id;
+    if (kind === "ElectricBass") return "bass";
+  }
+
   const byKind: Record<string, InstrumentKind> = {
     GrandPiano: "piano",
     ElectricPiano: "epiano",
@@ -134,27 +151,24 @@ function melodicIdFromPreset(inst: CoreInstrument): InstrumentKind {
     WindReed: "reed",
     PercussionTuned: "perc",
     ElectricBass: "bass",
-    SineSynth: "sine",
-    SawSynth: "saw",
+    // Only true procedural synths on desktop — still play via FluidR3 GM leads.
+    SineSynth: "gm-080-square-lead",
+    SawSynth: "gm-081-saw-lead",
     SamplerStub: "hit",
-    DrumKit: kitIdFromName(inst.name),
   };
-  if (kind === "DrumKit") return kitIdFromName(inst.name);
-  if (kind !== "MelodicSf" && byKind[kind]) return byKind[kind]!;
+  if (byKind[kind]) return byKind[kind]!;
 
-  // Prefer exact GM catalog entry by program.
-  const gm = INSTRUMENTS.find(
-    (i) => i.id.startsWith("gm-") && i.program === (prog & 127),
-  );
-  if (gm) return gm.id;
-
-  // Fall back by desktop preset name → mobile label.
   const byLabel = INSTRUMENTS.find(
     (i) => i.label.toLowerCase() === inst.name.toLowerCase(),
   );
   if (byLabel) return byLabel.id;
 
-  return byKind[kind] ?? "gm";
+  const gm = INSTRUMENTS.find(
+    (i) => i.id.startsWith("gm-") && i.program === (prog & 127),
+  );
+  if (gm) return gm.id;
+
+  return "piano";
 }
 
 function resolveInstrument(

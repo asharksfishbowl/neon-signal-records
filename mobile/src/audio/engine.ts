@@ -189,6 +189,7 @@ export class MobileEngine {
       const holdSteps = Math.max(1, clip.holds?.[local] ?? 2);
       const stepSec = (60 / Math.max(40, this.project.tempoBpm)) * 0.25;
       const holdSec = holdSteps * stepSec;
+      const trackIndex = this.project.tracks.indexOf(track);
       for (const note of hits) {
         if (note > 0)
           this.playNote(
@@ -201,6 +202,7 @@ export class MobileEngine {
             track.fxReverb,
             holdSec,
             vel,
+            trackIndex,
           );
       }
       // Follow action at end of clip loop (Session mode only — Arr Play owns scene changes)
@@ -238,26 +240,26 @@ export class MobileEngine {
   }
 
   /** Immediate one-shot for piano / live input. */
-  playLiveNote(kind: InstrumentKind, note: number, gain = 0.7) {
+  playLiveNote(kind: InstrumentKind, note: number, gain = 0.7, trackIndex = 0) {
     if (!this.ctx || !this.master) return;
-    this.playNote(kind, note, this.ctx.currentTime, gain, 0, 0, 0);
+    this.playNote(kind, note, this.ctx.currentTime, gain, 0, 0, 0, undefined, undefined, trackIndex);
   }
 
   /** Sustained live note (MIDI controllers) — SoundFont when ready, else one-shot. */
-  liveNoteOn(kind: InstrumentKind, note: number, velocity = 100, gain = 0.7) {
+  liveNoteOn(kind: InstrumentKind, note: number, velocity = 100, gain = 0.7, trackIndex = 0) {
     if (!this.ctx || !this.master) return;
     const vel = Math.max(1, Math.min(127, velocity));
     if (this.preferSoundfont && soundfontReady()) {
       // Match desktop: midi/100 scale (vel 100 = unity), not /127.
       const amp = sfVelocityForProgram(instrumentGain(kind), vel, instrumentProgram(kind), gain);
-      if (sfNoteOn(kind, note, amp)) return;
+      if (sfNoteOn(kind, note, amp, trackIndex)) return;
     }
     // Procedural fallback: desktop uses gain * (midi/100).
-    this.playNote(kind, note, this.ctx.currentTime, gain * (vel / 100), 0, 0, 0);
+    this.playNote(kind, note, this.ctx.currentTime, gain * (vel / 100), 0, 0, 0, undefined, vel, trackIndex);
   }
 
-  liveNoteOff(kind: InstrumentKind, note: number) {
-    if (this.preferSoundfont && soundfontReady()) sfNoteOff(kind, note);
+  liveNoteOff(kind: InstrumentKind, note: number, trackIndex = 0) {
+    if (this.preferSoundfont && soundfontReady()) sfNoteOff(kind, note, trackIndex);
   }
 
   allNotesOff() {
@@ -284,6 +286,7 @@ export class MobileEngine {
     reverbAmt = 0,
     holdSec?: number,
     midiVel?: number,
+    trackIndex = 0,
   ) {
     if (!this.ctx || !this.master) return;
     const preset = instrumentGain(kind);
@@ -306,9 +309,17 @@ export class MobileEngine {
       // Desktop: preset×1.15×(midi/100) → SF; track/master are post-SF mixer.
       // Mobile SF bus uses engine gain 0.85 + ×1.8 (matches Mac). Track fader
       // still scales velocity as a stand-in for the missing multi-out mixer.
+      // Pass trackIndex so each track keeps its own MIDI channel (desktop parity).
       const stepVel = midiVel != null && midiVel > 0 ? midiVel : 100;
       const vel = sfVelocityForProgram(preset, stepVel, instrumentProgram(kind), trackVol);
-      if (sfPlayAt(this.ctx, kind, note, time, hold, vel)) return;
+      if (sfPlayAt(this.ctx, kind, note, time, hold, vel, trackIndex)) return;
+      // Never drop to oscillators while FluidR3 is up — that was the "retro
+      // video game" sound users heard even when the status said FluidR3.
+      if (sfNoteOn(kind, note, vel, trackIndex)) {
+        const offAt = Math.max(40, hold * 1000);
+        window.setTimeout(() => sfNoteOff(kind, note, trackIndex), offAt);
+        return;
+      }
     }
     if (kind === "kit" || kind === "hit" || kind.startsWith("kit-")) {
       this.playDrum(note, time, gain, pan);

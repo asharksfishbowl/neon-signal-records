@@ -30,6 +30,10 @@ export const GM_PROGRAM: Record<string, number> = new Proxy(
 const SF_ENGINE_GAIN = 0.85;
 /** Match desktop `SF_TRACK_GAIN` — multi-out bus lift into the mixer. */
 const SF_BUS_GAIN = 1.8;
+/** Same melodic channel map as desktop `sf_piano::MELODIC_CHANNELS` (skip drum ch 9). */
+const MELODIC_CHANNELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15] as const;
+/** GM percussion channel (0-based MIDI ch 10). */
+const CH_DRUM = 9;
 
 let synth: Synthesizer | null = null;
 let node: AudioNode | null = null;
@@ -245,7 +249,9 @@ export async function enableSoundfont(
       status = "Starting FluidSynth…";
       await ensureWasmScript();
       const s = new Synthesizer();
-      s.init(ctx.sampleRate);
+      // Desktop uses 16 MIDI channels + high polyphony so dense Generate songs
+      // don't steal voices into thin / chiptune-sounding leftovers.
+      s.init(ctx.sampleRate, { midiChannelCount: 16, polyphony: 256 });
       // Desktop oxisynth defaults to 0.85 — js-synthesizer's default is ~0.5.
       try {
         s.setGain(SF_ENGINE_GAIN);
@@ -261,8 +267,8 @@ export async function enableSoundfont(
       const buf = await fetchSf2(onProgress);
       status = "Loading SoundFont into synth…";
       await s.loadSFont(buf);
-      for (let ch = 0; ch < 9; ch++) s.midiProgramChange(ch, 0);
-      s.midiSetChannelType(9, true);
+      for (const ch of MELODIC_CHANNELS) s.midiProgramChange(ch, 0);
+      s.midiSetChannelType(CH_DRUM, true);
       synth = s;
       node = audioNode;
       busGain = bus;
@@ -361,22 +367,33 @@ export function disableSoundfont() {
   status = "Procedural synth (SoundFont off)";
 }
 
-let nextCh = 0;
-const kindChannel = new Map<string, number>();
-
 function isDrumKind(kind: InstrumentKind): boolean {
   return kind === "kit" || kind === "hit" || kind.startsWith("kit-");
 }
 
-function channelFor(kind: InstrumentKind): number {
-  if (isDrumKind(kind)) return 9;
-  let ch = kindChannel.get(kind);
-  if (ch == null) {
-    ch = nextCh % 9;
-    nextCh += 1;
-    kindChannel.set(kind, ch);
+/** Desktop `melodic_channel_for_track` — one stable MIDI channel per DAW track. */
+export function melodicChannelForTrack(track: number): number {
+  return MELODIC_CHANNELS[((track % MELODIC_CHANNELS.length) + MELODIC_CHANNELS.length) % MELODIC_CHANNELS.length]!;
+}
+
+function channelFor(kind: InstrumentKind, trackIndex?: number): number {
+  if (isDrumKind(kind)) return CH_DRUM;
+  if (trackIndex != null && trackIndex >= 0) return melodicChannelForTrack(trackIndex);
+  // Live/piano without a track: keep a single spare melodic channel.
+  return MELODIC_CHANNELS[0]!;
+}
+
+function applyProgram(ch: number, kind: InstrumentKind) {
+  if (!synth) return;
+  try {
+    if (isDrumKind(kind)) {
+      synth.midiProgramChange(CH_DRUM, gmProgramFor(kind));
+    } else {
+      synth.midiProgramChange(ch, gmProgramFor(kind));
+    }
+  } catch {
+    /* */
   }
-  return ch;
 }
 
 /** Pending note-off timers keyed by channel:note — cancel on retrigger so holds don't chop. */
@@ -395,20 +412,16 @@ function clearPendingOff(ch: number, note: number) {
   }
 }
 
-export function sfNoteOn(kind: InstrumentKind, note: number, velocity = 90) {
+export function sfNoteOn(
+  kind: InstrumentKind,
+  note: number,
+  velocity = 90,
+  trackIndex?: number,
+) {
   if (!synth || !ready) return false;
-  const ch = channelFor(kind);
+  const ch = channelFor(kind, trackIndex);
   clearPendingOff(ch, note);
-  try {
-    if (isDrumKind(kind)) {
-      // Channel 10 (index 9): bank select kit program like desktop set_drum_program.
-      synth.midiProgramChange(9, gmProgramFor(kind));
-    } else {
-      synth.midiProgramChange(ch, gmProgramFor(kind));
-    }
-  } catch {
-    /* */
-  }
+  applyProgram(ch, kind);
   // Retrigger: silence previous sounding note first for clean attacks.
   try {
     synth.midiNoteOff(ch, note);
@@ -419,9 +432,9 @@ export function sfNoteOn(kind: InstrumentKind, note: number, velocity = 90) {
   return true;
 }
 
-export function sfNoteOff(kind: InstrumentKind, note: number) {
+export function sfNoteOff(kind: InstrumentKind, note: number, trackIndex?: number) {
   if (!synth || !ready) return;
-  const ch = channelFor(kind);
+  const ch = channelFor(kind, trackIndex);
   clearPendingOff(ch, note);
   synth.midiNoteOff(ch, note);
 }
@@ -430,6 +443,10 @@ export function sfNoteOff(kind: InstrumentKind, note: number) {
  * Schedule a note relative to AudioContext time.
  * Prefers FluidSynth sequencer (sample-accurate); falls back to a clock-drained queue.
  * Avoids setTimeout(delay) which made kits feel off-beat / video-gamey.
+ *
+ * `trackIndex` must match desktop: each session track owns a MIDI channel so
+ * Generate ensembles don't thrash programs on a shared channel (that sounded
+ * like thin / retro synth even with FluidR3 loaded).
  */
 export function sfPlayAt(
   ctx: AudioContext,
@@ -438,28 +455,24 @@ export function sfPlayAt(
   when: number,
   durSec: number,
   velocity = 90,
+  trackIndex?: number,
 ) {
   if (!synth || !ready) return false;
-  const ch = channelFor(kind);
+  const ch = channelFor(kind, trackIndex);
   const vel = Math.max(1, Math.min(127, velocity));
   const durMs = Math.max(40, durSec * 1000);
   const delaySec = Math.max(0, when - ctx.currentTime);
-
-  // Program change immediately so the scheduled note uses the right patch.
-  try {
-    if (isDrumKind(kind)) {
-      synth.midiProgramChange(9, gmProgramFor(kind));
-    } else {
-      synth.midiProgramChange(ch, gmProgramFor(kind));
-    }
-  } catch {
-    /* */
-  }
+  const preset = gmProgramFor(kind);
 
   if (sequencer) {
     try {
       const tick = Math.max(0, Math.round(delaySec * 1000));
-      // Combined note event with duration — fires inside FluidSynth render.
+      // Program change on the same tick as the note (desktop sets program per track channel).
+      sequencer.sendEventAt(
+        { type: "programchange", channel: ch, preset },
+        Math.max(0, tick - 1),
+        false,
+      );
       sequencer.sendEventAt(
         { type: "note", channel: ch, key: note, vel, duration: Math.round(durMs) },
         tick,
@@ -471,9 +484,11 @@ export function sfPlayAt(
     }
   }
 
-  // Clock-aligned queue (much tighter than setTimeout(delayMs)).
+  // Immediate program + clock-aligned note queue.
+  applyProgram(ch, kind);
   enqueueAudio(ctx, when, () => {
     if (!synth || !ready) return;
+    applyProgram(ch, kind);
     clearPendingOff(ch, note);
     try {
       synth.midiNoteOff(ch, note);
@@ -490,14 +505,20 @@ export function sfPlayAt(
   return true;
 }
 
-export function sfPlay(kind: InstrumentKind, note: number, durSec: number, velocity = 90) {
+export function sfPlay(
+  kind: InstrumentKind,
+  note: number,
+  durSec: number,
+  velocity = 90,
+  trackIndex?: number,
+) {
   if (!synth || !ready) return false;
-  const ch = channelFor(kind);
-  if (!sfNoteOn(kind, note, velocity)) return false;
+  const ch = channelFor(kind, trackIndex);
+  if (!sfNoteOn(kind, note, velocity, trackIndex)) return false;
   clearPendingOff(ch, note);
   const tid = window.setTimeout(() => {
     pendingOff.delete(noteKey(ch, note));
-    sfNoteOff(kind, note);
+    sfNoteOff(kind, note, trackIndex);
   }, Math.max(50, durSec * 1000));
   pendingOff.set(noteKey(ch, note), tid);
   return true;

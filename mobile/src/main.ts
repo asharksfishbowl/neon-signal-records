@@ -1599,13 +1599,14 @@ function bind() {
       pianoHeld = note;
       el.classList.add("is-held");
       await engine.ensure();
-      engine.liveNoteOn(armed.instrument, note, 100, armed.volume * armed.fxGain);
+      const ti = project.tracks.indexOf(armed);
+      engine.liveNoteOn(armed.instrument, note, 100, armed.volume * armed.fxGain, ti);
       recordNoteIntoClip(note);
     };
     const release = () => {
       const note = Number(el.getAttribute("data-note"));
       const armed = project.tracks.find((t) => t.armed) ?? project.tracks[selected?.track ?? 0];
-      if (armed) engine.liveNoteOff(armed.instrument, note);
+      if (armed) engine.liveNoteOff(armed.instrument, note, project.tracks.indexOf(armed));
       pianoHeld = null;
       el.classList.remove("is-held");
     };
@@ -1864,7 +1865,13 @@ setMidiHandlers({
       const track = armedTrack();
       if (!track) return;
       pianoHeld = note;
-      engine.liveNoteOn(track.instrument, note, velocity, track.volume * track.fxGain);
+      engine.liveNoteOn(
+        track.instrument,
+        note,
+        velocity,
+        track.volume * track.fxGain,
+        project.tracks.indexOf(track),
+      );
       recordNoteIntoClip(note);
       if (midiMapPads()) {
         const coord = padCoordFromNote(note);
@@ -1887,7 +1894,7 @@ setMidiHandlers({
   },
   onNoteOff: (note) => {
     const track = armedTrack();
-    if (track) engine.liveNoteOff(track.instrument, note);
+    if (track) engine.liveNoteOff(track.instrument, note, project.tracks.indexOf(track));
     if (pianoHeld === note) pianoHeld = null;
     if (tab === "piano") {
       root.querySelectorAll<HTMLElement>("[data-note]").forEach((el) => {
