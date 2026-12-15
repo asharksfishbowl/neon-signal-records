@@ -1122,32 +1122,71 @@ function bind() {
         .map((n) => Number(n.trim()))
         .filter((n) => Number.isFinite(n) && n > 0);
       if (!notes.length) return;
-      await ensureDesktopVoices();
-      await engine.ensure();
       const token = ++theoryHearToken;
-      const pianoTi = Math.max(
-        0,
-        project.tracks.findIndex((t) => t.instrument === "piano"),
-      );
-      const kind: InstrumentKind = "piano";
-      const span = Math.max(...notes) - Math.min(...notes);
-      const chordal = notes.length <= 4 && span <= 12;
-      if (chordal) {
-        for (const n of notes) engine.liveNoteOn(kind, n, 100, 0.72, pianoTi);
-        await new Promise((r) => setTimeout(r, 700));
+      try {
+        await engine.ensure();
+        if (soundfontPreferred() && !soundfontReady()) {
+          setStatus("Loading FluidR3 for examples…");
+          const statusEl = root.querySelector(".status");
+          if (statusEl) {
+            statusEl.textContent = statusMsg;
+            statusEl.classList.toggle("error", false);
+          }
+          const ctx = await engine.ensure();
+          const master = engine.masterNode;
+          if (master) {
+            const ok = await ensureRealInstruments(ctx, master, () => {
+              setStatus(soundfontStatus());
+              const s = root.querySelector(".status");
+              if (s) s.textContent = statusMsg;
+            });
+            engine.preferSoundfont = ok;
+          }
+        } else {
+          engine.preferSoundfont = soundfontReady();
+        }
         if (token !== theoryHearToken) return;
-        for (const n of notes) engine.liveNoteOff(kind, n, pianoTi);
-      } else {
-        for (const n of notes) {
+        const pianoTi = Math.max(
+          0,
+          project.tracks.findIndex((t) => t.instrument === "piano"),
+        );
+        const kind: InstrumentKind = "piano";
+        const span = Math.max(...notes) - Math.min(...notes);
+        const chordal = notes.length <= 4 && span <= 12;
+        if (chordal) {
+          for (const n of notes) engine.liveNoteOn(kind, n, 100, 0.72, pianoTi);
+          await new Promise((r) => setTimeout(r, 700));
           if (token !== theoryHearToken) return;
-          engine.liveNoteOn(kind, n, 100, 0.72, pianoTi);
-          await new Promise((r) => setTimeout(r, 260));
-          if (token !== theoryHearToken) return;
-          engine.liveNoteOff(kind, n, pianoTi);
-          await new Promise((r) => setTimeout(r, 40));
+          for (const n of notes) engine.liveNoteOff(kind, n, pianoTi);
+        } else {
+          for (const n of notes) {
+            if (token !== theoryHearToken) return;
+            engine.liveNoteOn(kind, n, 100, 0.72, pianoTi);
+            await new Promise((r) => setTimeout(r, 260));
+            if (token !== theoryHearToken) return;
+            engine.liveNoteOff(kind, n, pianoTi);
+            await new Promise((r) => setTimeout(r, 40));
+          }
+        }
+        if (token !== theoryHearToken) return;
+        setStatus(
+          soundfontReady()
+            ? `Heard · FluidR3 · ${notes.length} note${notes.length === 1 ? "" : "s"}`
+            : `Heard · ${notes.length} note${notes.length === 1 ? "" : "s"}`,
+        );
+        const statusEl = root.querySelector(".status");
+        if (statusEl) {
+          statusEl.textContent = statusMsg;
+          statusEl.classList.toggle("error", false);
+        }
+      } catch (e) {
+        setStatus(e instanceof Error ? e.message : "Could not play example", true);
+        const statusEl = root.querySelector(".status");
+        if (statusEl) {
+          statusEl.textContent = statusMsg;
+          statusEl.classList.add("error");
         }
       }
-      setStatus(`Heard · ${notes.length} note${notes.length === 1 ? "" : "s"}`);
     });
   });
 
