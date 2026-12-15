@@ -80,6 +80,7 @@ import {
   type UpdateInfo,
 } from "./updates";
 import { buildMidiBlob } from "./midiExport";
+import { THEORY_TOPICS, TUTORIAL_TOPICS, topicById } from "./learnContent";
 import { APP_VERSION, DONATE_URL, GITHUB_REPO_URL } from "./version";
 
 const root = document.querySelector<HTMLDivElement>("#app")!;
@@ -94,6 +95,8 @@ type TabId =
   | "arrangement"
   | "editor"
   | "generate"
+  | "theory"
+  | "tutorial"
   | "piano"
   | "push"
   | "devices"
@@ -115,6 +118,8 @@ let updateDismissedTag: string | null = null;
 let updateStatus = `v${APP_VERSION} — checking GitHub…`;
 let updateChecking = false;
 let gen: GenerateState = defaultGenerateState();
+let theoryTopicId = THEORY_TOPICS[0]!.id;
+let tutorialTopicId = TUTORIAL_TOPICS[0]!.id;
 let pianoOctave = 4; // C of lowest visible octave (MIDI octave number)
 let pianoSpan: 1 | 2 = 1;
 /** `null` = follow armed / selected track (desktop "Follow playing track"). */
@@ -122,6 +127,7 @@ let pianoGuidePin: number | null = null;
 let pianoRecord = true;
 let pianoHeld: number | null = null;
 let settingsQuantize = project.launchQuantize;
+let theoryHearToken = 0;
 
 function markDirty() {
   projectDirty = true;
@@ -146,6 +152,8 @@ const TAB_LABEL: Record<TabId, string> = {
   arrangement: "Arrangement",
   editor: "Clip",
   generate: "Generate",
+  theory: "Theory",
+  tutorial: "Tutorial",
   piano: "Piano",
   push: "Push",
   devices: "Devices",
@@ -158,6 +166,8 @@ const NAV_ITEMS: { id: TabId; label: string; group: string }[] = [
   { id: "arrangement", label: "Arrangement", group: "Views" },
   { id: "editor", label: "Clip editor", group: "Views" },
   { id: "generate", label: "Generate", group: "Views" },
+  { id: "theory", label: "Music theory", group: "Learn" },
+  { id: "tutorial", label: "How it works", group: "Learn" },
   { id: "piano", label: "Piano guide", group: "Play" },
   { id: "push", label: "Virtual Push", group: "Play" },
   { id: "devices", label: "Device rack", group: "Mix" },
@@ -383,7 +393,7 @@ function render() {
         <button type="button" class="btn btn-ghost" data-act="add-scene">Add scene</button>
         <button type="button" class="btn btn-ghost" data-act="reset-demo">Reset demo</button>
       </div>
-      <p class="drawer-note">Session, Arrangement, Generate (desktop motifs / voice-led harmony / bass idioms), Piano, Push, Devices, Levels, Settings — FluidR3 packaged; Web MIDI for controllers.</p>
+      <p class="drawer-note">Session, Arrangement, Generate, Theory, Tutorial, Piano, Push, Devices, Levels, Settings — FluidR3 packaged; Web MIDI for controllers.</p>
     </aside>
 
     <div class="transport-bar">
@@ -404,6 +414,8 @@ function render() {
       ${tab === "arrangement" ? renderArrangement() : ""}
       ${tab === "editor" ? renderEditor(selectedClip()) : ""}
       ${tab === "generate" ? renderGenerate() : ""}
+      ${tab === "theory" ? renderLearn("theory") : ""}
+      ${tab === "tutorial" ? renderLearn("tutorial") : ""}
       ${tab === "piano" ? renderPiano() : ""}
       ${tab === "push" ? renderPush() : ""}
       ${tab === "devices" ? renderDevices() : ""}
@@ -717,6 +729,56 @@ function renderGenerate(): string {
   </section>`;
 }
 
+function renderLearn(kind: "theory" | "tutorial"): string {
+  const topics = kind === "theory" ? THEORY_TOPICS : TUTORIAL_TOPICS;
+  const activeId = kind === "theory" ? theoryTopicId : tutorialTopicId;
+  const topic = topicById(topics, activeId);
+  const title = kind === "theory" ? "Music theory" : "How it works";
+  const intro =
+    kind === "theory"
+      ? "Pitch → intervals → scales → chords → Roman numerals → rhythm → form → band roles. Examples use FluidR3 piano when you tap Hear."
+      : "Walk through Session, Arrangement, Generate, Play, Mix, and Files — the same workflow as the Mac app, phone-first.";
+
+  return `<section class="panel learn-panel">
+    <h2>${title}</h2>
+    <p class="kicker">${intro}</p>
+    <div class="learn-topics" role="tablist" aria-label="${title} topics">
+      ${topics
+        .map(
+          (t) =>
+            `<button type="button" class="chip ${t.id === topic.id ? "is-on" : ""}" data-act="learn-topic" data-kind="${kind}" data-id="${t.id}">${escapeAttr(t.label)}</button>`,
+        )
+        .join("")}
+    </div>
+    <div class="learn-topic-head">
+      <h3 class="subhead">${escapeAttr(topic.label)}</h3>
+      <p class="kicker">${escapeAttr(topic.blurb)}</p>
+    </div>
+    <div class="learn-blocks">
+      ${topic.blocks
+        .map((b) => {
+          const hearBtn =
+            b.hear && b.hear.length
+              ? `<button type="button" class="btn btn-ghost learn-hear" data-act="theory-hear" data-notes="${b.hear.join(",")}">${escapeAttr(b.hearLabel ?? "Hear")}</button>`
+              : "";
+          return `<article class="learn-block">
+            <div class="learn-block-top">
+              <h4>${escapeAttr(b.title)}</h4>
+              ${hearBtn}
+            </div>
+            <p>${escapeAttr(b.body)}</p>
+          </article>`;
+        })
+        .join("")}
+    </div>
+    ${
+      kind === "theory"
+        ? `<p class="kicker learn-foot">Next: open Tutorial for Session / Arrangement / Generate walkthroughs, or Generate → Random Song to hear these ideas in a full track.</p>`
+        : `<p class="kicker learn-foot">Stuck? Theory covers the musical language Generate uses. Settings has FluidR3, MIDI, and update help.</p>`
+    }
+  </section>`;
+}
+
 function guideTrackIndex(): number {
   if (pianoGuidePin != null && project.tracks[pianoGuidePin]) return pianoGuidePin;
   const armed = project.tracks.findIndex((t) => t.armed);
@@ -1002,7 +1064,7 @@ function renderSettings(): string {
       </div>
       <div class="about-box">
         <p class="kicker">About</p>
-        <p>Neon Signal Records mobile v${APP_VERSION} — Generate uses desktop grooves (clave/house/boom-bap…), motif melodies, voice-led harmony, bass idioms, FluidSynth-timed FluidR3, Web MIDI, Session, Arrangement, Piano, Push, Devices, Levels.</p>
+        <p>Neon Signal Records mobile v${APP_VERSION} — Generate uses desktop grooves (clave/house/boom-bap…), motif melodies, voice-led harmony, bass idioms, FluidSynth-timed FluidR3, Web MIDI, Session, Arrangement, Theory, Tutorial, Piano, Push, Devices, Levels.</p>
         <p class="kicker">Desktop-only still: Push midir LED feedback / MCU surfaces beyond Web MIDI note+CC.</p>
         <p class="kicker" style="margin-top:0.65rem">Source is MIT — donations optional via GitHub Sponsors.</p>
         <div class="row" style="gap:0.5rem;flex-wrap:wrap;margin-top:0.75rem">
@@ -1036,6 +1098,56 @@ function bind() {
       tab = el.getAttribute("data-tab") as TabId;
       closeMenu();
       render();
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>('[data-act="learn-topic"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      const kind = el.getAttribute("data-kind");
+      const id = el.getAttribute("data-id");
+      if (!id) return;
+      if (kind === "theory") theoryTopicId = id;
+      else if (kind === "tutorial") tutorialTopicId = id;
+      render();
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>('[data-act="theory-hear"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      const raw = el.getAttribute("data-notes") ?? "";
+      const notes = raw
+        .split(",")
+        .map((n) => Number(n.trim()))
+        .filter((n) => Number.isFinite(n) && n > 0);
+      if (!notes.length) return;
+      await ensureDesktopVoices();
+      await engine.ensure();
+      const token = ++theoryHearToken;
+      const pianoTi = Math.max(
+        0,
+        project.tracks.findIndex((t) => t.instrument === "piano"),
+      );
+      const kind: InstrumentKind = "piano";
+      const span = Math.max(...notes) - Math.min(...notes);
+      const chordal = notes.length <= 4 && span <= 12;
+      if (chordal) {
+        for (const n of notes) engine.liveNoteOn(kind, n, 100, 0.72, pianoTi);
+        await new Promise((r) => setTimeout(r, 700));
+        if (token !== theoryHearToken) return;
+        for (const n of notes) engine.liveNoteOff(kind, n, pianoTi);
+      } else {
+        for (const n of notes) {
+          if (token !== theoryHearToken) return;
+          engine.liveNoteOn(kind, n, 100, 0.72, pianoTi);
+          await new Promise((r) => setTimeout(r, 260));
+          if (token !== theoryHearToken) return;
+          engine.liveNoteOff(kind, n, pianoTi);
+          await new Promise((r) => setTimeout(r, 40));
+        }
+      }
+      setStatus(`Heard · ${notes.length} note${notes.length === 1 ? "" : "s"}`);
     });
   });
 
