@@ -30,5 +30,5 @@ echo "==> Measuring instrument levels"
 if [[ "$*" == *"--write"* ]] || [[ "$*" == *"-w"* ]]; then
   echo "==> Verifying compile with new gains"
   cargo check -p nsr-core -p nsr-audio -q
-  echo "==> Done. Review crates/nsr-core/src/instrument_gains.rs then commit."
+  echo "==> Done. Review crates/nsr-core/src/instrument_gains.rs and mobile/src/audio/instrumentGains.ts then commit."
 fi

@@ -6,6 +6,7 @@ import {
   type Project,
   type Track,
 } from "../project";
+import { instrumentGain, sfVelocityFromGain } from "./instrumentGains";
 import { sfAllSoundsOff, sfNoteOff, sfNoteOn, sfPlayAt, soundfontReady } from "./soundfont";
 
 function midiToHz(note: number): number {
@@ -186,14 +187,13 @@ export class MobileEngine {
       const holdSteps = Math.max(1, clip.holds?.[local] ?? 2);
       const stepSec = (60 / Math.max(40, this.project.tempoBpm)) * 0.25;
       const holdSec = holdSteps * stepSec;
-      const velGain = vol * Math.max(0.22, Math.min(1.35, vel / 100));
       for (const note of hits) {
         if (note > 0)
           this.playNote(
             track.instrument,
             note,
             when,
-            velGain,
+            vol,
             track.pan,
             track.fxDelay,
             track.fxReverb,
@@ -246,7 +246,7 @@ export class MobileEngine {
     if (!this.ctx || !this.master) return;
     const vel = Math.max(1, Math.min(127, velocity));
     if (this.preferSoundfont && soundfontReady()) {
-      const amp = Math.max(40, Math.min(120, Math.round((vel / 127) * gain * 140)));
+      const amp = sfVelocityFromGain(instrumentGain(kind), vel, gain);
       if (sfNoteOn(kind, note, amp)) return;
     }
     this.playNote(kind, note, this.ctx.currentTime, gain * (vel / 127), 0, 0, 0);
@@ -282,7 +282,10 @@ export class MobileEngine {
     midiVel?: number,
   ) {
     if (!this.ctx || !this.master) return;
-    const gain = trackVol * this.project.masterVolume;
+    const preset = instrumentGain(kind);
+    // Master lives on the GainNode; track fader + preset gain stage the voice.
+    const mix = Math.max(0, trackVol) * preset;
+    const gain = mix * this.project.masterVolume;
     const profile = this.voiceProfile(kind);
     const stepSec = (60 / Math.max(40, this.project.tempoBpm)) * 0.25;
     // Prefer clip hold length; fall back to instrument ring.
@@ -296,12 +299,13 @@ export class MobileEngine {
             : Math.max(profile.dur, stepSec * 1.6);
 
     if (this.preferSoundfont && soundfontReady()) {
-      // Map Generate 1–127 velocities through track/master gain into FluidR3.
-      const base = midiVel != null ? midiVel : Math.round(gain * 110);
-      const vel = Math.max(28, Math.min(127, Math.round(base * Math.max(0.35, Math.min(1.4, gain)))));
+      // Desktop parity: preset gain × step velocity × track fader → SF velocity.
+      // Master is applied once on the Web Audio bus (not again into MIDI velocity).
+      const stepVel = midiVel != null && midiVel > 0 ? midiVel : 100;
+      const vel = sfVelocityFromGain(preset, stepVel, trackVol);
       if (sfPlayAt(this.ctx, kind, note, time, hold, vel)) return;
     }
-    if (kind === "kit" || kind === "hit") {
+    if (kind === "kit" || kind === "hit" || kind.startsWith("kit-")) {
       this.playDrum(note, time, gain, pan);
       return;
     }
@@ -561,8 +565,8 @@ export class MobileEngine {
 
     // Temporarily use offline context for scheduling by duplicating synth logic
     const playNoteOffline = (kind: InstrumentKind, note: number, time: number, trackVol: number) => {
-      const gain = trackVol * this.project.masterVolume;
-      if (kind === "kit" || kind === "hit") {
+      const gain = trackVol * instrumentGain(kind) * this.project.masterVolume;
+      if (kind === "kit" || kind === "hit" || kind.startsWith("kit-")) {
         // simplified kick/snare/hat for offline
         if (note === 36) {
           const osc = offline.createOscillator();

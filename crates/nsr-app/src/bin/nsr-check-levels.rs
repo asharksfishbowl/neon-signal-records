@@ -11,7 +11,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use nsr_audio::{generate_gains_rs, measure_factory_bank};
+use nsr_audio::{generate_gains_rs, generate_gains_ts, measure_factory_bank};
 use nsr_core::InstrumentPreset;
 
 fn main() -> ExitCode {
@@ -127,17 +127,27 @@ fn main() -> ExitCode {
     println!("  clipped={clipped}  hot(>-6)={hot}  quiet(<-18)={quiet}  silent={silent}");
 
     if write {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        let core_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../nsr-core/src/instrument_gains.rs");
-        let path = path.canonicalize().unwrap_or(path);
-        let src = generate_gains_rs(&levels);
-        if let Err(e) = fs::write(&path, src) {
-            eprintln!("failed to write {}: {e}", path.display());
+        let core_path = core_path.canonicalize().unwrap_or(core_path);
+        let rs = generate_gains_rs(&levels);
+        if let Err(e) = fs::write(&core_path, &rs) {
+            eprintln!("failed to write {}: {e}", core_path.display());
             return ExitCode::FAILURE;
         }
-        println!("Wrote calibrated gains → {}", path.display());
+        println!("Wrote calibrated gains → {}", core_path.display());
+
+        let ts_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../mobile/src/audio/instrumentGains.ts");
+        let ts_path = ts_path.canonicalize().unwrap_or(ts_path);
+        let ts = generate_gains_ts(&levels);
+        if let Err(e) = fs::write(&ts_path, ts) {
+            eprintln!("failed to write {}: {e}", ts_path.display());
+            return ExitCode::FAILURE;
+        }
+        println!("Wrote mobile gains → {}", ts_path.display());
     } else {
-        println!("Tip: re-run with --write to update crates/nsr-core/src/instrument_gains.rs");
+        println!("Tip: re-run with --write to update instrument_gains.rs + mobile instrumentGains.ts");
     }
 
     // Fail CI-style if anything hard-clips at measure gain 1.0 *after* suggestions

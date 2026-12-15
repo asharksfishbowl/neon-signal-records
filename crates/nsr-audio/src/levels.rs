@@ -475,3 +475,112 @@ pub fn generate_gains_rs(levels: &[InstrumentLevel]) -> String {
     );
     out
 }
+
+/// Build TypeScript source for `mobile/src/audio/instrumentGains.ts`.
+pub fn generate_gains_ts(levels: &[InstrumentLevel]) -> String {
+    // Reuse the Rust tables so mobile stays bit-identical to desktop.
+    let rs = generate_gains_rs(levels);
+    let melodic = extract_f32_array(&rs, "MELODIC_SF");
+    let drums = extract_f32_array(&rs, "DRUM_KIT");
+    let mut out = String::new();
+    out.push_str("/** Auto-generated instrument gains — do not edit by hand.\n");
+    out.push_str(" * Regenerate: `./scripts/check-instrument-levels.sh --write`\n");
+    out.push_str(
+        " * Mirrors crates/nsr-core/src/instrument_gains.rs (shared −12 dBFS base).\n */\n\n",
+    );
+    out.push_str("import { instrumentProgram, type InstrumentKind } from \"../project\";\n\n");
+    out.push_str("/** Calibrated GM melodic program gains (index = sf_program). */\n");
+    out.push_str("export const MELODIC_SF: number[] = [\n");
+    format_ts_array(&mut out, &melodic);
+    out.push_str("];\n\n");
+    out.push_str("/** Calibrated GM drum-kit program gains (index = drum_program). */\n");
+    out.push_str("export const DRUM_KIT: number[] = [\n");
+    format_ts_array(&mut out, &drums);
+    out.push_str("];\n\n");
+
+    for name in [
+        "GAIN_GRAND_PIANO",
+        "GAIN_ELECTRIC_PIANO",
+        "GAIN_ORGAN",
+        "GAIN_CLAV",
+        "GAIN_BRASS",
+        "GAIN_STRINGS",
+        "GAIN_FLUTE",
+        "GAIN_REED",
+        "GAIN_PERC_TUNED",
+        "GAIN_ELECTRIC_BASS",
+        "GAIN_SINE",
+        "GAIN_SAW",
+        "GAIN_SAMPLER_STUB",
+    ] {
+        let v = extract_f32_const(&rs, name);
+        out.push_str(&format!("export const {name} = {v:.4};\n"));
+    }
+
+    out.push_str(
+        r#"
+function isDrumKind(kind: InstrumentKind): boolean {
+  return kind === "kit" || kind === "hit" || kind.startsWith("kit-");
+}
+
+/** Desktop `InstrumentPreset.gain` for a mobile instrument id. */
+export function instrumentGain(kind: InstrumentKind): number {
+  if (isDrumKind(kind)) {
+    const prog = instrumentProgram(kind) & 127;
+    return DRUM_KIT[prog] ?? 0.28;
+  }
+  // Procedural-only voices (no FluidR3 program balance).
+  if (kind === "sine") return GAIN_SINE;
+  if (kind === "saw") return GAIN_SAW;
+  const prog = instrumentProgram(kind) & 127;
+  return MELODIC_SF[prog] ?? 0.45;
+}
+
+/** Map preset gain × MIDI step velocity → FluidR3 note-on velocity (1–127). */
+export function sfVelocityFromGain(presetGain: number, midiVel: number, trackVol = 1): number {
+  const step = Math.max(0.04, Math.min(1, midiVel / 127));
+  const amp = Math.max(0.04, Math.min(1, presetGain * 1.05 * step * Math.max(0, trackVol)));
+  return Math.max(1, Math.min(127, Math.round(amp * 127)));
+}
+"#,
+    );
+    out
+}
+
+fn extract_f32_array(src: &str, name: &str) -> Vec<f32> {
+    let marker = format!("pub const {name}: [f32; 128] = [");
+    let start = src.find(&marker).map(|i| i + marker.len()).unwrap_or(0);
+    let end = src[start..].find("];").map(|i| start + i).unwrap_or(src.len());
+    src[start..end]
+        .split(',')
+        .filter_map(|s| s.trim().parse().ok())
+        .collect()
+}
+
+fn extract_f32_const(src: &str, name: &str) -> f32 {
+    let marker = format!("pub const {name}: f32 = ");
+    src.find(&marker)
+        .and_then(|i| {
+            let rest = &src[i + marker.len()..];
+            rest.split(';').next()?.trim().parse().ok()
+        })
+        .unwrap_or(0.5)
+}
+
+fn format_ts_array(out: &mut String, values: &[f32]) {
+    for (i, g) in values.iter().enumerate() {
+        if i % 8 == 0 {
+            out.push_str("  ");
+        }
+        out.push_str(&format!("{g:.4}"));
+        out.push(',');
+        if i % 8 == 7 {
+            out.push('\n');
+        } else if i + 1 < values.len() {
+            out.push(' ');
+        }
+    }
+    if values.len() % 8 != 0 {
+        out.push('\n');
+    }
+}
