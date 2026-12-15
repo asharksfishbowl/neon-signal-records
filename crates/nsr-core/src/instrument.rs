@@ -403,7 +403,8 @@ impl InstrumentPreset {
         out.push(Self::melodic_sf("Tremolo Strings", "Strings", 44, 0.58));
         out.push(Self::melodic_sf("Pizzicato Strings", "Strings", 45, 0.58));
         out.push(Self::melodic_sf("Orchestral Harp", "Strings", 46, 0.58));
-        out.push(Self::melodic_sf("Timpani Orch", "Strings", 47, 0.58));
+        // GM places program 47 after harp, but timpani is tuned percussion.
+        out.push(Self::melodic_sf("Timpani Orch", "Percussion", 47, 0.58));
         out.push(Self::melodic_sf("String Ensemble 1", "Strings", 48, 0.58));
         out.push(Self::melodic_sf("String Ensemble 2", "Strings", 49, 0.58));
         out.push(Self::melodic_sf("Synth Strings 1", "Strings", 50, 0.58));
@@ -513,7 +514,11 @@ impl InstrumentPreset {
         out.push(Self::strings_sf("Cinema Strings Live", 48));
         out.push(Self::strings_sf("Pizzicato Live", 45));
         out.push(Self::strings_sf("Harp Live", 46));
-        out.push(Self::strings_sf("Timpani Orch Live", 47));
+        {
+            let mut timp_live = Self::strings_sf("Timpani Orch Live", 47);
+            timp_live.category = "Percussion".into();
+            out.push(timp_live);
+        }
         out.push(Self::strings_sf("Solo Violin Live", 40));
         out.push(Self::strings_sf("Solo Viola Live", 41));
         out.push(Self::strings_sf("Solo Cello Live", 42));

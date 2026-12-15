@@ -363,7 +363,9 @@ export const INSTRUMENTS: InstrumentInfo[] = [
       ["Bass", "Acoustic Bass"], ["Bass", "Finger Bass"], ["Bass", "Pick Bass"], ["Bass", "Fretless Bass"],
       ["Bass", "Slap Bass 1"], ["Bass", "Slap Bass 2"], ["Bass", "Synth Bass 1"], ["Bass", "Synth Bass 2"],
       ["Strings", "Violin"], ["Strings", "Viola"], ["Strings", "Cello"], ["Strings", "Contrabass"],
-      ["Strings", "Tremolo Strings"], ["Strings", "Pizzicato"], ["Strings", "Harp"], ["Strings", "Timpani"],
+      ["Strings", "Tremolo Strings"], ["Strings", "Pizzicato"], ["Strings", "Harp"],
+      // GM program 47 sits in the orchestral bank after harp, but timpani is percussion.
+      ["Percussion", "Timpani"],
       ["Strings", "String Ensemble 1"], ["Strings", "String Ensemble 2"], ["Strings", "Synth Strings 1"], ["Strings", "Synth Strings 2"],
       ["Choir", "Choir Aahs"], ["Choir", "Voice Oohs"], ["Choir", "Synth Voice"], ["Choir", "Orchestra Hit"],
       ["Brass", "Trumpet"], ["Brass", "Trombone"], ["Brass", "Tuba"], ["Brass", "Muted Trumpet"],
