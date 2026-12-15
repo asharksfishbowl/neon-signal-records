@@ -26,8 +26,15 @@ export const GM_PROGRAM: Record<string, number> = new Proxy(
   { get: (_t, prop) => (typeof prop === "string" ? gmProgramFor(prop) : 0) },
 );
 
+/** Match desktop oxisynth `SynthDescriptor.gain`. */
+const SF_ENGINE_GAIN = 0.85;
+/** Match desktop `SF_TRACK_GAIN` — multi-out bus lift into the mixer. */
+const SF_BUS_GAIN = 1.8;
+
 let synth: Synthesizer | null = null;
 let node: AudioNode | null = null;
+/** Desktop SF_TRACK_GAIN stage between FluidSynth and the master bus. */
+let busGain: GainNode | null = null;
 /** FluidSynth MIDI sequencer — sample-accurate vs setTimeout (fixes off-beat drums). */
 let sequencer: ISequencer | null = null;
 let seqClientId = -1;
@@ -239,8 +246,18 @@ export async function enableSoundfont(
       await ensureWasmScript();
       const s = new Synthesizer();
       s.init(ctx.sampleRate);
+      // Desktop oxisynth defaults to 0.85 — js-synthesizer's default is ~0.5.
+      try {
+        s.setGain(SF_ENGINE_GAIN);
+      } catch {
+        /* older builds */
+      }
       const audioNode = s.createAudioNode(ctx, 2048);
-      audioNode.connect(dest);
+      // Desktop multiplies each SF track by SF_TRACK_GAIN (1.8) into the mixer.
+      const bus = ctx.createGain();
+      bus.gain.value = SF_BUS_GAIN;
+      audioNode.connect(bus);
+      bus.connect(dest);
       const buf = await fetchSf2(onProgress);
       status = "Loading SoundFont into synth…";
       await s.loadSFont(buf);
@@ -248,6 +265,7 @@ export async function enableSoundfont(
       s.midiSetChannelType(9, true);
       synth = s;
       node = audioNode;
+      busGain = bus;
       // Sample-accurate MIDI scheduling (desktop FluidSynth path).
       try {
         const seq = await Synthesizer.createSequencer();
@@ -270,7 +288,13 @@ export async function enableSoundfont(
       } catch {
         /* */
       }
+      try {
+        busGain?.disconnect();
+      } catch {
+        /* */
+      }
       node = null;
+      busGain = null;
       status = e instanceof Error ? `SoundFont failed: ${e.message}` : "SoundFont failed";
       return false;
     } finally {
@@ -321,12 +345,18 @@ export function disableSoundfont() {
     /* */
   }
   try {
+    busGain?.disconnect();
+  } catch {
+    /* */
+  }
+  try {
     synth?.close();
   } catch {
     /* */
   }
   synth = null;
   node = null;
+  busGain = null;
   ready = false;
   status = "Procedural synth (SoundFont off)";
 }
@@ -334,8 +364,12 @@ export function disableSoundfont() {
 let nextCh = 0;
 const kindChannel = new Map<string, number>();
 
+function isDrumKind(kind: InstrumentKind): boolean {
+  return kind === "kit" || kind === "hit" || kind.startsWith("kit-");
+}
+
 function channelFor(kind: InstrumentKind): number {
-  if (kind === "kit" || kind === "hit") return 9;
+  if (isDrumKind(kind)) return 9;
   let ch = kindChannel.get(kind);
   if (ch == null) {
     ch = nextCh % 9;
@@ -365,8 +399,15 @@ export function sfNoteOn(kind: InstrumentKind, note: number, velocity = 90) {
   if (!synth || !ready) return false;
   const ch = channelFor(kind);
   clearPendingOff(ch, note);
-  if (kind !== "kit" && kind !== "hit") {
-    synth.midiProgramChange(ch, gmProgramFor(kind));
+  try {
+    if (isDrumKind(kind)) {
+      // Channel 10 (index 9): bank select kit program like desktop set_drum_program.
+      synth.midiProgramChange(9, gmProgramFor(kind));
+    } else {
+      synth.midiProgramChange(ch, gmProgramFor(kind));
+    }
+  } catch {
+    /* */
   }
   // Retrigger: silence previous sounding note first for clean attacks.
   try {
@@ -405,12 +446,14 @@ export function sfPlayAt(
   const delaySec = Math.max(0, when - ctx.currentTime);
 
   // Program change immediately so the scheduled note uses the right patch.
-  if (kind !== "kit" && kind !== "hit") {
-    try {
+  try {
+    if (isDrumKind(kind)) {
+      synth.midiProgramChange(9, gmProgramFor(kind));
+    } else {
       synth.midiProgramChange(ch, gmProgramFor(kind));
-    } catch {
-      /* */
     }
+  } catch {
+    /* */
   }
 
   if (sequencer) {

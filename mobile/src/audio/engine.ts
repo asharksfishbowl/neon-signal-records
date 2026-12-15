@@ -183,7 +183,8 @@ export class MobileEngine {
       if (!hits.length) continue;
       const vol = track.volume * (track.fxGain ?? 1);
       // Prefer authored Generate velocities; fall back to a musical mid for older clips.
-      const vel = clip.velocities?.[local] && clip.velocities[local]! > 0 ? clip.velocities[local]! : 96;
+      // Desktop ClipFeel defaults missing velocities to 100 (unity step).
+      const vel = clip.velocities?.[local] && clip.velocities[local]! > 0 ? clip.velocities[local]! : 100;
       // Only apply hold when this step is an onset (vel/notes present); rests skip.
       const holdSteps = Math.max(1, clip.holds?.[local] ?? 2);
       const stepSec = (60 / Math.max(40, this.project.tempoBpm)) * 0.25;
@@ -302,8 +303,9 @@ export class MobileEngine {
             : Math.max(profile.dur, stepSec * 1.6);
 
     if (this.preferSoundfont && soundfontReady()) {
-      // Desktop parity: preset.gain * 1.15 * (midiVel/100) → SF velocity.
-      // Master stays on the Web Audio bus only (not folded into MIDI velocity).
+      // Desktop: preset×1.15×(midi/100) → SF; track/master are post-SF mixer.
+      // Mobile SF bus uses engine gain 0.85 + ×1.8 (matches Mac). Track fader
+      // still scales velocity as a stand-in for the missing multi-out mixer.
       const stepVel = midiVel != null && midiVel > 0 ? midiVel : 100;
       const vel = sfVelocityForProgram(preset, stepVel, instrumentProgram(kind), trackVol);
       if (sfPlayAt(this.ctx, kind, note, time, hold, vel)) return;

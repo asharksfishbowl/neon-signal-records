@@ -1,21 +1,17 @@
 # Mobile vs Mac: why Generate sounded different
 
-## Level bug (fixed)
+## Level bugs (fixed)
 
-Desktop clip velocity scaling (`ClipFeel::velocity_scale`):
+1. **Velocity scale** — Desktop: `midi/100 × 1.15`. Mobile was `/127 × 1.05`
+   (~−3 dB into FluidR3). Fixed in `instrumentGains.ts`.
+2. **SF engine gain** — Desktop oxisynth `gain: 0.85`. Mobile js-synthesizer
+   default ~0.5 (~−4.6 dB). Fixed: `setGain(0.85)` in `soundfont.ts`.
+3. **SF bus lift** — Desktop `SF_TRACK_GAIN = 1.8` into the mixer. Mobile had
+   none (~−5.1 dB). Fixed: GainNode ×1.8 between FluidSynth and master.
+4. **Kit / program IDs** — Style kits + `kit-*` now use drum channel 10; organ /
+   clav / reed short-ids match desktop GM programs.
 
-```text
-step = midi_velocity / 100     // 100 = unity
-sf_amp = preset.gain * 1.15 * step
-MIDI out = sf_amp * 127
-```
-
-Mobile was doing `midi / 127` and `× 1.05`, which under-drove FluidR3 by ~24 MIDI
-velocity steps on a typical Generate note (vel 96, piano gain ≈ 0.6). That is an
-instrument **base level** mismatch, not a master-fader issue.
-
-Fix: `mobile/src/audio/instrumentGains.ts` `sfVelocityFromGain` / `sfVelocityForProgram`
-now mirrors the desktop formula (including the synth-bass 36–39 ×1.12 bump).
+Together (2)+(3) recover ~10 dB of missing instrument bus level — not master.
 
 ## Architectural difference that remains
 
@@ -26,13 +22,11 @@ now mirrors the desktop formula (including the synth-bass 36–39 ×1.12 bump).
 | Bass | FreePats **sampled** bass for programs 32–35 | FluidR3 GM bass (same gain table) |
 | Generate theory | Full `generate_theory.rs` (~2k lines) | Thinner `generateTheory.ts` (~500 lines) |
 
-So even with matched velocities, bass timbre and some Generate patterns can still
-differ. Master at unity is correct (Ableton-style); do not use it to paper over
-preset/velocity bugs.
+Bass timbre and some Generate patterns can still differ. Master at unity is correct;
+do not use it to paper over preset/bus bugs.
 
 ## How to re-check
 
 1. Generate the same style/seed on Mac and mobile with FluidR3 on.
 2. Solo one melodic track — levels should feel in the same ballpark.
-3. Re-run `./scripts/check-instrument-levels.sh --write` after gain table changes
-   (rewrites both Rust and `instrumentGains.ts` helpers).
+3. Re-run `./scripts/check-instrument-levels.sh --write` after gain table changes.

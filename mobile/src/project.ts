@@ -315,8 +315,9 @@ export type InstrumentInfo = { id: InstrumentKind; label: string; group: string;
 export const INSTRUMENTS: InstrumentInfo[] = [
   { id: "piano", label: "Grand Piano", group: "Keys", program: 0 },
   { id: "epiano", label: "Electric Piano", group: "Keys", program: 4 },
-  { id: "organ", label: "Organ", group: "Keys", program: 18 },
-  { id: "clav", label: "Clav / Nylon", group: "Keys", program: 24 },
+  // Programs match desktop InstrumentKind::default_sf_program.
+  { id: "organ", label: "Organ", group: "Keys", program: 16 },
+  { id: "clav", label: "Clavinet", group: "Keys", program: 7 },
   { id: "guitar", label: "Guitar", group: "Guitars", program: 29 },
   { id: "bell", label: "Bell / Vibes", group: "Mallets", program: 11 },
   { id: "sine", label: "Sine", group: "Synths", program: 80 },
@@ -328,7 +329,7 @@ export const INSTRUMENTS: InstrumentInfo[] = [
   { id: "pad", label: "Warm Pad", group: "Pads", program: 89 },
   { id: "brass", label: "Brass", group: "Brass", program: 61 },
   { id: "flute", label: "Flute", group: "Wind", program: 73 },
-  { id: "reed", label: "Sax / Reed", group: "Wind", program: 66 },
+  { id: "reed", label: "Clarinet / Reed", group: "Wind", program: 71 },
   { id: "kit", label: "Drum Kit", group: "Drums", program: 0 },
   { id: "hit", label: "Drum Hit", group: "Drums", program: 0 },
   { id: "kit-boom-bap", label: "Boom-Bap Kit", group: "Drums", program: 0 },

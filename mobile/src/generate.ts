@@ -1109,6 +1109,36 @@ function styleRolePool(role: TrackRole, styleLabel: string): InstrumentKind[] {
   return [];
 }
 
+/** Map desktop StyleInfo.kit names → mobile kit ids (GM drum programs). */
+function kitIdForStyle(styleLabel: string, kitName?: string): InstrumentKind {
+  const n = (kitName ?? "").toLowerCase();
+  if (n.includes("808") || n.includes("trap") || n.includes("phonk") || n.includes("drill")) {
+    return "kit-808";
+  }
+  if (n.includes("electronic") || n.includes("house") || n.includes("techno") || n.includes("dnb")) {
+    return "kit-house";
+  }
+  if (n.includes("power") || n.includes("rock") || n.includes("metal")) return "kit-rock";
+  if (n.includes("jazz") || n.includes("brush")) return "kit-jazz";
+  if (n.includes("latin") || n.includes("reggae")) return "kit-latin";
+  if (n.includes("orch") || n.includes("concert") || n.includes("cinema")) return "kit-orch";
+  if (n.includes("lo-fi") || n.includes("lofi") || n.includes("room")) return "kit-lofi";
+  // Fall back from style label when kit name missing.
+  const l = styleLabel.toLowerCase();
+  if (l.includes("trap") || l.includes("drill") || l.includes("phonk") || l.includes("boom-bap") || l.includes("808")) {
+    return "kit-808";
+  }
+  if (l.includes("house") || l.includes("techno") || l.includes("trance") || l.includes("disco") || l.includes("synthwave")) {
+    return "kit-house";
+  }
+  if (l.includes("jazz") || l.includes("blues") || l.includes("swing") || l.includes("bebop")) return "kit-jazz";
+  if (l.includes("metal") || l.includes("punk") || l.includes("rock")) return "kit-rock";
+  if (l.includes("reggae") || l.includes("dancehall") || l.includes("latin") || l.includes("salsa")) {
+    return "kit-latin";
+  }
+  return "kit";
+}
+
 /** Desktop instrument_for → mobile InstrumentKind (rich GM presets). */
 export function roleInstrument(
   role: TrackRole,
@@ -1116,6 +1146,7 @@ export function roleInstrument(
   styleLabel = "",
   dup = 0,
   seed = 0,
+  kitName = "",
 ): InstrumentKind {
   const stylePool = styleRolePool(role, styleLabel);
   const pick = (pool: InstrumentKind[]) =>
@@ -1133,7 +1164,9 @@ export function roleInstrument(
   }
   switch (role) {
     case "drums":
-      return dup > 0 ? pick(["perc", "gm-114-steel-drums", "gm-012-marimba"]) : "kit";
+      return dup > 0
+        ? pick(["perc", "gm-114-steel-drums", "gm-012-marimba"])
+        : kitIdForStyle(styleLabel, kitName);
     case "bass":
       if (genre === "edm" || genre === "synthwave" || genre === "trap") {
         return pick(["gm-038-synth-bass-1", "gm-039-synth-bass-2", "bass"]);
@@ -1264,7 +1297,7 @@ function fillRoleFromTheory(
 ): FilledClip {
   const style = styleById(state.styleId);
   const genre = styleGenre(style);
-  const instrument = roleInstrument(role, genre, style.label, 0, seed);
+  const instrument = roleInstrument(role, genre, style.label, 0, seed, "");
   const [swing, swingUnit] = swingFor(style.label, style.family);
   const theoryRng = new Rng(seed);
   const minor = isMinorScale(state.scale);
@@ -1297,7 +1330,7 @@ function fillRoleFromTheory(
       velocities: part.vels,
       holds: part.holds,
       lengthBeats,
-      instrument: isOrchestral(genre) ? "perc" : "kit",
+      instrument: isOrchestral(genre) ? "perc" : kitIdForStyle(style.label),
       swing: kitSwing,
       swingUnit,
     };
