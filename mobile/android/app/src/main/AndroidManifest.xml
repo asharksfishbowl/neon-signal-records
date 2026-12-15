@@ -38,4 +38,6 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Partial wake lock so arrangement/session audio can continue with the screen off. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 </manifest>

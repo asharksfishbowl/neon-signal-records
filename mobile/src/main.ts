@@ -1961,19 +1961,25 @@ void (async () => {
     /* browser */
   }
   try {
+    // Keep playing when the display sleeps — do NOT stop the engine.
     App.addListener("appStateChange", ({ isActive }) => {
-      if (!isActive && engine.isPlaying) {
-        engine.stop();
-        setStatus("Paused in background.");
-        render();
-      }
+      engine.setBackgrounded(!isActive);
       if (isActive) {
+        void engine.ensure(); // resume AudioContext if the OS suspended it
         void runUpdateCheck(false);
+      } else if (engine.isPlaying) {
+        setStatus("Playing with screen off…");
       }
     });
   } catch {
     /* browser */
   }
+  // Browser / WebView: same path when the tab is hidden or the phone locks.
+  document.addEventListener("visibilitychange", () => {
+    const hidden = document.visibilityState === "hidden";
+    engine.setBackgrounded(hidden);
+    if (!hidden) void engine.ensure();
+  });
   void runUpdateCheck(false);
   // Long sessions: re-check GitHub every 4 hours.
   window.setInterval(() => {

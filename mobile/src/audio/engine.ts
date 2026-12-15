@@ -27,9 +27,24 @@ export class MobileEngine {
   private arrScene: number | null = null;
   /** Prefer FluidR3 GM when loaded. */
   preferSoundfont = true;
+  /**
+   * When the display sleeps / app is backgrounded, JS timers throttle hard.
+   * Schedule farther ahead so FluidR3 / Web Audio keep playing through black screen.
+   */
+  private backgrounded = false;
 
   constructor(project: Project) {
     this.project = project;
+  }
+
+  /** Call when the app leaves / enters the foreground (screen off counts as leave). */
+  setBackgrounded(bg: boolean) {
+    this.backgrounded = bg;
+    if (!bg && this.ctx?.state === "suspended") {
+      void this.ctx.resume();
+    }
+    // Top up the schedule immediately when blanking the screen.
+    if (bg && this.playing) this.scheduler();
   }
 
   setProject(project: Project) {
@@ -99,8 +114,16 @@ export class MobileEngine {
 
   private scheduler() {
     if (!this.playing || !this.ctx) return;
+    if (this.timer != null) {
+      window.clearTimeout(this.timer);
+      this.timer = null;
+    }
     const secondsPerBeat = 60 / this.project.tempoBpm;
-    while (this.nextNoteTime < this.ctx.currentTime + 0.12) {
+    // Foreground: 120ms look-ahead. Background/screen-off: ~4s so throttled
+    // timers still leave enough MIDI queued in FluidSynth / Web Audio.
+    const ahead = this.backgrounded ? 4.0 : 0.12;
+    const tickMs = this.backgrounded ? 500 : 25;
+    while (this.nextNoteTime < this.ctx.currentTime + ahead) {
       this.tickArrangementFollow(false);
       this.scheduleStep(this.step, this.nextNoteTime);
       this.onStep?.(this.step, this.step * 0.25);
@@ -116,7 +139,7 @@ export class MobileEngine {
         }
       }
     }
-    this.timer = window.setTimeout(() => this.scheduler(), 25);
+    this.timer = window.setTimeout(() => this.scheduler(), tickMs);
   }
 
   /** Desktop Arr Play: launch the scene under the playhead. */
