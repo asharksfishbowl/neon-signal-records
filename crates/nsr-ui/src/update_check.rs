@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -382,6 +382,9 @@ fn apply_downloaded_update(path: &Path) -> Result<UpdateDownloadResult, String> 
     }
 }
 
+/// How often a long-running session re-asks GitHub for a newer release.
+const RECHECK_INTERVAL: Duration = Duration::from_secs(4 * 60 * 60);
+
 /// Background update checker. Poll `rx` each frame for results.
 pub struct UpdateChecker {
     check_tx: Sender<UpdateCheckResult>,
@@ -391,6 +394,8 @@ pub struct UpdateChecker {
     pub last: Option<UpdateCheckResult>,
     pub downloading: bool,
     started: bool,
+    last_check_at: Option<Instant>,
+    check_in_flight: bool,
 }
 
 impl Default for UpdateChecker {
@@ -411,11 +416,18 @@ impl UpdateChecker {
             last: None,
             downloading: false,
             started: false,
+            last_check_at: None,
+            check_in_flight: false,
         }
     }
 
     /// Kick a silent check once after launch (and whenever Settings asks).
     pub fn start_check(&mut self) {
+        if self.check_in_flight {
+            return;
+        }
+        self.check_in_flight = true;
+        self.last_check_at = Some(Instant::now());
         let tx = self.check_tx.clone();
         thread::Builder::new()
             .name("nsr-update-check".into())
@@ -432,6 +444,17 @@ impl UpdateChecker {
 
     pub fn ensure_started(&mut self) {
         if !self.started {
+            self.start_check();
+        }
+    }
+
+    /// Re-check GitHub periodically so long sessions still get notified.
+    pub fn maybe_recheck(&mut self) {
+        let due = match self.last_check_at {
+            None => true,
+            Some(t) => t.elapsed() >= RECHECK_INTERVAL,
+        };
+        if due && !self.check_in_flight {
             self.start_check();
         }
     }
@@ -470,6 +493,7 @@ impl UpdateChecker {
     pub fn poll(&mut self) -> Option<UpdateEvent> {
         let mut ev = None;
         while let Ok(r) = self.check_rx.try_recv() {
+            self.check_in_flight = false;
             self.last = Some(r.clone());
             ev = Some(UpdateEvent::Check(r));
         }

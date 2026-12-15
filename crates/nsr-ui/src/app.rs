@@ -27,10 +27,10 @@ use crate::panels::{
     apply_generate, apply_generate_band, apply_generate_song, auto_role_for_track, clamp_piano_low, clip_step_at,
     collapsible_panel_header, draw_arrangement_view, draw_device_rack, draw_file_menu, draw_save_button, draw_generate_window,
     draw_levels, draw_midi_editor, draw_note_guide, draw_piano_overlay, draw_session_view,
-    draw_settings, draw_transport, draw_view_switcher, draw_virtual_push, ensure_note_visible,
+    draw_settings, draw_transport, draw_update_banner, draw_view_switcher, draw_virtual_push, ensure_note_visible,
     glow_from_clip_notes, next_from_clip_notes, icon_button, PianoGuide, note_glow_off, note_glow_on, pad_glow_on, tick_note_glow,
     tick_pad_glow, AppView, ArrangementAction, FileAction, GenerateAction, GenerateState, IconKind,
-    ToastQueue,
+    ToastQueue, UpdateBannerAction,
     MidiPortAction, SessionAction, SessionLaunch, SettingsState, SettingsView,
     TransportAction,
     PIANO_DEFAULT_LOW,
@@ -181,6 +181,8 @@ pub struct NeonSignalApp {
     updates: UpdateChecker,
     /// Cached newer release (for Download / Release notes actions).
     pending_update: Option<UpdateInfo>,
+    /// Tag the user dismissed via “Later” — show again only for a newer tag.
+    update_dismissed_tag: Option<String>,
     /// Quit after macOS helper is armed so the bundle can be replaced.
     quit_for_update: bool,
     /// Always-available Report an issue dialog (+ optional screencap).
@@ -301,8 +303,16 @@ impl NeonSignalApp {
                 u
             },
             pending_update: None,
+            update_dismissed_tag: None,
             quit_for_update: false,
             feedback: FeedbackState::default(),
+        }
+    }
+
+    fn show_update_banner(&self) -> bool {
+        match &self.pending_update {
+            Some(info) => self.update_dismissed_tag.as_deref() != Some(info.tag.as_str()),
+            None => false,
         }
     }
 
@@ -450,20 +460,29 @@ impl NeonSignalApp {
     }
 
     fn poll_updates(&mut self) {
+        self.updates.maybe_recheck();
         let Some(ev) = self.updates.poll() else {
             return;
         };
         match ev {
             UpdateEvent::Check(UpdateCheckResult::Available(info)) => {
+                let fresh = self.pending_update.as_ref().map(|p| p.tag.as_str()) != Some(info.tag.as_str());
                 self.pending_update = Some(info.clone());
-                self.toast_ok(format!(
-                    "Update {} available — click Update or Settings → About → Install & restart",
-                    info.tag
-                ));
+                if fresh {
+                    // New tag → clear a prior “Later” so the banner returns.
+                    if self.update_dismissed_tag.as_deref() != Some(info.tag.as_str()) {
+                        self.update_dismissed_tag = None;
+                    }
+                    self.toast_ok(format!(
+                        "Update {} available — Install from the banner or Settings → About",
+                        info.tag
+                    ));
+                }
                 self.status_message = format!("Update {} available", info.tag);
             }
             UpdateEvent::Check(UpdateCheckResult::UpToDate { .. }) => {
                 self.pending_update = None;
+                self.update_dismissed_tag = None;
                 // Silent when already current — About status line still updates.
             }
             UpdateEvent::Check(UpdateCheckResult::Failed(e)) => {
@@ -2415,6 +2434,11 @@ impl eframe::App for NeonSignalApp {
         self.handle_controller_events();
         self.handle_push_events();
         self.poll_updates();
+        // Keep painting while a check is outstanding so the banner/toast appears
+        // without waiting for a mouse move.
+        if self.updates.last.is_none() || self.show_update_banner() || self.updates.downloading {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
         if self.quit_for_update {
             // Helper is waiting on our PID — close so it can replace the .app.
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -2466,6 +2490,30 @@ impl eframe::App for NeonSignalApp {
             // Always repaint while a controller is open so WinMM note callbacks aren't
             // stuck until the next mouse move.
             ctx.request_repaint();
+        }
+
+        if self.show_update_banner() {
+            if let Some(info) = self.pending_update.clone() {
+                match draw_update_banner(ctx, &info, self.updates.downloading) {
+                    UpdateBannerAction::Install => {
+                        if !self.updates.downloading {
+                            self.status_message =
+                                format!("Downloading & installing {}…", info.tag);
+                            self.toast_ok(format!("Installing {}…", info.tag));
+                            self.updates.start_download(info);
+                        }
+                    }
+                    UpdateBannerAction::Notes => {
+                        self.updates.open_release_page(&info);
+                    }
+                    UpdateBannerAction::Later => {
+                        self.update_dismissed_tag = Some(info.tag.clone());
+                        self.status_message =
+                            format!("Update {} reminder dismissed — still in Settings → About", info.tag);
+                    }
+                    UpdateBannerAction::None => {}
+                }
+            }
         }
 
         egui::TopBottomPanel::top("transport").show(ctx, |ui| {

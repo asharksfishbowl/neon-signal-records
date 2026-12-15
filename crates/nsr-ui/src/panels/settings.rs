@@ -509,7 +509,7 @@ fn draw_about_tab(
     );
     ui.label(
         RichText::new(
-            "When a new GitHub release is pushed, Install & restart downloads it and replaces this app (macOS quits briefly so the bundle is not “in use”).",
+            "The app checks GitHub on launch and every few hours. When a newer release is out, a banner appears with Install & restart (macOS quits briefly so the bundle is not “in use”).",
         )
         .small()
         .weak(),

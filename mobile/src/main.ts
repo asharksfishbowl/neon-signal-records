@@ -110,6 +110,8 @@ let feedbackOpen = false;
 let feedbackNotes = "";
 let feedbackIncludeShot = true;
 let updateInfo: UpdateInfo | null = null;
+/** Tag dismissed via “Later” — show the banner again only for a newer tag. */
+let updateDismissedTag: string | null = null;
 let updateStatus = `v${APP_VERSION} — checking GitHub…`;
 let updateChecking = false;
 let gen: GenerateState = defaultGenerateState();
@@ -189,6 +191,10 @@ function openGenerateGithubIssue(kind: string, err: unknown) {
   });
 }
 
+function showUpdateBanner(): boolean {
+  return !!updateInfo && updateDismissedTag !== updateInfo.tag;
+}
+
 async function runUpdateCheck(manual: boolean) {
   if (updateChecking) return;
   updateChecking = true;
@@ -197,12 +203,19 @@ async function runUpdateCheck(manual: boolean) {
   const result = await checkForUpdates();
   updateChecking = false;
   if (result.kind === "available") {
+    const fresh = updateInfo?.tag !== result.info.tag;
     updateInfo = result.info;
+    if (fresh && updateDismissedTag !== result.info.tag) {
+      updateDismissedTag = null;
+    }
     const mb = result.info.assetBytes / (1024 * 1024);
     updateStatus = `v${APP_VERSION} → ${result.info.tag} available (${result.info.assetName}, ${mb.toFixed(1)} MB)`;
-    showToast(`Update ${result.info.tag} available — Settings → About to download`);
+    if (fresh || manual) {
+      showToast(`Update ${result.info.tag} available`);
+    }
   } else if (result.kind === "up_to_date") {
     updateInfo = null;
+    updateDismissedTag = null;
     updateStatus = `v${formatSemVer(result.current)} — up to date (latest ${formatSemVer(result.latest)})`;
     if (manual) showToast("You're on the latest build");
   } else {
@@ -328,6 +341,21 @@ function render() {
         </button>
       </div>
     </header>
+    ${
+      showUpdateBanner() && updateInfo
+        ? `<div class="update-banner" role="status">
+        <div class="update-banner-copy">
+          <strong>Update ${escapeAttr(updateInfo.tag)} available</strong>
+          <span>${escapeAttr(updateInfo.assetName)} · ${(updateInfo.assetBytes / (1024 * 1024)).toFixed(1)} MB</span>
+        </div>
+        <div class="update-banner-actions">
+          <button type="button" class="btn btn-primary" data-act="download-update">Download</button>
+          <button type="button" class="btn btn-ghost" data-act="release-notes">Notes</button>
+          <button type="button" class="btn btn-ghost" data-act="dismiss-update">Later</button>
+        </div>
+      </div>`
+        : ""
+    }
 
     <button type="button" class="menu-backdrop ${menuOpen ? "is-open" : ""}" data-act="menu-close" aria-label="Close menu"></button>
     <aside class="drawer drawer-full ${menuOpen ? "is-open" : ""}" aria-hidden="${!menuOpen}">
@@ -960,7 +988,7 @@ function renderSettings(): string {
       </div>
       <div class="about-box">
         <p class="kicker">Updates</p>
-        <p class="kicker">Checks GitHub releases/latest on launch. When a newer build is pushed, download the installer for this device.</p>
+        <p class="kicker">Checks GitHub on launch, when you return to the app, and every few hours. A banner appears when a newer build is ready to download.</p>
         <p>${escapeAttr(updateStatus)}</p>
         <div class="row" style="gap:0.5rem;flex-wrap:wrap;margin-top:0.5rem">
           <button type="button" class="btn btn-ghost" data-act="check-updates" ${updateChecking ? "disabled" : ""}>${updateChecking ? "Checking…" : "Check for updates"}</button>
@@ -1740,22 +1768,38 @@ function bind() {
     await tap();
     await runUpdateCheck(true);
   });
-  root.querySelector<HTMLElement>('[data-act="download-update"]')?.addEventListener("click", async () => {
-    await tap();
-    if (updateInfo) {
-      openUpdateDownload(updateInfo);
-      showToast(`Downloading ${updateInfo.assetName}…`);
-    }
+  root.querySelectorAll<HTMLElement>('[data-act="download-update"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      if (updateInfo) {
+        openUpdateDownload(updateInfo);
+        showToast(`Downloading ${updateInfo.assetName}…`);
+      }
+    });
   });
-  root.querySelector<HTMLElement>('[data-act="open-update"]')?.addEventListener("click", async () => {
-    await tap();
-    tab = "settings";
-    menuOpen = false;
-    render();
+  root.querySelectorAll<HTMLElement>('[data-act="dismiss-update"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      if (updateInfo) {
+        updateDismissedTag = updateInfo.tag;
+        showToast(`Update ${updateInfo.tag} reminder dismissed — still in Settings`);
+        render();
+      }
+    });
   });
-  root.querySelector<HTMLElement>('[data-act="release-notes"]')?.addEventListener("click", async () => {
-    await tap();
-    openReleasePage(updateInfo ?? undefined);
+  root.querySelectorAll<HTMLElement>('[data-act="open-update"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      tab = "settings";
+      menuOpen = false;
+      render();
+    });
+  });
+  root.querySelectorAll<HTMLElement>('[data-act="release-notes"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      openReleasePage(updateInfo ?? undefined);
+    });
   });
 
   root.querySelector<HTMLElement>('[data-act="midi-refresh"]')?.addEventListener("click", async () => {
@@ -1919,6 +1963,10 @@ void (async () => {
     /* browser */
   }
   void runUpdateCheck(false);
+  // Long sessions: re-check GitHub every 4 hours.
+  window.setInterval(() => {
+    void runUpdateCheck(false);
+  }, 4 * 60 * 60 * 1000);
 })();
 
 render();
