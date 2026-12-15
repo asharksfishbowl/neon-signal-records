@@ -240,6 +240,10 @@ jobs:
 
       - name: Package Android APK
         if: matrix.kind == 'android'
+        env:
+          # Optional private override; default is packaging/android/nsr-sideload.jks
+          # (stable key so GitHub Release APKs can update without uninstall).
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           chmod +x scripts/package-android.sh scripts/package-common.sh
           echo "ANDROID_HOME=${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
@@ -325,5 +329,10 @@ jobs:
             iOS zip is unsigned / Xcode-oriented until Apple signing is configured.
             Desktop packages bundle FluidR3 GM + FreePats bass samples.
             macOS desktop builds are ad-hoc signed (not notarized yet).
+
+            **Android updates:** APKs are signed with the stable sideload key in
+            `packaging/android/nsr-sideload.jks`. If a previous install was signed with an
+            older ephemeral CI key, uninstall once, then install this build — later
+            updates install over the top without uninstalling.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

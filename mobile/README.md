@@ -40,3 +40,9 @@ NSR_VERSION=0.3.10 ./scripts/package-android.sh   # → dist/NeonSignalRecords-0
 NSR_VERSION=0.3.10 ./scripts/package-ios.sh       # → dist/NeonSignalRecords-0.3.10-ios.zip
 ```
 
+Android release APKs are signed with the **stable** keystore at
+`packaging/android/nsr-sideload.jks` so GitHub updates install over the previous
+build. If you still see “App not installed”, uninstall the copy that was signed
+with an older ephemeral CI key **once**, then install the new APK — later updates
+should not need that again. See [`packaging/android/README.md`](../packaging/android/README.md).
+

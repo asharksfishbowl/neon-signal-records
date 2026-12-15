@@ -25,14 +25,31 @@ npm ci --prefer-offline 2>/dev/null || npm install
 npm run build
 npx cap sync android
 
-echo "==> ensure Android SDK + sideload keystore"
+echo "==> ensure Android SDK + stable sideload keystore"
 : "${ANDROID_HOME:=${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
 export ANDROID_HOME
 printf 'sdk.dir=%s\n' "$ANDROID_HOME" >"$MOBILE/android/local.properties"
 mkdir -p "$MOBILE/android/keystore"
-if [[ ! -f "$MOBILE/android/keystore/nsr-sideload.jks" ]]; then
+KEYSTORE="$MOBILE/android/keystore/nsr-sideload.jks"
+CANONICAL="$ROOT/packaging/android/nsr-sideload.jks"
+# Prefer an explicit base64 override (private CI secrets), else the committed
+# canonical key. Never mint a fresh key in CI — that broke in-place updates
+# ("App not installed") because every release had a different certificate.
+if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+  echo "Using ANDROID_KEYSTORE_BASE64 override"
+  echo "$ANDROID_KEYSTORE_BASE64" | base64 -d >"$KEYSTORE"
+elif [[ -f "$CANONICAL" ]]; then
+  cp -f "$CANONICAL" "$KEYSTORE"
+  echo "Using committed packaging/android/nsr-sideload.jks"
+elif [[ -f "$KEYSTORE" ]]; then
+  echo "Using existing $KEYSTORE"
+elif [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+  echo "error: missing packaging/android/nsr-sideload.jks (required in CI for update-compatible signing)" >&2
+  exit 1
+else
+  echo "warning: no canonical keystore — generating a local-only key (cannot update over release APKs)" >&2
   keytool -genkeypair -v \
-    -keystore "$MOBILE/android/keystore/nsr-sideload.jks" \
+    -keystore "$KEYSTORE" \
     -alias nsr \
     -keyalg RSA -keysize 2048 -validity 10000 \
     -storepass neonsignal -keypass neonsignal \
