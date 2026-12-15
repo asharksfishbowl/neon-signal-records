@@ -536,11 +536,36 @@ export function instrumentGain(kind: InstrumentKind): number {
   return MELODIC_SF[prog] ?? 0.45;
 }
 
-/** Map preset gain × MIDI step velocity → FluidR3 note-on velocity (1–127). */
+/**
+ * Map preset gain × clip MIDI velocity → FluidR3 note-on velocity (1–127).
+ *
+ * Must match desktop `ClipFeel::velocity_scale` + SF trigger in sequencer.rs:
+ *   step = midiVel / 100   (NOT /127 — vel 100 means unity)
+ *   amp  = presetGain * 1.15 * step
+ * then MIDI = amp * 127.
+ *
+ * Track fader is a separate linear stage on desktop (post-SF mixer). Mobile's
+ * single SF bus can't do that, so `trackVol` scales amp after the SF curve.
+ */
 export function sfVelocityFromGain(presetGain: number, midiVel: number, trackVol = 1): number {
-  const step = Math.max(0.04, Math.min(1, midiVel / 127));
-  const amp = Math.max(0.04, Math.min(1, presetGain * 1.05 * step * Math.max(0, trackVol)));
+  const step = midiVel > 0 ? Math.min(127, midiVel) / 100 : 1;
+  let amp = Math.max(0.03, Math.min(1, presetGain * 1.15 * step));
+  amp = Math.max(0.03, Math.min(1, amp * Math.max(0, trackVol)));
   return Math.max(1, Math.min(127, Math.round(amp * 127)));
+}
+
+/** Same as desktop: synth bass programs 36–39 sit a touch hotter. */
+export function sfVelocityForProgram(
+  presetGain: number,
+  midiVel: number,
+  program: number,
+  trackVol = 1,
+): number {
+  let vel = sfVelocityFromGain(presetGain, midiVel, trackVol);
+  if (program >= 36 && program <= 39) {
+    vel = Math.max(1, Math.min(127, Math.round(vel * 1.12)));
+  }
+  return vel;
 }
 "#,
     );

@@ -6,7 +6,8 @@ import {
   type Project,
   type Track,
 } from "../project";
-import { instrumentGain, sfVelocityFromGain } from "./instrumentGains";
+import { instrumentGain, sfVelocityForProgram } from "./instrumentGains";
+import { instrumentProgram } from "../project";
 import { sfAllSoundsOff, sfNoteOff, sfNoteOn, sfPlayAt, soundfontReady } from "./soundfont";
 
 function midiToHz(note: number): number {
@@ -246,10 +247,12 @@ export class MobileEngine {
     if (!this.ctx || !this.master) return;
     const vel = Math.max(1, Math.min(127, velocity));
     if (this.preferSoundfont && soundfontReady()) {
-      const amp = sfVelocityFromGain(instrumentGain(kind), vel, gain);
+      // Match desktop: midi/100 scale (vel 100 = unity), not /127.
+      const amp = sfVelocityForProgram(instrumentGain(kind), vel, instrumentProgram(kind), gain);
       if (sfNoteOn(kind, note, amp)) return;
     }
-    this.playNote(kind, note, this.ctx.currentTime, gain * (vel / 127), 0, 0, 0);
+    // Procedural fallback: desktop uses gain * (midi/100).
+    this.playNote(kind, note, this.ctx.currentTime, gain * (vel / 100), 0, 0, 0);
   }
 
   liveNoteOff(kind: InstrumentKind, note: number) {
@@ -299,10 +302,10 @@ export class MobileEngine {
             : Math.max(profile.dur, stepSec * 1.6);
 
     if (this.preferSoundfont && soundfontReady()) {
-      // Desktop parity: preset gain × step velocity × track fader → SF velocity.
-      // Master is applied once on the Web Audio bus (not again into MIDI velocity).
+      // Desktop parity: preset.gain * 1.15 * (midiVel/100) → SF velocity.
+      // Master stays on the Web Audio bus only (not folded into MIDI velocity).
       const stepVel = midiVel != null && midiVel > 0 ? midiVel : 100;
-      const vel = sfVelocityFromGain(preset, stepVel, trackVol);
+      const vel = sfVelocityForProgram(preset, stepVel, instrumentProgram(kind), trackVol);
       if (sfPlayAt(this.ctx, kind, note, time, hold, vel)) return;
     }
     if (kind === "kit" || kind === "hit" || kind.startsWith("kit-")) {
