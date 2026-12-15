@@ -1530,13 +1530,15 @@ function bind() {
   root.querySelector<HTMLElement>('[data-act="gen-song"]')?.addEventListener("click", async () => {
     await tap();
     gen.seed = freshSeed();
-    showToast("Generating song (Mac engine)…");
+    showToast("Generating song…");
+    let songMsg = "";
     if (
       await runGenerateSafe("song", async () => {
-        await applyGenerateSong(project, gen);
+        songMsg = await applyGenerateSong(project, gen);
       })
     ) {
-      await afterGenerate("Random song generated", true);
+      // Same status line Mac shows from apply_generate_song (style, key, form, Learn…).
+      await afterGenerate(songMsg || "Random song", true);
     }
   });
   root.querySelector<HTMLElement>('[data-act="gen-undo"]')?.addEventListener("click", async () => {
