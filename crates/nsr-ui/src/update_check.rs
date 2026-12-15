@@ -1,10 +1,13 @@
-//! Check GitHub Releases for a newer Neon Signal Records build and download it.
+//! Check GitHub Releases for a newer Neon Signal Records build and install it.
 //!
-//! When you push a tagged release from the IDE / CI, the desktop app can notice
-//! `releases/latest` and offer the matching platform asset (dmg / zip / tar.gz).
+//! On macOS the update downloads the DMG, stages the `.app`, then a helper
+//! replaces the running bundle after this process exits and relaunches — so
+//! Finder never hits “item is in use.”
 
 use std::cmp::Ordering;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
@@ -14,8 +17,10 @@ use serde::Deserialize;
 use crate::crash_report::open_url;
 
 const REPO: &str = "asharksfishbowl/neon-signal-records";
-const API_LATEST: &str = "https://api.github.com/repos/asharksfishbowl/neon-signal-records/releases/latest";
+const API_LATEST: &str =
+    "https://api.github.com/repos/asharksfishbowl/neon-signal-records/releases/latest";
 const USER_AGENT: &str = concat!("neon-signal-records/", env!("CARGO_PKG_VERSION"));
+const APP_NAME: &str = "Neon Signal Records";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SemVer {
@@ -85,7 +90,10 @@ pub enum UpdateCheckResult {
 
 #[derive(Debug, Clone)]
 pub enum UpdateDownloadResult {
+    /// Installer saved (non-macOS) — user applies manually.
     Saved { path: PathBuf, bytes: u64 },
+    /// macOS: staged + helper launched; app should quit so replace can finish.
+    InstalledAndRelaunching { dest: PathBuf },
     Failed(String),
 }
 
@@ -200,6 +208,180 @@ fn download_asset(info: &UpdateInfo) -> Result<PathBuf, String> {
     Ok(dest)
 }
 
+/// Running `.app` bundle, if we were launched from one.
+pub fn current_app_bundle() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    let app = contents.parent()?;
+    if app.extension().and_then(|e| e.to_str()) == Some("app") {
+        Some(app.to_path_buf())
+    } else {
+        None
+    }
+}
+
+fn install_destination() -> PathBuf {
+    current_app_bundle().unwrap_or_else(|| {
+        PathBuf::from(format!("/Applications/{APP_NAME}.app"))
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn stage_app_from_dmg(dmg: &Path) -> Result<PathBuf, String> {
+    let stamp = std::process::id();
+    let mount = std::env::temp_dir().join(format!("nsr-dmg-mnt-{stamp}"));
+    let stage = std::env::temp_dir().join(format!("nsr-update-stage-{stamp}"));
+    let _ = std::fs::remove_dir_all(&mount);
+    let _ = std::fs::remove_dir_all(&stage);
+    std::fs::create_dir_all(&mount).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
+
+    let status = Command::new("hdiutil")
+        .args([
+            "attach",
+            "-nobrowse",
+            "-readonly",
+            "-mountpoint",
+            mount.to_str().ok_or("mount path")?,
+            dmg.to_str().ok_or("dmg path")?,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .status()
+        .map_err(|e| format!("hdiutil attach: {e}"))?;
+    if !status.success() {
+        let _ = std::fs::remove_dir_all(&mount);
+        return Err("could not mount the update DMG".into());
+    }
+
+    let result = (|| {
+        let mut apps = Vec::new();
+        for entry in std::fs::read_dir(&mount).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) == Some("app") {
+                apps.push(p);
+            }
+        }
+        let src = apps
+            .into_iter()
+            .next()
+            .ok_or_else(|| "DMG has no .app bundle".to_string())?;
+        let dest = stage.join(
+            src.file_name()
+                .ok_or_else(|| "bad app name".to_string())?,
+        );
+        let status = Command::new("ditto")
+            .arg(&src)
+            .arg(&dest)
+            .status()
+            .map_err(|e| format!("ditto: {e}"))?;
+        if !status.success() {
+            return Err("failed to copy app out of DMG".into());
+        }
+        Ok(dest)
+    })();
+
+    let _ = Command::new("hdiutil")
+        .args(["detach", mount.to_str().unwrap_or(""), "-force"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = std::fs::remove_dir_all(&mount);
+
+    result
+}
+
+#[cfg(target_os = "macos")]
+fn spawn_replace_and_relaunch(staged_app: &Path, dest_app: &Path, pid: u32) -> Result<(), String> {
+    let script_path = std::env::temp_dir().join(format!("nsr-apply-update-{pid}.sh"));
+    let staged = staged_app.display().to_string();
+    let dest = dest_app.display().to_string();
+    let dest_parent = dest_app
+        .parent()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "/Applications".into());
+
+    let script = format!(
+        r#"#!/bin/bash
+set -euo pipefail
+PID={pid}
+STAGED="{staged}"
+DEST="{dest}"
+PARENT="{dest_parent}"
+LOG="$HOME/Library/Logs/neon-signal-update.log"
+mkdir -p "$(dirname "$LOG")"
+exec >>"$LOG" 2>&1
+echo "$(date) applying update → $DEST (wait for pid $PID)"
+# Wait until the running app exits (so the bundle is not "in use").
+for i in $(seq 1 120); do
+  if ! kill -0 "$PID" 2>/dev/null; then
+    break
+  fi
+  sleep 0.25
+done
+sleep 0.4
+mkdir -p "$PARENT"
+rm -rf "$DEST"
+ditto "$STAGED" "$DEST"
+xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
+codesign --force --deep -s - "$DEST" >/dev/null 2>&1 || true
+open "$DEST"
+rm -rf "$STAGED"
+rm -f -- "$0"
+echo "$(date) relaunch done"
+"#
+    );
+
+    {
+        let mut f = std::fs::File::create(&script_path).map_err(|e| e.to_string())?;
+        f.write_all(script.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&script_path)
+            .map_err(|e| e.to_string())?
+            .permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script_path, perms).map_err(|e| e.to_string())?;
+    }
+
+    // Detach so the helper outlives this process.
+    Command::new("bash")
+        .arg(&script_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("spawn updater: {e}"))?;
+    Ok(())
+}
+
+fn apply_downloaded_update(path: &Path) -> Result<UpdateDownloadResult, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let staged = stage_app_from_dmg(path)?;
+        let dest = install_destination();
+        let pid = std::process::id();
+        spawn_replace_and_relaunch(&staged, &dest, pid)?;
+        // Keep the DMG in Downloads for troubleshooting; user can delete later.
+        return Ok(UpdateDownloadResult::InstalledAndRelaunching { dest });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        let _ = open_path(path);
+        Ok(UpdateDownloadResult::Saved {
+            path: path.to_path_buf(),
+            bytes,
+        })
+    }
+}
+
 /// Background update checker. Poll `rx` each frame for results.
 pub struct UpdateChecker {
     check_tx: Sender<UpdateCheckResult>,
@@ -254,6 +436,7 @@ impl UpdateChecker {
         }
     }
 
+    /// Download the release asset and install it (macOS auto-relaunch).
     pub fn start_download(&mut self, info: UpdateInfo) {
         if self.downloading {
             return;
@@ -264,12 +447,10 @@ impl UpdateChecker {
             .name("nsr-update-download".into())
             .spawn(move || {
                 let result = match download_asset(&info) {
-                    Ok(path) => {
-                        let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                        // Reveal / open the installer so the user can apply it.
-                        let _ = open_path(&path);
-                        UpdateDownloadResult::Saved { path, bytes }
-                    }
+                    Ok(path) => match apply_downloaded_update(&path) {
+                        Ok(r) => r,
+                        Err(e) => UpdateDownloadResult::Failed(e),
+                    },
                     Err(e) => UpdateDownloadResult::Failed(e),
                 };
                 let _ = tx.send(result);
@@ -306,18 +487,10 @@ pub enum UpdateEvent {
     Download(UpdateDownloadResult),
 }
 
+#[cfg(not(target_os = "macos"))]
 fn open_path(path: &std::path::Path) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open")
-            .arg(path)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        return Ok(());
-    }
     #[cfg(target_os = "windows")]
     {
-        // Reveal in Explorer so the user can unzip / replace the app.
         std::process::Command::new("explorer")
             .arg(format!("/select,{}", path.display()))
             .spawn()
@@ -334,7 +507,7 @@ fn open_path(path: &std::path::Path) -> Result<(), String> {
         }
         return Ok(());
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows", unix)))]
+    #[cfg(not(any(target_os = "windows", unix)))]
     {
         let _ = path;
         Err("open path unsupported".into())

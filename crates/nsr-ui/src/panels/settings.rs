@@ -509,7 +509,7 @@ fn draw_about_tab(
     );
     ui.label(
         RichText::new(
-            "When a new GitHub release is pushed, Check for updates downloads the installer for this OS.",
+            "When a new GitHub release is pushed, Install & restart downloads it and replaces this app (macOS quits briefly so the bundle is not “in use”).",
         )
         .small()
         .weak(),
@@ -530,12 +530,12 @@ fn draw_about_tab(
                 .add_enabled(
                     !update_downloading,
                     egui::Button::new(if update_downloading {
-                        "Downloading…"
+                        "Installing…"
                     } else {
-                        "Download update"
+                        "Install & restart"
                     }),
                 )
-                .on_hover_text("Saves the installer to Downloads and opens it")
+                .on_hover_text("Download, replace this app, then relaunch")
                 .clicked()
             {
                 action.download_update = true;

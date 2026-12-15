@@ -31,7 +31,7 @@ use crate::panels::{
     glow_from_clip_notes, next_from_clip_notes, icon_button, PianoGuide, note_glow_off, note_glow_on, pad_glow_on, tick_note_glow,
     tick_pad_glow, AppView, ArrangementAction, FileAction, GenerateAction, GenerateState, IconKind,
     ToastQueue,
-    MidiPortAction, SessionAction, SessionLaunch, SettingsState, SettingsTab, SettingsView,
+    MidiPortAction, SessionAction, SessionLaunch, SettingsState, SettingsView,
     TransportAction,
     PIANO_DEFAULT_LOW,
 };
@@ -181,6 +181,8 @@ pub struct NeonSignalApp {
     updates: UpdateChecker,
     /// Cached newer release (for Download / Release notes actions).
     pending_update: Option<UpdateInfo>,
+    /// Quit after macOS helper is armed so the bundle can be replaced.
+    quit_for_update: bool,
     /// Always-available Report an issue dialog (+ optional screencap).
     feedback: FeedbackState,
 }
@@ -299,6 +301,7 @@ impl NeonSignalApp {
                 u
             },
             pending_update: None,
+            quit_for_update: false,
             feedback: FeedbackState::default(),
         }
     }
@@ -329,7 +332,7 @@ impl NeonSignalApp {
 
     fn update_status_line(&self) -> String {
         if self.updates.downloading {
-            return "Downloading installer…".into();
+            return "Downloading & installing update…".into();
         }
         match &self.updates.last {
             None => format!("v{} — checking GitHub…", SemVer::current()),
@@ -454,7 +457,7 @@ impl NeonSignalApp {
             UpdateEvent::Check(UpdateCheckResult::Available(info)) => {
                 self.pending_update = Some(info.clone());
                 self.toast_ok(format!(
-                    "Update {} available — Settings → About to download",
+                    "Update {} available — click Update or Settings → About → Install & restart",
                     info.tag
                 ));
                 self.status_message = format!("Update {} available", info.tag);
@@ -475,9 +478,17 @@ impl NeonSignalApp {
                 ));
                 self.status_message = format!("Update downloaded to {}", path.display());
             }
+            UpdateEvent::Download(UpdateDownloadResult::InstalledAndRelaunching { dest }) => {
+                self.toast_ok("Update ready — restarting…");
+                self.status_message = format!(
+                    "Installing {} — quitting so the app can be replaced",
+                    dest.display()
+                );
+                self.quit_for_update = true;
+            }
             UpdateEvent::Download(UpdateDownloadResult::Failed(e)) => {
-                self.toast_err(format!("Download failed: {e}"));
-                self.status_message = format!("Update download failed: {e}");
+                self.toast_err(format!("Update failed: {e}"));
+                self.status_message = format!("Update failed: {e}");
             }
         }
     }
@@ -2404,6 +2415,10 @@ impl eframe::App for NeonSignalApp {
         self.handle_controller_events();
         self.handle_push_events();
         self.poll_updates();
+        if self.quit_for_update {
+            // Helper is waiting on our PID — close so it can replace the .app.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         self.poll_screenshot_events(ctx);
         self.handle_computer_keyboard(ctx);
         self.handle_file_shortcuts(ctx);
@@ -2509,11 +2524,17 @@ impl eframe::App for NeonSignalApp {
                     }
                     if self.pending_update.is_some()
                         && icon_button(ui, IconKind::Refresh, "Update", NEON_CYAN)
-                            .on_hover_text("A newer build is on GitHub — open Settings → About")
+                            .on_hover_text("Install the newer GitHub release and restart")
                             .clicked()
                     {
-                        self.settings.open = true;
-                        self.settings.tab = SettingsTab::About;
+                        if let Some(info) = self.pending_update.clone() {
+                            if !self.updates.downloading {
+                                self.status_message =
+                                    format!("Downloading & installing {}…", info.tag);
+                                self.toast_ok(format!("Installing {}…", info.tag));
+                                self.updates.start_download(info);
+                            }
+                        }
                     }
 
                     ui.separator();
@@ -2616,8 +2637,8 @@ impl eframe::App for NeonSignalApp {
         }
         if settings_action.download_update {
             if let Some(info) = self.pending_update.clone() {
-                self.status_message = format!("Downloading {}…", info.asset_name);
-                self.toast_ok(format!("Downloading {}…", info.tag));
+                self.status_message = format!("Downloading & installing {}…", info.asset_name);
+                self.toast_ok(format!("Installing {}…", info.tag));
                 self.updates.start_download(info);
             }
         }
