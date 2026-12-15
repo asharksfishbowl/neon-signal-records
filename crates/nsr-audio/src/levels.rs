@@ -4,7 +4,6 @@ use nsr_core::{
     Clip, ClipKind, InstrumentKind, InstrumentPreset, Project, TrackKind,
 };
 
-use crate::render_progression;
 
 /// Measured loudness for one factory preset.
 #[derive(Debug, Clone)]
@@ -56,7 +55,7 @@ fn build_probe_project(preset: &InstrumentPreset, measure_gain: f32) -> Project 
     let mut project = Project::blank();
     // Strip down to a single instrument + one MIDI track.
     let mut preset = preset.clone();
-    preset.gain = measure_gain.clamp(0.05, 1.5);
+    preset.gain = measure_gain.clamp(0.03, 1.5);
     project.instruments = vec![preset];
     let id = project.instruments[0].id;
 
@@ -79,13 +78,14 @@ fn build_probe_project(preset: &InstrumentPreset, measure_gain: f32) -> Project 
         if track.clips.is_empty() {
             track.clips.push(Clip::empty("Probe"));
         }
-        track.volume = 1.0;
+        // Measure at the same default faders users get — instrument gain is the base.
+        track.volume = nsr_core::DEFAULT_TRACK_LEVEL;
         track.muted = false;
         track.solo = false;
         track.controls.tone_gain = 1.0;
         track.controls.pan = 0.0;
     }
-    project.master_volume = 1.0;
+    project.master_volume = nsr_core::DEFAULT_MASTER_LEVEL;
     let _ = project.assign_instrument(0, id);
 
     let note = probe_note(
@@ -114,6 +114,9 @@ fn build_probe_project(preset: &InstrumentPreset, measure_gain: f32) -> Project 
 }
 
 /// Render a short probe and return peak/RMS for `preset` at `measure_gain`.
+///
+/// Peaks are taken **pre soft-knee** (voice × default track × default master) so
+/// calibration isn't fooled by the mixer limiter plateau.
 pub fn measure_instrument(
     preset: &InstrumentPreset,
     sample_rate: f32,
@@ -121,13 +124,11 @@ pub fn measure_instrument(
     target_peak_db: f32,
 ) -> InstrumentLevel {
     let project = build_probe_project(preset, measure_gain);
-    let pcm = render_progression(&project, sample_rate, Some(4.0));
-    let peak = pcm.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-    let rms = if pcm.is_empty() {
-        0.0
-    } else {
-        (pcm.iter().map(|s| s * s).sum::<f32>() / pcm.len() as f32).sqrt()
-    };
+    let (peak_raw, rms_raw) = render_probe_linear_levels(&project, sample_rate);
+    let track_g = nsr_core::DEFAULT_TRACK_LEVEL;
+    let master_g = nsr_core::DEFAULT_MASTER_LEVEL;
+    let peak = peak_raw * track_g * master_g;
+    let rms = rms_raw * track_g * master_g;
     let peak_db = amp_to_db(peak);
     let rms_db = amp_to_db(rms);
     let silent = peak < 1e-4;
@@ -137,10 +138,10 @@ pub fn measure_instrument(
         preset.gain
     } else {
         // Scale from the measurement gain toward the target peak.
-        // Keep the result in a range that stays under the mixer soft-knee.
+        // Wide clamp: hot SF drums need low gains; quiet brass can go above 1.0.
         let delta_db = target_peak_db - peak_db;
         let scale = 10f32.powf(delta_db / 20.0);
-        (measure_gain * scale).clamp(0.18, 0.88)
+        (measure_gain * scale).clamp(0.03, 1.35)
     };
 
     InstrumentLevel {
@@ -160,12 +161,143 @@ pub fn measure_instrument(
     }
 }
 
-/// Probe gain used for calibration — below the mixer soft-knee so scaling stays linear.
+/// Offline probe that meters the dry voice bus (no mixer soft-knee).
+fn render_probe_linear_levels(project: &Project, sample_rate: f32) -> (f32, f32) {
+    use crate::{
+        launches_for_scene, ClipFeel, SessionSequencer, TrackFxBank, TransportClock,
+    };
+
+    let tracks = project.tracks.len().max(1);
+    let mut clock = TransportClock::new(project.tempo_bpm, sample_rate);
+    let mut sequencer = SessionSequencer::new(tracks, sample_rate);
+    let mut track_fx = TrackFxBank::new(tracks, sample_rate);
+    let racks: Vec<Vec<crate::FxSlotSync>> = project
+        .tracks
+        .iter()
+        .map(|t| {
+            t.device_rack
+                .iter()
+                .map(|slot| crate::FxSlotSync {
+                    name: slot.plugin.name.clone(),
+                    bypassed: slot.bypassed,
+                    params: slot.params.clone(),
+                })
+                .collect()
+        })
+        .collect();
+    track_fx.sync(&racks);
+
+    let mut sampled = crate::SampledPiano::try_load(sample_rate);
+    let mut bass = crate::SampledBass::try_load(sample_rate);
+    let mut scratch = vec![0.0f32; tracks];
+    let mut peak = 0.0f32;
+    let mut sum_sq = 0.0f64;
+    let mut n = 0usize;
+
+    clock.playing = true;
+    for scene in 0..project.scenes.len().max(1) {
+        let launches = launches_for_scene(project, scene);
+        if launches.is_empty() {
+            continue;
+        }
+        let scene_beats = launches
+            .iter()
+            .map(|l| l.length_beats)
+            .fold(4.0f32, f32::max);
+        sequencer.stop_all(&mut sampled, &mut bass);
+        for launch in &launches {
+            sequencer.ensure_tracks(launch.track + 1, sample_rate);
+            sequencer.launch_track(
+                launch.track,
+                launch.notes.clone(),
+                launch.poly.clone(),
+                launch.length_beats,
+                launch.kind,
+                launch.gain,
+                launch.drum_program,
+                launch.sf_program,
+                ClipFeel {
+                    anchor_beat: Some(clock.beat_position),
+                    ..launch.feel.clone()
+                },
+            );
+        }
+        let scene_end = clock.beat_position + scene_beats as f64;
+        while clock.beat_position < scene_end {
+            clock.advance(1);
+            scratch.fill(0.0);
+            sequencer.process_tracks(clock.beat_position, &mut scratch, &mut sampled, &mut bass);
+            bass.mix_into(&mut scratch);
+            // FluidR3 / SF voices arrive on the stereo return, not the per-track scratch.
+            let sf_return = sampled.process_tracks(&mut scratch);
+            track_fx.process_tracks(&mut scratch);
+            let mut frame = 0.0f32;
+            for &s in &scratch {
+                frame += s;
+            }
+            frame += (sf_return.0 + sf_return.1) * 0.5;
+            peak = peak.max(frame.abs());
+            sum_sq += (frame as f64) * (frame as f64);
+            n += 1;
+        }
+    }
+    let rms = if n == 0 {
+        0.0
+    } else {
+        (sum_sq / n as f64).sqrt() as f32
+    };
+    (peak, rms)
+}
+
+/// Probe gain used for the first calibration pass.
 pub const CALIBRATION_GAIN: f32 = 0.50;
+
+/// Iteratively chase `target_peak_db`. SF velocity curves are nonlinear, so we
+/// keep the gain that actually landed closest to the target when measured.
+fn calibrate_instrument(
+    preset: &InstrumentPreset,
+    sample_rate: f32,
+    target_peak_db: f32,
+) -> InstrumentLevel {
+    let mut gain = CALIBRATION_GAIN;
+    let mut last = measure_instrument(preset, sample_rate, gain, target_peak_db);
+    let mut best_gain = gain;
+    let mut best_err = (last.peak_db - target_peak_db).abs();
+    if last.silent {
+        best_err = 90.0;
+    }
+
+    for _ in 0..8 {
+        if last.silent {
+            break;
+        }
+        let next = last.suggested_gain;
+        // Dampen steps — FluidR3 velocity is compressive at the top.
+        gain = (gain * 0.3 + next * 0.7).clamp(0.03, 1.35);
+        last = measure_instrument(preset, sample_rate, gain, target_peak_db);
+        if last.silent {
+            continue;
+        }
+        let err = (last.peak_db - target_peak_db).abs();
+        if err < best_err {
+            best_err = err;
+            best_gain = gain;
+        }
+        if err <= 0.85 {
+            best_gain = gain;
+            break;
+        }
+    }
+
+    let mut done = measure_instrument(preset, sample_rate, best_gain, target_peak_db);
+    done.suggested_gain = best_gain;
+    done.current_gain = preset.gain;
+    done
+}
 
 /// Measure every factory preset.
 ///
-/// When `calibrate` is true, probes at [`CALIBRATION_GAIN`] to compute new gains.
+/// When `calibrate` is true, iteratively finds a preset gain near `target_peak_db`.
 /// When false, probes at each preset's current gain (verification).
 pub fn measure_factory_bank(
     sample_rate: f32,
@@ -175,12 +307,16 @@ pub fn measure_factory_bank(
     let bank = InstrumentPreset::factory_bank();
     let mut out = Vec::with_capacity(bank.len());
     for preset in &bank {
-        let g = if calibrate {
-            CALIBRATION_GAIN
+        if calibrate {
+            out.push(calibrate_instrument(preset, sample_rate, target_peak_db));
         } else {
-            preset.gain
-        };
-        out.push(measure_instrument(preset, sample_rate, g, target_peak_db));
+            out.push(measure_instrument(
+                preset,
+                sample_rate,
+                preset.gain,
+                target_peak_db,
+            ));
+        }
     }
     out
 }
@@ -237,7 +373,9 @@ pub fn generate_gains_rs(levels: &[InstrumentLevel]) -> String {
     let mut out = String::new();
     out.push_str("//! Auto-generated instrument gains — do not edit by hand.\n");
     out.push_str("//! Regenerate: `./scripts/check-instrument-levels.sh --write`\n");
-    out.push_str("//! Target peak ≈ -12 dBFS at unity track/master (calibrated at gain 0.50).\n\n");
+    out.push_str(
+        "//! Target peak ≈ -12 dBFS at DEFAULT_TRACK_LEVEL / DEFAULT_MASTER_LEVEL (probe gain 0.50).\n\n",
+    );
     out.push_str("#![allow(clippy::unreadable_literal)]\n\n");
     out.push_str("/// Calibrated GM melodic program gains (index = sf_program).\n");
     out.push_str("pub const MELODIC_SF: [f32; 128] = [\n");

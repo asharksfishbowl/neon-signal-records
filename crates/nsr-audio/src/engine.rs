@@ -527,7 +527,7 @@ impl AudioEngine {
         if s.track_scratch.len() <= track {
             s.track_scratch.resize(track + 1, 0.0);
         }
-        let vel = (velocity * gain.max(0.4)).clamp(0.2, 1.0);
+        let vel = (velocity * gain).clamp(0.03, 1.0);
         if s.sampled_bass.is_ready() {
             s.sampled_bass.note_on(
                 track,
@@ -556,7 +556,7 @@ impl AudioEngine {
         }
         if s.sampled_piano.is_ready() {
             s.sampled_piano.set_drum_program(program);
-            let vel = (velocity * gain.max(0.35) * 1.2).clamp(0.2, 1.0);
+            let vel = (velocity * gain * 1.2).clamp(0.03, 1.0);
             s.sampled_piano.note_on_drum(track, note, vel);
             return;
         }
@@ -581,7 +581,7 @@ impl AudioEngine {
         }
         if s.sampled_piano.is_ready() {
             let prog = if program == 0 { 48 } else { program };
-            let vel = (velocity * gain.max(0.35) * 1.2).clamp(0.18, 1.0);
+            let vel = (velocity * gain * 1.2).clamp(0.03, 1.0);
             s.sampled_piano.note_on_melodic(track, prog, note, vel);
             return;
         }
@@ -606,7 +606,7 @@ impl AudioEngine {
         }
         // Prefer real bass samples over FluidR3 GM bass (32–35).
         if (32..=35).contains(&program) && s.sampled_bass.is_ready() {
-            let vel = (velocity * gain.max(0.4)).clamp(0.22, 1.0);
+            let vel = (velocity * gain).clamp(0.03, 1.0);
             s.sampled_bass.note_on(
                 track,
                 note,
@@ -616,9 +616,9 @@ impl AudioEngine {
             return;
         }
         if s.sampled_piano.is_ready() {
-            let mut vel = (velocity * gain.max(0.35) * 1.25).clamp(0.18, 1.0);
+            let mut vel = (velocity * gain * 1.25).clamp(0.03, 1.0);
             if (32..=39).contains(&program) {
-                vel = (vel * 1.12).clamp(0.25, 1.0);
+                vel = (vel * 1.12).clamp(0.03, 1.0);
             }
             s.sampled_piano.note_on_melodic(track, program, note, vel);
             return;
@@ -899,7 +899,7 @@ fn play_engine_note(
         s.track_scratch.resize(track + 1, 0.0);
     }
     if matches!(kind, InstrumentKind::ElectricBass) && s.sampled_bass.is_ready() {
-        let vel = (velocity * gain.max(0.4)).clamp(0.2, 1.0);
+        let vel = (velocity * gain).clamp(0.03, 1.0);
         s.sampled_bass.note_on(
             track,
             note,
@@ -909,7 +909,7 @@ fn play_engine_note(
         return;
     }
     if s.sampled_piano.is_ready() {
-        let vel = (velocity * gain.max(0.35) * 1.2).clamp(0.18, 1.0);
+        let vel = (velocity * gain * 1.2).clamp(0.03, 1.0);
         if matches!(kind, InstrumentKind::DrumKit) {
             s.sampled_piano.note_on_drum(track, note, vel);
             return;
@@ -991,7 +991,7 @@ where
                                 MidiFxEvent::NoteOn { note, velocity } => {
                                     // Release previous engine note handled by gate offs.
                                     if matches!(kind, InstrumentKind::ElectricBass) && sampled_bass.is_ready() {
-                                        let vel = (velocity * gain.max(0.4)).clamp(0.2, 1.0);
+                                        let vel = (velocity * gain).clamp(0.03, 1.0);
                                         sampled_bass.note_on(
                                             t,
                                             note,
@@ -999,7 +999,7 @@ where
                                             BassArticulation::from_sf_program(kind.default_sf_program()),
                                         );
                                     } else if sampled_piano.is_ready() && kind.uses_sf_melodic() {
-                                        let vel = (velocity * gain.max(0.35) * 1.2).clamp(0.18, 1.0);
+                                        let vel = (velocity * gain * 1.2).clamp(0.03, 1.0);
                                         let prog = if matches!(kind, InstrumentKind::GrandPiano) {
                                             0
                                         } else {
@@ -1007,7 +1007,7 @@ where
                                         };
                                         sampled_piano.note_on_melodic(t, prog, note, vel);
                                     } else if sampled_piano.is_ready() && matches!(kind, InstrumentKind::DrumKit) {
-                                        let vel = (velocity * gain.max(0.35) * 1.2).clamp(0.18, 1.0);
+                                        let vel = (velocity * gain * 1.2).clamp(0.03, 1.0);
                                         sampled_piano.note_on_drum(t, note, vel);
                                     } else {
                                         live.note_on(t, note, velocity, kind, gain);

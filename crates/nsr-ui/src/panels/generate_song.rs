@@ -561,7 +561,7 @@ pub fn ensure_play_along_track(project: &mut Project) -> usize {
         track.muted = false;
         track.solo = false;
         // Sit under the mix so live playing doesn't shove the master into the red.
-        track.volume = 0.48;
+        track.volume = nsr_core::DEFAULT_TRACK_LEVEL;
         track.controls.pan = 0.0;
         track.name = NAME.into();
     }
@@ -874,46 +874,18 @@ pub fn pick_ensemble_size(rng: &mut Rng, genre: Genre) -> usize {
     (lo + offset.min(span)).clamp(4, 20)
 }
 
-/// Set track + master levels so stacked generates don't clip or wash out.
+/// Put every track/master fader on the shared default.
 ///
-/// Harmony/pads get the deepest cut and a darker tone — they are the usual
-/// mud source when every voice sits loud and centered.
+/// Relative loudness lives in **instrument preset gains** (see `instrument_gains`
+/// + `nsr-check-levels`), not in √N fader cuts — so Levels feel like real mix moves.
 pub fn balance_ensemble_levels(project: &mut Project, roles: &[(usize, TrackRole)]) {
-    let n = roles.len().max(1) as f32;
-    // Uncorrelated voices grow ~√N; pull faders sooner so mid-size bands stay clean.
-    let headroom = (1.75 / n.sqrt()).clamp(0.26, 0.82);
-    let master = match roles.len() {
-        0..=5 => 0.52,
-        6..=8 => 0.44,
-        9..=12 => 0.38,
-        _ => 0.32,
-    };
-    project.master_volume = master;
+    project.master_volume = nsr_core::DEFAULT_MASTER_LEVEL;
 
     let mut seen = [0usize; 4];
     for &(t, role) in roles {
         let dup = seen[role as usize];
         seen[role as usize] += 1;
-        let base = match role {
-            TrackRole::Drums => 0.56,
-            TrackRole::Bass => 0.50,
-            TrackRole::Harmony => {
-                // Pads/chords dominate the midrange — keep them well under the lead.
-                if dup == 0 {
-                    0.26
-                } else {
-                    0.16
-                }
-            }
-            TrackRole::Melody => {
-                if dup == 0 {
-                    0.44
-                } else {
-                    0.28
-                }
-            }
-        };
-        // Stereo spread: keep kick/bass centered, fan pads L/R, lead slightly opposite.
+        // Stereo spread only — keep kick/bass centered, fan pads/leads L/R.
         let pan = match role {
             TrackRole::Drums | TrackRole::Bass => 0.0,
             TrackRole::Harmony => {
@@ -926,24 +898,23 @@ pub fn balance_ensemble_levels(project: &mut Project, roles: &[(usize, TrackRole
             }
         };
         if let Some(track) = project.tracks.get_mut(t) {
-            track.volume = (base * headroom).clamp(0.08, 0.58);
+            track.volume = nsr_core::DEFAULT_TRACK_LEVEL;
             track.controls.pan = pan.clamp(-0.55, 0.55);
             track.controls.tone_gain = 1.0;
             match role {
                 TrackRole::Harmony => {
-                    // Darker pads leave headroom for leads and reduce mid mud.
-                    track.controls.brightness = 0.32;
-                    track.controls.cutoff = 0.38;
+                    track.controls.brightness = 0.40;
+                    track.controls.cutoff = 0.45;
                     track.controls.resonance = 0.08;
                 }
                 TrackRole::Bass => {
-                    track.controls.brightness = 0.36;
-                    track.controls.cutoff = 0.42;
+                    track.controls.brightness = 0.40;
+                    track.controls.cutoff = 0.45;
                     track.controls.resonance = 0.05;
                 }
                 TrackRole::Melody if dup > 0 => {
-                    track.controls.brightness = 0.48;
-                    track.controls.cutoff = 0.50;
+                    track.controls.brightness = 0.52;
+                    track.controls.cutoff = 0.52;
                 }
                 TrackRole::Melody => {
                     track.controls.brightness = 0.58;
@@ -1089,13 +1060,36 @@ fn resize_ensemble(
             .instrument
             .and_then(|id| project.instrument(id))
             .map(|i| i.kind);
+        // Blank sessions park Standard Kit on track 3; role_plan may map that
+        // slot to Melody/Harmony — never leave a kit on a non-drums role, and
+        // never leave a kit on orchestral drums (timpani only).
+        let stray_kit = current_kind == Some(InstrumentKind::DrumKit)
+            && (role != TrackRole::Drums || orchestral);
         let wrong_drums = role == TrackRole::Drums
             && (orchestral || current_kind != Some(InstrumentKind::DrumKit));
-        if reinstrument || wrong_drums || current_kind.is_none() {
+        if reinstrument || wrong_drums || stray_kit || current_kind.is_none() {
             if let Some(inst) = instrument_for(project, genre, role, style, dup, rng, &used) {
                 let _ = project.assign_instrument(t, inst);
                 if role != TrackRole::Drums {
                     used.push(inst);
+                }
+            }
+        }
+        // Concert styles must never keep a GM drum kit on the drums role.
+        if orchestral && role == TrackRole::Drums {
+            let still_kit = project.tracks[t]
+                .instrument
+                .and_then(|id| project.instrument(id))
+                .is_some_and(|i| i.kind == InstrumentKind::DrumKit);
+            if still_kit {
+                if let Some(inst) = pick_named(
+                    project,
+                    &["Timpani Orch", "Timpani", "Timpani Orch Live"],
+                    rng,
+                    Some(InstrumentKind::PercussionTuned),
+                    &[],
+                ) {
+                    let _ = project.assign_instrument(t, inst);
                 }
             }
         }
@@ -1506,7 +1500,7 @@ mod tests {
             "only Play Along armed"
         );
         assert!(
-            (0.40..=0.55).contains(&project.tracks[play].volume),
+            (project.tracks[play].volume - nsr_core::DEFAULT_TRACK_LEVEL).abs() < 0.001,
             "play along volume {}",
             project.tracks[play].volume
         );
@@ -1519,52 +1513,27 @@ mod tests {
         assert!(band.len() >= 4, "ensemble too small");
         for t in &band {
             assert!(
-                t.volume <= 0.58,
-                "{} volume {} too hot",
+                (t.volume - nsr_core::DEFAULT_TRACK_LEVEL).abs() < 0.001,
+                "{} volume {} should be default",
                 t.name,
                 t.volume
             );
         }
-        // Pads should sit under leads so the midrange stays clear.
-        let harm_max = band
-            .iter()
-            .filter(|t| {
-                t.name.contains("Chord")
-                    || t.name.contains("Pad")
-                    || t.name.contains("Keys")
-                    || t.name.contains("String")
-            })
-            .map(|t| t.volume)
-            .fold(0.0f32, f32::max);
-        let lead_max = band
-            .iter()
-            .filter(|t| {
-                t.name.contains("Lead")
-                    || t.name.contains("Melody")
-                    || t.name.contains("Hook")
-                    || t.name.contains("Counter")
-                    || t.name.contains("Theme")
-            })
-            .map(|t| t.volume)
-            .fold(0.0f32, f32::max);
-        if harm_max > 0.0 && lead_max > 0.0 {
+        // Faders stay on the shared default — instrument gains carry balance.
+        for t in &band {
             assert!(
-                harm_max < lead_max,
-                "harmony {harm_max} should be under lead {lead_max}"
-            );
-        }
-        // Larger bands must pull faders down — √N headroom must actually engage.
-        if band.len() >= 8 {
-            let max_vol = band.iter().map(|t| t.volume).fold(0.0f32, f32::max);
-            assert!(
-                max_vol < 0.52,
-                "8+ track max volume {max_vol} should leave headroom"
+                (t.volume - nsr_core::DEFAULT_TRACK_LEVEL).abs() < 0.001,
+                "track {} volume {} should be default {}",
+                t.name,
+                t.volume,
+                nsr_core::DEFAULT_TRACK_LEVEL
             );
         }
         assert!(
-            project.master_volume <= 0.52,
-            "master {} too hot",
-            project.master_volume
+            (project.master_volume - nsr_core::DEFAULT_MASTER_LEVEL).abs() < 0.001,
+            "master {} should be default {}",
+            project.master_volume,
+            nsr_core::DEFAULT_MASTER_LEVEL
         );
     }
 
@@ -1636,21 +1605,8 @@ mod tests {
     }
 
     #[test]
-    fn balance_headroom_shrinks_with_ensemble_size() {
-        let roles_small: Vec<_> = (0..4)
-            .map(|i| {
-                (
-                    i,
-                    [
-                        TrackRole::Drums,
-                        TrackRole::Bass,
-                        TrackRole::Harmony,
-                        TrackRole::Melody,
-                    ][i],
-                )
-            })
-            .collect();
-        let roles_big: Vec<_> = (0..12)
+    fn balance_keeps_all_faders_on_default() {
+        let roles: Vec<_> = (0..12)
             .map(|i| {
                 (
                     i,
@@ -1664,27 +1620,27 @@ mod tests {
             })
             .collect();
 
-        let mut small = Project::blank();
-        while small.tracks.len() < 4 {
-            small.add_midi_track(format!("T{}", small.tracks.len()));
+        let mut project = Project::blank();
+        while project.tracks.len() < 12 {
+            project.add_midi_track(format!("T{}", project.tracks.len()));
         }
-        balance_ensemble_levels(&mut small, &roles_small);
-        let small_avg: f32 =
-            small.tracks.iter().map(|t| t.volume).sum::<f32>() / small.tracks.len() as f32;
+        balance_ensemble_levels(&mut project, &roles);
 
-        let mut big = Project::blank();
-        while big.tracks.len() < 12 {
-            big.add_midi_track(format!("T{}", big.tracks.len()));
+        for t in &project.tracks {
+            assert!(
+                (t.volume - nsr_core::DEFAULT_TRACK_LEVEL).abs() < 0.001,
+                "{} volume {}",
+                t.name,
+                t.volume
+            );
         }
-        balance_ensemble_levels(&mut big, &roles_big);
-        let big_avg: f32 =
-            big.tracks.iter().map(|t| t.volume).sum::<f32>() / big.tracks.len() as f32;
-
+        assert!((project.master_volume - nsr_core::DEFAULT_MASTER_LEVEL).abs() < 0.001);
+        // Stereo spread still fans pads/leads off-center.
+        let pans: Vec<_> = project.tracks.iter().map(|t| t.controls.pan).collect();
         assert!(
-            big_avg < small_avg * 0.85,
-            "12-track avg {big_avg} should be quieter than 4-track avg {small_avg}"
+            pans.iter().any(|p| p.abs() > 0.1),
+            "expected some stereo spread, got {pans:?}"
         );
-        assert!(big.master_volume < small.master_volume);
     }
 
     #[test]

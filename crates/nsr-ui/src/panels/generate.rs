@@ -688,7 +688,7 @@ pub fn draw_generate_view(
     ui.add_space(8.0);
     ui.label(
         RichText::new(
-            "Tip: Random band / song size the ensemble to the style and balance levels — or Generate one track.",
+            "Tip: Random band / song sizes the ensemble to the style; instrument gains keep faders at default — or Generate one track.",
         )
         .small()
         .weak(),

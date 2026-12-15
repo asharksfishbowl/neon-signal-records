@@ -27,6 +27,8 @@ fn main() -> ExitCode {
         .and_then(|w| w[1].parse().ok())
         .unwrap_or(-12.0f32);
     let sample_rate = 22_050.0f32;
+    // Default: calibrate from a fixed probe gain. `--verify --write` refines
+    // from each preset's *current* gain (handles soft-knee nonlinearity).
     let calibrate = !verify;
 
     println!(

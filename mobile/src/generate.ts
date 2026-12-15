@@ -1555,24 +1555,21 @@ export function pickEnsembleSize(seed: number, genre: Genre): number {
   return Math.min(20, Math.max(4, lo + Math.min(offset, span)));
 }
 
+/** Shared defaults — relative loudness lives in instrument/SF voice gains, not faders. */
+const DEFAULT_TRACK_LEVEL = 1;
+const DEFAULT_MASTER_LEVEL = 0.85;
+
 function balanceEnsembleLevels(
   project: Project,
   ensemble: { track: Track; role: TrackRole; index: number }[],
 ) {
-  const n = Math.max(1, ensemble.length);
-  // Match desktop: quieter pads, √N headroom, and stereo spread to cut mud.
-  const headroom = Math.min(0.82, Math.max(0.26, 1.75 / Math.sqrt(n)));
-  project.masterVolume = n <= 5 ? 0.52 : n <= 8 ? 0.44 : n <= 12 ? 0.38 : 0.32;
+  project.masterVolume = DEFAULT_MASTER_LEVEL;
   const seen: Record<TrackRole, number> = { drums: 0, bass: 0, harmony: 0, melody: 0 };
   for (const { track, role } of ensemble) {
     const dup = seen[role];
     seen[role] += 1;
-    let base = 0.5;
-    if (role === "drums") base = 0.56;
-    else if (role === "bass") base = 0.5;
-    else if (role === "harmony") base = dup === 0 ? 0.26 : 0.16;
-    else base = dup === 0 ? 0.44 : 0.28;
-    track.volume = Math.min(0.58, Math.max(0.08, base * headroom));
+    track.volume = DEFAULT_TRACK_LEVEL;
+    track.fxGain = 1;
     if (role === "drums" || role === "bass") {
       track.pan = 0;
     } else if (role === "harmony") {
@@ -1583,10 +1580,6 @@ function balanceEnsembleLevels(
       track.pan = side * (0.18 + 0.1 * Math.min(2, dup));
     }
     track.pan = Math.max(-0.55, Math.min(0.55, track.pan));
-    // Soften stacked pads/leads — mobile has no brightness dials, so cut fxGain.
-    if (role === "harmony") track.fxGain = dup === 0 ? 0.72 : 0.55;
-    else if (role === "melody" && dup > 0) track.fxGain = 0.78;
-    else track.fxGain = 1;
   }
 }
 
@@ -1689,7 +1682,8 @@ export function ensurePlayAlongTrack(project: Project) {
   track.muted = false;
   track.solo = false;
   // Sit under the mix so live playing doesn't shove the master into the red.
-  track.volume = 0.48;
+  track.volume = DEFAULT_TRACK_LEVEL;
+  track.fxGain = 1;
   track.pan = 0;
   track.fxGain = 1;
   for (const t of project.tracks) {

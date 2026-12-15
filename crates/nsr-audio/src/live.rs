@@ -70,7 +70,7 @@ impl LiveTrackVoice {
 
     pub fn configure(&mut self, kind: InstrumentKind, gain: f32) {
         self.kind = kind;
-        self.gain = gain.clamp(0.0, 1.0);
+        self.gain = gain.clamp(0.0, 1.5);
     }
 
     fn silence_others(&mut self, keep_piano: bool, keep_section: bool, keep_bass: bool) {
@@ -89,10 +89,9 @@ impl LiveTrackVoice {
     }
 
     pub fn note_on(&mut self, note: u8, velocity: f32) {
-        let vel = (velocity * self.gain.clamp(0.2, 1.0)).clamp(0.12, 0.95);
-        // Piano: don't over-boost — keeps the tone warm instead of brittle.
-        let piano_vel = (velocity * self.gain.max(0.35)).clamp(0.12, 0.9);
-        let bass_vel = (velocity * self.gain.max(0.4)).clamp(0.2, 0.95);
+        let vel = (velocity * self.gain.clamp(0.03, 1.5)).clamp(0.05, 0.95);
+        let piano_vel = (velocity * self.gain.clamp(0.03, 1.5)).clamp(0.05, 0.95);
+        let bass_vel = (velocity * self.gain.clamp(0.03, 1.5)).clamp(0.05, 0.95);
         self.held_note = Some(note);
         match self.kind {
             InstrumentKind::SineSynth => {

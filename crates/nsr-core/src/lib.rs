@@ -29,3 +29,10 @@ pub const BRAND_PURPLE: [u8; 3] = [0xb9, 0x67, 0xff];
 
 /// Default project tempo in BPM.
 pub const DEFAULT_TEMPO_BPM: f32 = 120.0;
+
+/// Shared track fader default. Instrument *preset* gains carry relative loudness
+/// so moving a fader from this position is an intentional mix move.
+pub const DEFAULT_TRACK_LEVEL: f32 = 1.0;
+
+/// Shared master fader default (unity-ish with headroom for stacks + soft-knee).
+pub const DEFAULT_MASTER_LEVEL: f32 = 0.85;

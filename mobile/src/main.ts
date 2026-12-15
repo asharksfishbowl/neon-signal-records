@@ -685,7 +685,7 @@ function renderGenerate(): string {
       <button type="button" class="btn btn-ghost" data-act="gen-undo" ${generateUndo ? "" : "disabled"}>Undo generate</button>
       <label class="check"><input type="checkbox" data-act="gen-surprise" ${gen.songSurprise ? "checked" : ""} /> Surprise (random style &amp; key)</label>
     </div>
-    <p class="kicker">Tip: Random band / song size the ensemble to the style and balance levels — or Generate one track. Undo restores the previous project.</p>
+    <p class="kicker">Tip: Random band / song sizes the ensemble to the style; faders stay at default — or Generate one track. Undo restores the previous project.</p>
   </section>`;
 }
 

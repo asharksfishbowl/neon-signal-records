@@ -180,7 +180,7 @@ impl TrackClipPlayer {
         self.poly = poly;
         self.length_beats = length_beats.max(0.25);
         self.kind = kind;
-        self.gain = gain.clamp(0.0, 1.0);
+        self.gain = gain.clamp(0.0, 1.5);
         self.drum_program = drum_program;
         self.sf_program = sf_program;
         self.active = !self.notes.is_empty();
@@ -246,7 +246,8 @@ impl TrackClipPlayer {
         if hits.is_empty() || !bass.is_ready() {
             return;
         }
-        let vel = (self.gain.max(0.4) * 1.05 * self.step_vel).clamp(0.08, 1.0);
+        // Preset gain must scale velocity linearly (no floor) so calibration works.
+        let vel = (self.gain * 1.05 * self.step_vel).clamp(0.04, 1.0);
         let art = BassArticulation::from_sf_program(self.sf_program);
         for &note in hits {
             bass.note_on(track, note, vel, art);
@@ -259,8 +260,8 @@ impl TrackClipPlayer {
         if hits.is_empty() || !sampled.is_ready() {
             return;
         }
-        // Shared velocity curve — preset gain nudges, fader (CC7) owns loudness.
-        let mut vel = (self.gain.max(0.35) * 1.15 * self.step_vel).clamp(0.06, 1.0);
+        // Preset gain is the instrument base; track fader is applied in the mixer.
+        let mut vel = (self.gain * 1.15 * self.step_vel).clamp(0.03, 1.0);
         match self.kind {
             InstrumentKind::DrumKit => {
                 sampled.set_drum_program(self.drum_program);
@@ -276,7 +277,7 @@ impl TrackClipPlayer {
                     return;
                 }
                 if (36..=39).contains(&prog) {
-                    vel = (vel * 1.12).clamp(0.28, 1.0);
+                    vel = (vel * 1.12).clamp(0.05, 1.0);
                 }
                 for &note in hits {
                     sampled.note_on_melodic(track, prog, note, vel);
@@ -289,7 +290,7 @@ impl TrackClipPlayer {
 
     fn trigger_step(&mut self, note: u8) {
         let base_gain = self.gain;
-        self.gain = (base_gain * self.step_vel).clamp(0.0, 1.0);
+        self.gain = (base_gain * self.step_vel).clamp(0.0, 1.5);
         self.trigger_step_inner(note);
         self.gain = base_gain;
     }
@@ -335,7 +336,7 @@ impl TrackClipPlayer {
                 if note == 0 {
                     self.voice_bass.all_notes_off();
                 } else {
-                    self.voice_bass.note_on(note, self.gain.max(0.4));
+                    self.voice_bass.note_on(note, self.gain);
                 }
             }
             k if is_section(k) => {
