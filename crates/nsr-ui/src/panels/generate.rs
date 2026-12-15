@@ -18,30 +18,8 @@ pub enum GenerateMode {
     Random,
 }
 
-/// What this track should play in the arrangement.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum TrackRole {
-    #[default]
-    Melody,
-    Harmony,
-    Bass,
-    Drums,
-}
-
-impl TrackRole {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Melody => "Melody",
-            Self::Harmony => "Harmony",
-            Self::Bass => "Bass",
-            Self::Drums => "Drums",
-        }
-    }
-
-    fn all() -> [Self; 4] {
-        [Self::Melody, Self::Harmony, Self::Bass, Self::Drums]
-    }
-}
+/// What this track should play in the arrangement (shared with WASM / mobile).
+pub use nsr_generate::TrackRole;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GeneratePreset {

@@ -11,6 +11,7 @@ nsr-audio = { workspace = true }
 nsr-midi = { workspace = true }
 nsr-plugins = { workspace = true }
 nsr-collab = { workspace = true }
+nsr-generate = { workspace = true }
 eframe = { workspace = true }
 egui = { workspace = true }
 log = { workspace = true }

@@ -1,0 +1,39 @@
+[package]
+name = "nsr-generate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared Neon Signal Generate engine (styles, grooves, theory, song) — desktop + mobile WASM"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+nsr-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[features]
+default = []
+# wasm-bindgen API for the mobile DAW (exact same logic as Mac).
+wasm = ["dep:wasm-bindgen", "dep:js-sys", "dep:console_error_panic_hook", "dep:getrandom"]
+
+[dependencies.wasm-bindgen]
+version = "0.2"
+optional = true
+
+[dependencies.js-sys]
+version = "0.3"
+optional = true
+
+[dependencies.console_error_panic_hook]
+version = "0.1"
+optional = true
+
+[dependencies.getrandom]
+version = "0.2"
+features = ["js"]
+optional = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }

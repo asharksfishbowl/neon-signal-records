@@ -5,7 +5,7 @@ Standalone **Android / iOS** session DAW (Capacitor + Web Audio). Mobile-friendl
 - **Session** — scene × track clip grid with launch
 - **Arrangement** — timeline of scene regions
 - **Clip editor** — steps, instrument, swing, follow actions
-- **Generate** — desktop grooves + Roman-numeral banks, motif melodies, voice-led harmony, bass idioms, FluidSynth-timed FluidR3
+- **Generate** — **Random Song uses the exact Mac engine** (`nsr-generate` Rust → WASM). Track/band still use the TS voicing path; FluidR3 playback matches desktop gains
 - **Piano guide** — play/record into selected clip
 - **Virtual Push** — 8×8 pad grid
 - **Device rack** — gain / delay / reverb / pan / arm
@@ -22,6 +22,16 @@ cd mobile
 npm install
 npm run dev
 ```
+
+### Rebuild Mac Generate WASM
+
+After changing `crates/nsr-generate` (styles / theory / song):
+
+```bash
+./scripts/build-generate-wasm.sh
+```
+
+This writes `mobile/src/wasm/nsr-generate/` (committed so mobile builds without a Rust toolchain).
 
 ## Package
 

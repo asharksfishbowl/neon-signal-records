@@ -260,10 +260,10 @@ function snapshotProject(): Project {
   return JSON.parse(exportProjectJson(project)) as Project;
 }
 
-function runGenerateSafe(kind: string, fn: () => void) {
+async function runGenerateSafe(kind: string, fn: () => void | Promise<void>) {
   const before = snapshotProject();
   try {
-    fn();
+    await fn();
     generateUndo = before;
     return true;
   } catch (e) {
@@ -1516,23 +1516,26 @@ function bind() {
   root.querySelector<HTMLElement>('[data-act="gen-track"]')?.addEventListener("click", async () => {
     await tap();
     if (gen.mode === "random") gen.seed = freshSeed();
-    if (
-      runGenerateSafe("track", () => applyGenerateTrack(project, gen))
-    ) {
+    if (await runGenerateSafe("track", () => applyGenerateTrack(project, gen))) {
       await afterGenerate(`Generated ${gen.role} on ${project.tracks[gen.targetTrack]?.name ?? "track"}`);
     }
   });
   root.querySelector<HTMLElement>('[data-act="gen-band"]')?.addEventListener("click", async () => {
     await tap();
     gen.seed = freshSeed();
-    if (runGenerateSafe("band", () => applyGenerateBand(project, gen))) {
+    if (await runGenerateSafe("band", () => applyGenerateBand(project, gen))) {
       await afterGenerate("Random band generated", true);
     }
   });
   root.querySelector<HTMLElement>('[data-act="gen-song"]')?.addEventListener("click", async () => {
     await tap();
     gen.seed = freshSeed();
-    if (runGenerateSafe("song", () => applyGenerateSong(project, gen))) {
+    showToast("Generating song (Mac engine)…");
+    if (
+      await runGenerateSafe("song", async () => {
+        await applyGenerateSong(project, gen);
+      })
+    ) {
       await afterGenerate("Random song generated", true);
     }
   });

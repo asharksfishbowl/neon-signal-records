@@ -851,6 +851,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "console_error_panic_hook"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a06aeb73f470f66dcdbf7223caeebb85984942f22f1adb2a088cf9668146bbbc"
+dependencies = [
+ "cfg-if",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "core-foundation"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1493,8 +1503,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0"
 dependencies = [
  "cfg-if",
+ "js-sys",
  "libc",
  "wasi",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -2275,7 +2287,7 @@ dependencies = [
 
 [[package]]
 name = "nsr-app"
-version = "0.3.24"
+version = "0.3.28"
 dependencies = [
  "eframe",
  "env_logger",
@@ -2288,7 +2300,7 @@ dependencies = [
 
 [[package]]
 name = "nsr-audio"
-version = "0.3.24"
+version = "0.3.28"
 dependencies = [
  "cpal",
  "log",
@@ -2301,7 +2313,7 @@ dependencies = [
 
 [[package]]
 name = "nsr-collab"
-version = "0.3.24"
+version = "0.3.28"
 dependencies = [
  "log",
  "nsr-core",
@@ -2313,7 +2325,7 @@ dependencies = [
 
 [[package]]
 name = "nsr-core"
-version = "0.3.24"
+version = "0.3.28"
 dependencies = [
  "serde",
  "serde_json",
@@ -2322,8 +2334,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nsr-generate"
+version = "0.3.28"
+dependencies = [
+ "console_error_panic_hook",
+ "getrandom 0.2.17",
+ "js-sys",
+ "nsr-core",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "nsr-midi"
-version = "0.3.24"
+version = "0.3.28"
 dependencies = [
  "log",
  "midir",
@@ -2334,7 +2359,7 @@ dependencies = [
 
 [[package]]
 name = "nsr-plugins"
-version = "0.3.24"
+version = "0.3.28"
 dependencies = [
  "nsr-core",
  "serde",
@@ -2344,7 +2369,7 @@ dependencies = [
 
 [[package]]
 name = "nsr-ui"
-version = "0.3.24"
+version = "0.3.28"
 dependencies = [
  "eframe",
  "egui",
@@ -2353,6 +2378,7 @@ dependencies = [
  "nsr-audio",
  "nsr-collab",
  "nsr-core",
+ "nsr-generate",
  "nsr-midi",
  "nsr-plugins",
  "parking_lot",
@@ -3819,6 +3845,7 @@ checksum = "f8c5f0a0af699448548ad1a2fbf920fb4bee257eae39953ba95cb84891a0446a"
 dependencies = [
  "getrandom 0.2.17",
  "serde",
+ "wasm-bindgen",
 ]
 
 [[package]]

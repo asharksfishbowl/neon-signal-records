@@ -3,6 +3,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   root: ".",
   publicDir: "public",
+  assetsInclude: ["**/*.wasm"],
   build: {
     outDir: "dist",
     emptyOutDir: true,
@@ -11,5 +12,8 @@ export default defineConfig({
   server: {
     host: "127.0.0.1",
     port: 5179,
+  },
+  optimizeDeps: {
+    exclude: ["nsr-generate"],
   },
 });

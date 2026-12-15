@@ -23,6 +23,7 @@ import {
   type MelodyShape,
 } from "./generateVoicing";
 import { drumLevelForEnergy, renderDrums } from "./generateGrooves";
+import { generateSongFromMac } from "./macGenerate";
 
 export type ScaleKind =
   | "naturalMinor"
@@ -1813,93 +1814,63 @@ export function applyGenerateBand(project: Project, state: GenerateState) {
   project.name = `Band · ${ensemble.length} tracks + Play Along · ${timed.chordCount}×${barsPer}b · ${style.label} · ${NOTE_NAMES[timed.root]}`;
 }
 
-export function applyGenerateSong(project: Project, state: GenerateState) {
-  let s = { ...state };
-  if (s.songSurprise) {
-    s.styleId = pickStyleAcrossRegions(s.seed);
-    s.root = Math.floor(rng(s.seed ^ 3)() * 12);
-    applyStyleDefaults(s);
-    s.seed = freshSeed();
+/** Scale id → Mac `ScaleKind` string for the shared WASM engine. */
+function scaleForMac(scale: ScaleKind): string {
+  switch (scale) {
+    case "major":
+      return "major";
+    case "dorian":
+      return "dorian";
+    case "mixolydian":
+      return "mixolydian";
+    case "phrygian":
+      return "phrygian";
+    case "lydian":
+      return "lydian";
+    case "harmonicMinor":
+      return "harmonicMinor";
+    default:
+      return "minor";
   }
-  const style = styleById(s.styleId);
-  const genre = styleGenre(style);
-  project.tempoBpm = Math.round(style.bpm);
+}
 
-  const minor = isMinorScale(s.scale);
-  const theoryRng = new Rng(s.seed ^ 0x5eed);
-  const [verse, chorus, bridge] = pickSongProgressions(genre, minor, theoryRng);
-
-  // Desktop-style: one scene per section, full multi-bar clip (not one scene per chord).
-  const sectionDefs: { name: string; bank: TheoryChord[]; count: number; shape: MelodyShape; energy: number }[] = [
-    { name: "Intro", bank: verse, count: theoryRng.pick([2, 2, 4, 4]), shape: "verse", energy: 1 },
-    { name: "Verse", bank: verse, count: theoryRng.pick([4, 4, 8, 8]), shape: "verse", energy: 2 },
-    { name: "Chorus", bank: chorus, count: theoryRng.pick([4, 8, 8]), shape: "chorus", energy: 3 },
-    { name: "Verse 2", bank: verse, count: theoryRng.pick([4, 8]), shape: "verse", energy: 2 },
-    { name: "Chorus 2", bank: chorus, count: theoryRng.pick([4, 8, 8]), shape: "chorus", energy: 3 },
-    { name: "Bridge", bank: bridge, count: theoryRng.pick([2, 4, 4, 8]), shape: "bridge", energy: 2 },
-    { name: "Outro", bank: verse, count: theoryRng.pick([2, 2, 4, 8]), shape: "verse", energy: 1 },
-  ];
-
-  const sections: { name: string; prog: TheoryChord[]; shape: MelodyShape; energy: number }[] = [];
-  sectionDefs.forEach((sec) => {
-    const loop = [...sec.bank];
-    while (loop.length < sec.count) loop.push(...sec.bank);
-    const prog = loop.slice(0, sec.count);
-    const label = `${sec.name} · ${prog.map((c) => theoryChordName(s.root, c)).slice(0, 4).join(" ")}`;
-    sections.push({ name: label, prog, shape: sec.shape, energy: sec.energy });
+/**
+ * Random Song — exact Mac logic via `nsr-generate` WASM (not the TS reimplementation).
+ * Mutates `project` in place; updates style/key on `state` when surprise is on.
+ */
+export async function applyGenerateSong(project: Project, state: GenerateState): Promise<string> {
+  const style = styleById(state.styleId);
+  const result = await generateSongFromMac({
+    seed: state.seed,
+    styleLabel: style.label,
+    root: state.root,
+    scale: scaleForMac(state.scale),
+    surprise: state.songSurprise,
   });
 
-  ensureScenes(
-    project,
-    sections.length,
-    sections.map((sec) => sec.name),
-  );
-  project.scenes = project.scenes.slice(0, sections.length);
-  for (const track of project.tracks) {
-    track.clips = track.clips.slice(0, sections.length);
-  }
+  project.name = result.project.name;
+  project.tempoBpm = result.project.tempoBpm;
+  project.masterVolume = result.project.masterVolume;
+  project.launchQuantize = result.project.launchQuantize;
+  project.arrangementPlay = result.project.arrangementPlay;
+  project.scenes = result.project.scenes;
+  project.tracks = result.project.tracks;
+  project.arrangement = result.project.arrangement;
 
-  const ensemble = ensureEnsemble(
-    project,
-    pickEnsembleSize(s.seed ^ 0x50e9, genre),
-    genre,
-    style.label,
-    s.seed ^ 0x22,
-  );
-  balanceEnsembleLevels(project, ensemble);
-  for (const { track, role, index: ti } of ensemble) {
-    const scenes = sections.map((sec, i) => {
-      const energy = role === "drums" && sec.energy <= 1 ? 1 : sec.energy;
-      return fillRoleFromTheory(
-        { ...s, role },
-        role,
-        sec.prog,
-        sec.name.split(" · ")[0] ?? sec.name,
-        i,
-        sec.shape,
-        energy,
-        (s.seed ^ (ti + 3) * 0x85ebca6b ^ i * 9176) >>> 0,
-      );
-    });
-    writeTrackScenes(track, scenes);
-  }
+  state.seed = result.seed;
+  state.root = result.root;
+  const matched = STYLES.find((s) => s.label === result.styleLabel);
+  if (matched) state.styleId = matched.id;
+  const scaleKey = result.scale.toLowerCase();
+  if (scaleKey.includes("harmonic")) state.scale = "harmonicMinor";
+  else if (scaleKey.includes("dorian")) state.scale = "dorian";
+  else if (scaleKey.includes("mixo")) state.scale = "mixolydian";
+  else if (scaleKey.includes("phryg")) state.scale = "phrygian";
+  else if (scaleKey.includes("lydian")) state.scale = "lydian";
+  else if (scaleKey.includes("major")) state.scale = "major";
+  else state.scale = "naturalMinor";
 
-  // Arrangement: each section lasts its bar count
-  project.arrangement = [];
-  let bar = 0;
-  sections.forEach((sec, i) => {
-    const lengthBars = sec.prog.length;
-    project.arrangement.push({
-      id: `arr-${i}-${Date.now()}`,
-      sceneIndex: i,
-      startBar: bar,
-      lengthBars,
-    });
-    bar += lengthBars;
-  });
-  project.arrangementPlay = true;
-  ensurePlayAlongTrack(project);
-  project.name = `Song · ${ensemble.length} tracks + Play Along · ${style.label} · ${NOTE_NAMES[s.root]}`;
+  return result.message;
 }
 
 /** Legacy helpers kept for older call sites. */
