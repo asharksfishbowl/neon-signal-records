@@ -736,7 +736,7 @@ function renderLearn(kind: "theory" | "tutorial"): string {
   const title = kind === "theory" ? "Music theory" : "How it works";
   const intro =
     kind === "theory"
-      ? "Pitch → intervals → scales → chords → Roman numerals → rhythm → form → band roles. Examples use FluidR3 piano when you tap Hear."
+      ? "Pitch → intervals → scales → chords → Roman numerals → rhythm → form → catchy songs → song craft → film scoring → Hans Zimmer → band roles. Examples use FluidR3 piano when you tap Hear."
       : "Walk through Session, Arrangement, Generate, Play, Mix, and Files — the same workflow as the Mac app, phone-first.";
 
   return `<section class="panel learn-panel">
@@ -758,9 +758,12 @@ function renderLearn(kind: "theory" | "tutorial"): string {
       ${topic.blocks
         .map((b) => {
           const hearBtn =
-            b.hear && b.hear.length
+            (b.hear && b.hear.length
               ? `<button type="button" class="btn btn-ghost learn-hear" data-act="theory-hear" data-notes="${b.hear.join(",")}">${escapeAttr(b.hearLabel ?? "Hear")}</button>`
-              : "";
+              : "") +
+            (b.hearSeq && b.hearSeq.length
+              ? `<button type="button" class="btn btn-ghost learn-hear" data-act="theory-hear-seq" data-seq="${b.hearSeq.map((c) => c.join(",")).join("|")}" data-ms="${b.hearSeqMs ?? 900}">${escapeAttr(b.hearSeqLabel ?? "Hear progression")}</button>`
+              : "");
           return `<article class="learn-block">
             <div class="learn-block-top">
               <h4>${escapeAttr(b.title)}</h4>
@@ -1186,6 +1189,67 @@ function bind() {
           statusEl.textContent = statusMsg;
           statusEl.classList.add("error");
         }
+      }
+    });
+  });
+
+  root.querySelectorAll<HTMLElement>('[data-act="theory-hear-seq"]').forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      const steps = (el.getAttribute("data-seq") ?? "")
+        .split("|")
+        .map((c) =>
+          c
+            .split(",")
+            .map((n) => Number(n.trim()))
+            .filter((n) => Number.isFinite(n) && n > 0),
+        )
+        .filter((c) => c.length);
+      if (!steps.length) return;
+      const ms = Math.max(200, Number(el.getAttribute("data-ms")) || 900);
+      const token = ++theoryHearToken;
+      const paint = () => {
+        const s = root.querySelector(".status");
+        if (s) {
+          s.textContent = statusMsg;
+          s.classList.toggle("error", statusError);
+        }
+      };
+      try {
+        await engine.ensure();
+        if (soundfontPreferred() && !soundfontReady()) {
+          setStatus("Loading FluidR3 for examples…");
+          paint();
+          const ctx = await engine.ensure();
+          const master = engine.masterNode;
+          if (master) {
+            engine.preferSoundfont = await ensureRealInstruments(ctx, master, () => {
+              setStatus(soundfontStatus());
+              paint();
+            });
+          }
+        } else {
+          engine.preferSoundfont = soundfontReady();
+        }
+        const ti = Math.max(
+          0,
+          project.tracks.findIndex((t) => t.instrument === "piano"),
+        );
+        const kind: InstrumentKind = "piano";
+        for (let i = 0; i < steps.length; i++) {
+          if (token !== theoryHearToken) return;
+          const chord = steps[i]!;
+          for (const n of chord) engine.liveNoteOn(kind, n, 96, 0.72, ti);
+          await new Promise((r) => setTimeout(r, ms * 0.92));
+          for (const n of chord) engine.liveNoteOff(kind, n, ti);
+          await new Promise((r) => setTimeout(r, ms * 0.08));
+        }
+        if (token !== theoryHearToken) return;
+        setStatus(`Heard · ${steps.length}-step example`);
+        paint();
+      } catch (e) {
+        setStatus(e instanceof Error ? e.message : "Could not play example", true);
+        paint();
       }
     });
   });

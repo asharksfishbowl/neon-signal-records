@@ -6,6 +6,11 @@ export type LearnBlock = {
   /** Optional MIDI notes to audition (relative to C4 = 60 unless absolute). */
   hear?: number[];
   hearLabel?: string;
+  /** Play chords/notes in order (each inner array sounds together). */
+  hearSeq?: number[][];
+  hearSeqLabel?: string;
+  /** Milliseconds per step in `hearSeq`. */
+  hearSeqMs?: number;
 };
 
 export type LearnTopic = {
@@ -164,6 +169,160 @@ export const THEORY_TOPICS: LearnTopic[] = [
       {
         title: "Dynamics & texture",
         body: "Orchestral generates shape loudness (crescendo / diminuendo) and textures (chorale, tremolo, pizzicato-like patterns). Timpani often sticks to tonic & dominant pitches — classical drum language, not a rock kit.",
+      },
+    ],
+  },
+  {
+    id: "hooks",
+    label: "Catchy songs",
+    blurb: "What makes a simple song stick — hooks, repetition, contrast.",
+    blocks: [
+      {
+        title: "The hook is a small, repeatable cell",
+        body: "A hook is a short unit (often 2–4 bars, sometimes just a rhythm and 3–5 notes) distinctive enough to recognise on its own. Write it first, then build the song around it. Repetition makes it memorable; repetition with no change is boring and too much change is incoherent — so repeat it and vary the last bar or two (a new final note, a shifted rhythm).",
+        hear: [67, 67, 69, 67, 72, 71],
+        hearLabel: "Hear a 6-note hook shape",
+      },
+      {
+        title: "Leave it slightly unresolved",
+        body: "Studies of hit melodies find hooks often end on a stable-but-not-final note (the 5th rather than the tonic) so the ear 'fills the gap' and wants it again. Start on a non-tonic degree (2nd or 5th), land chord tones on strong beats, and keep chromatic notes rare.",
+      },
+      {
+        title: "Section contrast: verse → pre → chorus",
+        body: "Listeners carry an internal map of verse / chorus. Make the chorus feel bigger than the verse: higher range, louder, more layers, shorter note values. A pre-chorus builds the lift (rising melody, drums drop out or double up). Chorus and topline (vocal/lead) material is what people remember most — put your best idea there.",
+      },
+      {
+        title: "Four chords go a long way",
+        body: "I–V–vi–IV (C–G–Am–F) and its rotations (vi–IV–I–V) power thousands of hits because melody, not harmony, carries the song. Phrases usually begin near I and end on I or V; end sections V→I for a firm close. Generate's Pop/Rock banks follow this, and Random Song repeats the chorus progression so the hook returns.",
+        hearSeq: [
+          [60, 64, 67],
+          [59, 62, 67],
+          [57, 60, 64],
+          [53, 57, 60],
+        ],
+        hearSeqLabel: "Hear I–V–vi–IV in C",
+      },
+      {
+        title: "Structural hooks",
+        body: "Surprise lives in structure too: a drop after a build, a half-time chorus, a key change for the last chorus, an instrument that only enters once. Intro (4–8) → verse (8) → pre (4) → chorus (8) → verse → chorus → bridge (8) → double chorus → outro is the dependable skeleton.",
+      },
+    ],
+  },
+  {
+    id: "songcraft",
+    label: "Song craft",
+    blurb: "Arrangement, energy curve, and layering for full songs.",
+    blocks: [
+      {
+        title: "Energy curve",
+        body: "Plan loudness and density like a story: intro sparse, verse moderate, chorus full, bridge contrasting (often stripped down or modal), final chorus biggest. Add or remove one layer at each section change — drums, bass, pad, counter-melody — rather than changing everything.",
+      },
+      {
+        title: "Frequency & role slots",
+        body: "Bass owns the lows; kick and bass share, they don't fight. Pads and chords sit mid; melody sits on top and should not be doubled by a busier part at the same pitch. If it sounds muddy, thin the middle before turning anything up.",
+      },
+      {
+        title: "Groove is the style",
+        body: "Tempo + drum pattern + bass rhythm tell the listener the genre faster than chords. House (four-on-floor, ~124), boom-bap (~90 swung), trap (hi-hat rolls ~140), reggae (one-drop), rock (backbeat). Generate chooses the pattern from the style, so switch style before tweaking notes.",
+      },
+      {
+        title: "Tight vs loose",
+        body: "Machine genres want rigid 16th grids; jazz, funk and soul want swing and small velocity differences (ghost notes at ~60–70). If a part feels stiff, add swing or vary velocities; if it feels sloppy, straighten it. Off-beat feel on a phone usually means timing jitter in the audio path, not the notes.",
+      },
+    ],
+  },
+  {
+    id: "film",
+    label: "Film scoring",
+    blurb: "From a four-chord cue to a full orchestral score.",
+    blocks: [
+      {
+        title: "Start with 'why is there music here?'",
+        body: "Film composers decide what the scene needs the audience to feel before choosing notes: tension, wonder, grief, danger. Music can match the picture or deliberately play against it (calm music over a threat). Leaner is often stronger — leave space for the audience to fill in.",
+      },
+      {
+        title: "Leitmotif",
+        body: "A leitmotif is a short, distinctive musical idea tied to a character, place, or idea. Develop it as the story changes: fragment it, change mode (major→minor), move register, reorchestrate, slow it down or speed it up. John Williams' Star Wars and Jaws motifs are the textbook examples; Herrmann in Psycho ties motifs to states of mind as well as people.",
+        hear: [60, 67, 72, 71, 67],
+        hearLabel: "Hear a rising 'heroic' motif shape",
+      },
+      {
+        title: "Building tension",
+        body: "Add layers, rise in register, increase rhythmic density, crescendo, and add dissonance (tremolo strings, clusters). Release by resolving to a consonant chord, dropping to a solo instrument, or sitting on a drone. Many cues use 2-, 4-, or 8-bar phrases so entrances and peaks can be placed on edit points.",
+      },
+      {
+        title: "Orchestral colour",
+        body: "Low strings, brass and timpani give weight; high strings give urgency or yearning; woodwinds are intimate and chamber-like; brass + choir mark climaxes; harp/celeste/piano add shimmer. Concert-style Generate styles (Epic Orchestral, Film Score Adagio, Cinematic Ostinato) use these roles and write timpani on tonic and dominant like a real score.",
+      },
+      {
+        title: "Common film forms",
+        body: "AAA (theme grows each pass), AABA (second idea for contrast, then home), ABAC (a different ending to point at the plot). A cue typically goes intro → theme → build → climax → release/coda, which is exactly what Cinematic Random Song writes into the Arrangement.",
+      },
+    ],
+  },
+  {
+    id: "zimmer",
+    label: "Hans Zimmer",
+    blurb: "How he builds epic, simple-sounding scores.",
+    blocks: [
+      {
+        title: "1 · Define the sonic world first",
+        body: "Zimmer starts by choosing the sounds, not the notes: he has players record custom samples (eight pedal-steel guitarists for Man of Steel, forming a 'string section') and limits his palette to a few deep synths and samplers rather than a thousand presets. A small, characterful palette makes the whole score feel unified. In this app: pick one instrument family and stay with it.",
+      },
+      {
+        title: "2 · A tiny motif, not a big tune",
+        body: "Batman's theme is two notes — a minor third, D–F–D — because the character isn't 'ready' for an obvious heroic tune. Zimmer found 'we can get away with the barest minimum of harmonic and tune'. A short cell repeated is more ominous and more adaptable than a long melody.",
+        hearSeq: [[62], [65], [62], [62], [65], [62]],
+        hearSeqLabel: "Hear a D–F–D two-note ostinato",
+        hearSeqMs: 360,
+      },
+      {
+        title: "3 · The cathartic ostinato",
+        body: "Musicologist Frank Lehman names the signature technique: a short motivic module repeated and cumulatively intensified. In 'Time' (Inception) one 4-bar chord loop repeats 13 times; each pass adds instruments — piano and pad at first, up to 22 low brass at the peak — without ever changing the harmony. Then it drops back to solo piano for the emotional landing. The power comes from layering and dynamics, not new chords.",
+      },
+      {
+        title: "4 · 'Time': Am – Em – G – D",
+        body: "Just four diatonic chords: two minor, two major, with no clear tonic (it sits between A Dorian and E minor/G major). The melody uses only chord tones and avoids chord roots, which blurs the key further — ambiguous, bittersweet, neither happy nor sad. Use `i v bVII IV` in Generate's cinematic minor bank.",
+        hearSeq: [
+          [57, 60, 64],
+          [55, 59, 64],
+          [55, 59, 62],
+          [54, 57, 62],
+        ],
+        hearSeqLabel: "Hear Am–Em–G–D (voice-led)",
+        hearSeqMs: 1100,
+      },
+      {
+        title: "5 · Interstellar's rising bass",
+        body: "In A minor but starting on the VI chord (Fmaj7), then Em/G, Am, Em/G: stepwise bass F–G–A–G and a pedal-like drive, with hypnotic piano/organ ostinatos under a simple melody. Using chord inversions (G in the bass of an Em chord) creates colour without any new chords. It is a loop of three or four harmonies made magical by texture.",
+        hearSeq: [
+          [53, 57, 60, 64],
+          [55, 59, 64],
+          [57, 60, 64],
+          [55, 59, 64],
+        ],
+        hearSeqLabel: "Hear Fmaj7–Em/G–Am–Em/G",
+        hearSeqMs: 1100,
+      },
+      {
+        title: "6 · Pedal tones and drones",
+        body: "Hold the tonic (a pedal) in the bass while chords change above it: the ear hears stability and conflict at once, which is tension. It is why so many Zimmer cues feel like a held breath. Generate's cinematic bass now holds the key's tonic under changing chords (pulsing eighths when energy is high).",
+      },
+      {
+        title: "7 · Play softer to sound bigger",
+        body: "Zimmer: 'All instruments, especially percussion, sound bigger when played relatively softly… when you hit drums too hard they only sound bright and thin.' Limit your upper dynamic range, then build — it keeps headroom for the climax. In the app: keep verse/intro faders low and velocity moderate; save the top for the final pass.",
+      },
+      {
+        title: "8 · Hybrid orchestra",
+        body: "He blends synth and orchestra: record electronic soundscapes, then have strings 're-interpret' the synth lines, so you can't tell where one ends. In Neon Signal, layer a pad or synth-like part under strings and brass on the same chord loop.",
+      },
+      {
+        title: "Recipe: make a Zimmer-style cue here",
+        body: "Generate → style Cinematic Ostinato (84 BPM) → key A, Natural minor → Random song. Let the intro play, then watch the Arrangement: Intro → theme → Build → Climax → Break (strip back to piano) → Climax → Coda. Mute everything but piano and pad for the break, then un-mute for the final Climax. To go further, edit one clip to a two-note D–F–D motif on cello or piano and repeat it for 16 bars while adding a layer every 4.",
+      },
+      {
+        title: "Sources",
+        body: "Hans Zimmer, 'On the Hans Zimmer Sound' (palette and dynamics); MusicTech interview (narrative, hybrid scoring); Twenty Thousand Hertz 'Remote Control' (sampling the sonic world first); Frank Lehman, 'Manufacturing the Epic Score' (cathartic ostinato, 'Time'); Hooktheory 'Cinematic Chord Progressions' (Interstellar); MasterClass 'Character Theme: Batman'.",
       },
     ],
   },
