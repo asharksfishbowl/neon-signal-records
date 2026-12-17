@@ -771,13 +771,19 @@ fn banks(genre: Genre) -> (&'static [&'static str], &'static [&'static str]) {
         ),
         // Epic film harmony: modal mixture and minor-key loops.
         Genre::Cinematic => (
-            &["I V vi IV", "I bVI bVII I", "IV I V vi", "I iii IV iv"],
+            &["I V vi IV", "I bVI bVII I", "IV I V vi", "I iii IV iv", "vi IV I V"],
             &[
                 "i bVI bIII bVII",
                 "i bVI bVII i",
                 "i iv bVI V",
                 "i bVI iv bVII",
                 "i bIII bVII iv",
+                // Inception "Time": Am Em G D — two relative minor/major pairs, no clear tonic.
+                "i v bVII IV",
+                // Interstellar: Fmaj7 Em Am Em — step-wise bass over a modal minor.
+                "bVImaj7 v i v",
+                // Dark Knight style stasis: tonic with a single borrowed colour.
+                "i i bVI bVII",
             ],
         ),
     }
@@ -1430,8 +1436,9 @@ pub fn render_bass(prog: &[Chord], key: u8, genre: Genre, energy: u8, rng: &mut 
             Genre::Romantic | Genre::Minimalist => vec![(0, Root, 16)],
             // Pedal point: the tonic sustains under changing harmony.
             Genre::Impressionist => vec![(0, Pedal, 16)],
-            Genre::Cinematic if energy >= 3 => (0..8).map(|i| (i * 2, if i == 4 { Octave } else { Root }, 2)).collect(),
-            Genre::Cinematic => vec![(0, Root, 16)],
+            // Zimmer-style pedal: the tonic holds (or pulses) while the chords change above it.
+            Genre::Cinematic if energy >= 3 => (0..8).map(|i| (i * 2, Pedal, 2)).collect(),
+            Genre::Cinematic => vec![(0, Pedal, 16)],
         };
         for (s, b, hold) in pat {
             let strong = s % 8 == 0;
@@ -2065,6 +2072,17 @@ mod tests {
             for beat in 0..4 {
                 assert_ne!(b.notes[bar * 16 + beat * 4], 0);
             }
+        }
+    }
+
+    #[test]
+    fn film_cue_bass_holds_tonic_pedal() {
+        let prog = parse_progression("i v bVII IV");
+        let mut rng = Rng::new(9);
+        let b = render_bass(&prog, 9, Genre::Cinematic, 2, &mut rng);
+        let tonic = b.notes[0] % 12;
+        for bar in 0..4 {
+            assert_eq!(b.notes[bar * 16] % 12, tonic, "bar {bar} should stay on the pedal");
         }
     }
 }

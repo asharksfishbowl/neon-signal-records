@@ -233,7 +233,7 @@ impl GenerateStyle {
         if has("Two-Bar") || has("2-Bar") {
             return 8.0;
         }
-        if has("Trailer") || has("Epic Orchestral") || has("Film Action") || has("Progressive Rock") {
+        if has("Trailer") || has("Cinematic Ostinato") || has("Epic Orchestral") || has("Film Action") || has("Progressive Rock") {
             return 8.0;
         }
         if has("Jungle") || has("Liquid DnB") || has("Neurofunk") || has("Drum & Bass") {
@@ -588,6 +588,7 @@ pub static STYLES: &[StyleInfo] = &[
     StyleInfo { label: "Piano Étude", region: "Classical & Orchestral", bpm: 100.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
     StyleInfo { label: "Choir Hymn", region: "Classical & Orchestral", bpm: 70.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
     StyleInfo { label: "Fanfare", region: "Classical & Orchestral", bpm: 120.0, family: GrooveFamily::March, kit: "Orchestra Kit" },
+    StyleInfo { label: "Cinematic Ostinato", region: "Classical & Orchestral", bpm: 84.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
     // ——— Sparse grids (4st / 8st) ———
     StyleInfo { label: "Quarter Pulse 4st", region: "Sparse Grids", bpm: 120.0, family: GrooveFamily::FourOnFloor, kit: "Electronic Kit" },
     StyleInfo { label: "Whole-Note Pads 4st", region: "Sparse Grids", bpm: 80.0, family: GrooveFamily::Ambient, kit: "Room Kit" },

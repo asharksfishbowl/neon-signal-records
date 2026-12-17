@@ -511,6 +511,7 @@ export const STYLES: StyleInfo[] = (
     ["Piano Étude", "Classical & Orchestral", 100, "ambient"],
     ["Choir Hymn", "Classical & Orchestral", 70, "ambient"],
     ["Fanfare", "Classical & Orchestral", 120, "march"],
+    ["Cinematic Ostinato", "Classical & Orchestral", 84, "ambient"],
     ["Quarter Pulse 4st", "Sparse Grids", 120, "fourOnFloor"],
     ["Whole-Note Pads 4st", "Sparse Grids", 80, "ambient"],
     ["Pad Drone 4st", "Sparse Grids", 70, "ambient"],

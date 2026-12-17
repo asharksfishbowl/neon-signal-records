@@ -2,7 +2,7 @@
   "name": "nsr-generate",
   "type": "module",
   "description": "Shared Neon Signal Generate engine (styles, grooves, theory, song) — desktop + mobile WASM",
-  "version": "0.3.28",
+  "version": "0.3.36",
   "license": "MIT",
   "files": [
     "nsr_generate_bg.wasm",
