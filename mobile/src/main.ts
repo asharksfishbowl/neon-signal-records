@@ -736,7 +736,7 @@ function renderLearn(kind: "theory" | "tutorial"): string {
   const title = kind === "theory" ? "Music theory" : "How it works";
   const intro =
     kind === "theory"
-      ? "Pitch → intervals → scales → chords → Roman numerals → rhythm → form → catchy songs → song craft → film scoring → Hans Zimmer → band roles. Examples use FluidR3 piano when you tap Hear."
+      ? "Pitch → intervals → scales → chords → Roman numerals → rhythm → form → catchy songs → song craft → film scoring → Hans Zimmer → Zimmer chords → band roles. Examples use FluidR3 piano when you tap Hear."
       : "Walk through Session, Arrangement, Generate, Play, Mix, and Files — the same workflow as the Mac app, phone-first.";
 
   return `<section class="panel learn-panel">

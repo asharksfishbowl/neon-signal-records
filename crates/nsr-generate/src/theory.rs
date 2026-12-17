@@ -771,18 +771,45 @@ fn banks(genre: Genre) -> (&'static [&'static str], &'static [&'static str]) {
         ),
         // Epic film harmony: modal mixture and minor-key loops.
         Genre::Cinematic => (
-            &["I V vi IV", "I bVI bVII I", "IV I V vi", "I iii IV iv", "vi IV I V"],
+            &[
+                "I V vi IV",
+                "I bVI bVII I",
+                "IV I V vi",
+                "I iii IV iv",
+                "vi IV I V",
+                // Gladiator "Now We Are Free": a Lydian-ish II chord rising to iii and back.
+                "I II iii II",
+                // Lion King / Planet Earth II: plagal sway and the I–V–vi–IV loop with a sus turn.
+                "I IV I vi V",
+                "I V vi IV I V IV IV",
+                // Modal mixture: borrowed bVI / bVII lift a major key with minor-key colour.
+                "I bVII bVI bVII",
+                "I bVI bIII bVII",
+            ],
             &[
                 "i bVI bIII bVII",
                 "i bVI bVII i",
                 "i iv bVI V",
                 "i bVI iv bVII",
                 "i bIII bVII iv",
-                // Inception "Time": Am Em G D — two relative minor/major pairs, no clear tonic.
+                // Inception "Time" (Am Em G D): two relative minor/major pairs, no clear tonic.
                 "i v bVII IV",
-                // Interstellar: Fmaj7 Em Am Em — step-wise bass over a modal minor.
+                // Same four chords read from Em (A Em G D): IV i bIII bVII.
+                "IV i bIII bVII",
+                "iv bVImaj7 bIII bVII",
+                // Interstellar "Cornfield Chase" / "Day One": VI–VII–i–VII, rising steps to the tonic.
+                "bVImaj7 bVII6 i bVII",
                 "bVImaj7 v i v",
-                // Dark Knight style stasis: tonic with a single borrowed colour.
+                // Dark Knight "Why So Serious": Dm Bb C Am Bb Dm C G — cyclic, a G chord hints at C.
+                "i bVI bVII v bVI i bVII IV",
+                // Dark Knight long-chord bed: i VI VII v VI i VII i.
+                "i bVI bVII v bVI i bVII i",
+                // Da Vinci Code "Chevaliers de Sangreal": i III VII v, two bars per chord.
+                "i i bIII bIII bVII bVII v v",
+                // Pirates "He's a Pirate": Dm Bb Am Dm Bb F C … ending on a delayed dominant.
+                "i bVI v i bVI bIII bVII V",
+                // Man of Steel: Phrygian bII over the tonic.
+                "i bII i bVII",
                 "i i bVI bVII",
             ],
         ),
@@ -1053,7 +1080,16 @@ pub fn render_melody(
 
     for bar in 0..bars {
         let chord = &prog[bar];
-        let chord_pitches = pitches_in(&chord.core_pcs(key), lo, hi);
+        let mut chord_pitches = pitches_in(&chord.core_pcs(key), lo, hi);
+        if genre == Genre::Cinematic {
+            // Zimmer's "Time": the theme uses only chord tones and never the chord root,
+            // which keeps the tonal centre ambiguous.
+            let root = chord.root_pc(key);
+            let rootless: Vec<u8> = chord_pitches.iter().copied().filter(|p| p % 12 != root).collect();
+            if rootless.len() >= 2 {
+                chord_pitches = rootless;
+            }
+        }
         let scale_pitches = pitches_in(&melody_pcs(chord, key, genre, minor), lo, hi);
         let last_bar = bar + 1 == bars;
         let slot = bar % 4;
@@ -1096,7 +1132,8 @@ pub fn render_melody(
                 // Resolve to the chord root or third.
                 let r = chord.root_pc(key);
                 let t = (r + chord.third_interval()) % 12;
-                nearest(&pitches_in(&[r, t], lo, hi), cur) as i32
+                let landing: [u8; 2] = if genre == Genre::Cinematic { [t, (r + 7) % 12] } else { [r, t] };
+                nearest(&pitches_in(&landing, lo, hi), cur) as i32
             } else if reuse && contour_a.as_ref().map(|c| i < c.len()).unwrap_or(false) {
                 let step = contour_a.as_ref().unwrap()[i];
                 let want = cur + step;
@@ -1437,7 +1474,7 @@ pub fn render_bass(prog: &[Chord], key: u8, genre: Genre, energy: u8, rng: &mut 
             // Pedal point: the tonic sustains under changing harmony.
             Genre::Impressionist => vec![(0, Pedal, 16)],
             // Zimmer-style pedal: the tonic holds (or pulses) while the chords change above it.
-            Genre::Cinematic if energy >= 3 => (0..8).map(|i| (i * 2, Pedal, 2)).collect(),
+            Genre::Cinematic if energy >= 2 => (0..8).map(|i| (i * 2, Pedal, 2)).collect(),
             Genre::Cinematic => vec![(0, Pedal, 16)],
         };
         for (s, b, hold) in pat {
@@ -2083,6 +2120,24 @@ mod tests {
         let tonic = b.notes[0] % 12;
         for bar in 0..4 {
             assert_eq!(b.notes[bar * 16] % 12, tonic, "bar {bar} should stay on the pedal");
+        }
+    }
+
+    #[test]
+    fn film_melody_avoids_chord_roots_on_downbeats() {
+        let prog = parse_progression("i v bVII IV");
+        let key = 9;
+        for seed in 1..12 {
+            let mut rng = Rng::new(seed);
+            let m = render_melody(&prog, key, Genre::Cinematic, true, MelodyShape::Verse, &mut rng);
+            for (bar, chord) in prog.iter().enumerate() {
+                let first = (0..STEPS_PER_BAR)
+                    .map(|s| m.notes[bar * STEPS_PER_BAR + s])
+                    .find(|&n| n != 0);
+                if let Some(n) = first {
+                    assert_ne!(n % 12, chord.root_pc(key), "seed {seed} bar {bar} lands on the root");
+                }
+            }
         }
     }
 }

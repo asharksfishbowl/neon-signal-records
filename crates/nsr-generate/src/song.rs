@@ -39,6 +39,8 @@ enum Section {
     Episode,
     Climax,
     Coda,
+    /// One pass of a Zimmer-style cathartic ostinato: same module, one more layer each time.
+    Pass(u8),
 }
 
 impl Section {
@@ -64,6 +66,16 @@ impl Section {
             Section::Episode => "Episode",
             Section::Climax => "Climax",
             Section::Coda => "Coda",
+            Section::Pass(n) => match n {
+                0 => "Layer 1 · piano + pulse",
+                1 => "Layer 2 · + strings",
+                2 => "Layer 3 · + octave doubling",
+                3 => "Layer 4 · + cellos & horns",
+                4 => "Layer 5 · + timpani",
+                5 => "Layer 6 · + brass",
+                6 => "Layer 7 · full orchestra",
+                _ => "Layer 8 · peak",
+            },
         }
     }
 
@@ -91,6 +103,39 @@ impl Section {
             Section::Chorus | Section::Hook | Section::Solo | Section::B => 3,
             Section::SecondTheme | Section::Recap => 3,
             Section::Drop | Section::Climax => 4,
+            Section::Pass(n) => match n {
+                0 => 1,
+                1 | 2 => 2,
+                3..=5 => 3,
+                _ => 4,
+            },
+        }
+    }
+
+    /// Stable per-section seed salt (declaration order, as before `Pass` existed).
+    fn seed_id(self) -> u32 {
+        match self {
+            Section::Intro => 0,
+            Section::Verse => 1,
+            Section::Chorus => 2,
+            Section::Bridge => 3,
+            Section::Solo => 4,
+            Section::Build => 5,
+            Section::Drop => 6,
+            Section::Break => 7,
+            Section::Hook => 8,
+            Section::A => 9,
+            Section::B => 10,
+            Section::Head => 11,
+            Section::Outro => 12,
+            Section::Exposition => 13,
+            Section::SecondTheme => 14,
+            Section::Development => 15,
+            Section::Recap => 16,
+            Section::Episode => 17,
+            Section::Climax => 18,
+            Section::Coda => 19,
+            Section::Pass(n) => 20 + n as u32,
         }
     }
 
@@ -105,9 +150,12 @@ impl Section {
 
     fn melody(self) -> Option<MelodyShape> {
         match self {
-            Section::Verse | Section::A | Section::Head | Section::Exposition | Section::Recap => {
-                Some(MelodyShape::Verse)
-            }
+            Section::Verse
+            | Section::A
+            | Section::Head
+            | Section::Exposition
+            | Section::Recap
+            | Section::Pass(_) => Some(MelodyShape::Verse),
             Section::Chorus
             | Section::Hook
             | Section::Drop
@@ -137,7 +185,7 @@ impl Section {
     }
 
     fn has_bass(self) -> bool {
-        self.energy() >= 2 && self != Section::Build
+        matches!(self, Section::Pass(_)) || (self.energy() >= 2 && self != Section::Build)
     }
 }
 
@@ -145,6 +193,12 @@ impl Section {
 fn song_form(genre: Genre, style: GenerateStyle, rng: &mut Rng) -> (Vec<(Section, usize)>, Option<&'static str>) {
     use Section::*;
     let label = style.label();
+    if genre == Genre::Cinematic && label == "Cinematic Ostinato" {
+        let mut form: Vec<(Section, usize)> = (0..8u8).map(|n| (Pass(n), 4)).collect();
+        form.push((Break, 4));
+        form.push((Coda, 4));
+        return (form, Some("Cathartic ostinato (one 4-bar loop, a new layer every pass)"));
+    }
     let rondo = if label.contains("Rondo") || label.contains("Scherzo") {
         true
     } else if label.contains("Sonata") {
@@ -272,6 +326,16 @@ fn section_dynamics(sec: Section, genre: Genre) -> (Dynamic, Dynamic) {
         };
     }
     match sec {
+        Section::Pass(n) => match n {
+            0 => (Pp, P),
+            1 => (P, P),
+            2 => (P, Mp),
+            3 => (Mp, Mp),
+            4 => (Mp, Mf),
+            5 => (Mf, Mf),
+            6 => (Mf, F),
+            _ => (F, Ff),
+        },
         Section::Intro => (P, Mp),
         Section::A | Section::Exposition => (Mf, Mf),
         Section::B if genre == Genre::Romantic => (Mp, F),
@@ -291,6 +355,7 @@ fn section_dynamics(sec: Section, genre: Genre) -> (Dynamic, Dynamic) {
 fn section_texture(sec: Section, genre: Genre, main: Texture, alt: Texture) -> Texture {
     if genre == Genre::Cinematic {
         return match sec {
+            Section::Pass(0 | 1) => Texture::Sustain,
             Section::Intro | Section::Break | Section::Coda => Texture::Sustain,
             Section::Build => Texture::Tremolo,
             _ => main,
@@ -319,6 +384,9 @@ fn timpani_plays(sec: Section, genre: Genre, crescendo: bool) -> bool {
 
 /// Stretch / shrink section lengths so songs aren't locked to the same bar grid.
 fn vary_form_bars(form: Vec<(Section, usize)>, rng: &mut Rng) -> Vec<(Section, usize)> {
+    if form.iter().any(|(s, _)| matches!(s, Section::Pass(_))) {
+        return form;
+    }
     form
         .into_iter()
         .map(|(sec, bars)| {
@@ -1147,6 +1215,27 @@ fn section_color(section: Section) -> [u8; 3] {
         }
         Section::Solo => [0xff, 0x8a, 0x5c],
         Section::Build => [0xff, 0xd1, 0x6e],
+        Section::Pass(n) => {
+            let t = (n as u32).min(7);
+            [(0x4d + t * 0x1c) as u8, (0x7c - t * 0x0d) as u8, (0xff - t * 0x07) as u8]
+        }
+    }
+}
+
+/// Zimmer "cathartic ostinato": which roles play in each pass. Layers join one by one
+/// until the peak; the break and coda strip back to the solo piano theme.
+fn layer_active(sec: Section, role: TrackRole, dup: usize) -> bool {
+    match sec {
+        Section::Pass(n) => {
+            let n = n as usize;
+            match role {
+                TrackRole::Harmony => n >= [0, 1, 3, 5][dup.min(3)],
+                TrackRole::Melody => n >= [0, 2, 4][dup.min(2)],
+                TrackRole::Bass => n >= if dup == 0 { 0 } else { 4 },
+                TrackRole::Drums => n >= 4,
+            }
+        }
+        _ => dup == 0 && matches!(role, TrackRole::Harmony | TrackRole::Melody),
     }
 }
 
@@ -1179,9 +1268,18 @@ pub fn apply_generate_song(
         };
     }
     let key = state.root % 12;
-    let progs = pick_song_progressions(genre, minor, &mut rng);
+    let mut progs = pick_song_progressions(genre, minor, &mut rng);
     let (form, form_name) = song_form(genre, style, &mut rng);
-    let form = vary_form_bars(form, &mut rng);
+    let cathartic = form.iter().any(|(s, _)| matches!(s, Section::Pass(_)));
+    let form = if cathartic {
+        // One module for the whole cue: every pass, the break and the coda share it.
+        let module = progs[0].clone();
+        progs = [module.clone(), module.clone(), module];
+        let bars = progs[0].len().clamp(4, 8);
+        form.into_iter().map(|(s, _)| (s, bars)).collect()
+    } else {
+        vary_form_bars(form, &mut rng)
+    };
     let (swing, swing_unit) = swing_for(style);
     let orchestral = genre.is_orchestral();
     let (main_tex, alt_tex) = {
@@ -1234,7 +1332,11 @@ pub fn apply_generate_song(
     for (si, &(sec, bars)) in unique.iter().enumerate() {
         let chords = section_progression(sec, bars, &progs, genre, minor);
         let chord_names: Vec<String> = chords.iter().take(4).map(|c| c.name(key)).collect();
-        let (dyn_start, dyn_end) = section_dynamics(sec, genre);
+        let (dyn_start, dyn_end) = if cathartic && sec == Section::Coda {
+            (Dynamic::P, Dynamic::Pp)
+        } else {
+            section_dynamics(sec, genre)
+        };
         let crescendo = dyn_end > dyn_start;
         let shaped = orchestral || dyn_start != dyn_end;
         if let Some(scene) = project.scenes.get_mut(si) {
@@ -1268,10 +1370,23 @@ pub fn apply_generate_song(
                 .instrument
                 .or_else(|| project.instruments.first().map(|i| i.id))
                 .unwrap_or_else(InstrumentId::new);
-            let material = (sec.material() as u32 + 1).wrapping_mul(0x9E37_79B9);
+            let theme_sec = if cathartic && matches!(sec, Section::Pass(_) | Section::Break | Section::Coda) {
+                Section::Pass(0)
+            } else {
+                sec
+            };
+            let material = (match theme_sec {
+                Section::Pass(_) => 0x7a55,
+                s => s.material().seed_id() + 1,
+            })
+            .wrapping_mul(0x9E37_79B9);
             let mut part_rng = Rng::new(seed_base ^ material ^ (t as u32).wrapping_mul(0x85EB_CA6B));
             let name = format!("{} {}", sec.label(), role_label(role, orchestral));
-            let clip = match role {
+            let active = !cathartic || layer_active(sec, role, dup);
+            let clip = if !active {
+                None
+            } else {
+                match role {
                 TrackRole::Drums if orchestral => (timpani_plays(sec, genre, crescendo)
                     && !style.label().contains("Nocturne"))
                 .then(|| {
@@ -1309,7 +1424,7 @@ pub fn apply_generate_song(
                     render_harmony(&chords, key, genre, sec.energy().min(3), &mut part_rng),
                     color,
                 )),
-                TrackRole::Melody => sec.melody().map(|shape| {
+                TrackRole::Melody => theme_sec.melody().map(|shape| {
                     let mut part = render_melody(&chords, key, genre, minor, shape, &mut part_rng);
                     // A second melody track answers an octave down.
                     if dup > 0 {
@@ -1319,6 +1434,7 @@ pub fn apply_generate_song(
                     }
                     mono_clip(name, inst, part, color)
                 }),
+                }
             };
             if let Some(slot) = project.tracks[t].clips.get_mut(si) {
                 *slot = match clip {
@@ -1349,6 +1465,11 @@ pub fn apply_generate_song(
                 };
             }
         }
+    }
+    if cathartic {
+        learn("tonic pedal bass");
+        learn("melody on chord tones, never the root");
+        learn("break to solo piano");
     }
     match genre {
         Genre::Baroque => {
@@ -1697,5 +1818,28 @@ mod tests {
         assert!(last > first + 80, "no crescendo: {first} → {last}");
     }
 
-}
 
+    #[test]
+    fn cinematic_ostinato_adds_a_layer_each_pass() {
+        let mut project = Project::blank();
+        let mut state = SongState {
+            seed: 21,
+            style: GenerateStyle::named("Cinematic Ostinato").unwrap(),
+            root: 9,
+            scale: crate::ScaleKind::Minor,
+            ..SongState::default()
+        };
+        let msg = apply_generate_song(&mut project, &mut state, false).expect("song");
+        assert!(msg.contains("Cathartic ostinato"), "{msg}");
+        let layers = |si: usize| project.tracks.iter().filter(|t| !t.clips[si].is_empty()).count();
+        let pass_scenes: Vec<usize> = (0..project.scenes.len())
+            .filter(|&i| project.scenes[i].name.starts_with("Layer"))
+            .collect();
+        assert_eq!(pass_scenes.len(), 8, "{msg}");
+        let counts: Vec<usize> = pass_scenes.iter().map(|&i| layers(i)).collect();
+        assert!(counts.windows(2).all(|w| w[0] <= w[1]), "layers shrink: {counts:?}");
+        assert!(counts[7] > counts[0], "no accumulation: {counts:?}");
+        let brk = project.scenes.iter().position(|s| s.name.starts_with("Breakdown")).expect("break");
+        assert!(layers(brk) < counts[7], "break should strip back");
+    }
+}
