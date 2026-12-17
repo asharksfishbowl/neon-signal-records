@@ -8,7 +8,7 @@ import {
 } from "../project";
 import { instrumentGain, sfVelocityForProgram } from "./instrumentGains";
 import { instrumentProgram } from "../project";
-import { sfAllSoundsOff, sfNoteOff, sfNoteOn, sfPlayAt, soundfontReady } from "./soundfont";
+import { sfAllSoundsOff, sfNoteOff, sfNoteOn, sfPlayAt, soundfontReady, syncSfClock } from "./soundfont";
 
 function midiToHz(note: number): number {
   return 440 * 2 ** ((note - 69) / 12);
@@ -25,6 +25,7 @@ export class MobileEngine {
   private onStep: ((step: number, beat: number) => void) | null = null;
   /** Last scene launched by Arr Play (avoid re-firing every 16th). */
   private arrScene: number | null = null;
+  private arrStartStep = 0;
   /** Prefer FluidR3 GM when loaded. */
   preferSoundfont = true;
   /**
@@ -84,12 +85,14 @@ export class MobileEngine {
   seekBeats(beats: number) {
     this.step = Math.max(0, Math.floor(beats * 4));
     this.arrScene = null;
+    this.arrStartStep = 0;
     this.tickArrangementFollow(true);
     this.onStep?.(this.step, this.beat);
   }
 
   async play() {
     const ctx = await this.ensure();
+    await syncSfClock(ctx);
     this.playing = true;
     if (this.project.arrangementPlay) {
       this.tickArrangementFollow(true);
@@ -121,7 +124,7 @@ export class MobileEngine {
     const secondsPerBeat = 60 / this.project.tempoBpm;
     // Foreground: 120ms look-ahead. Background/screen-off: ~4s so throttled
     // timers still leave enough MIDI queued in FluidSynth / Web Audio.
-    const ahead = this.backgrounded ? 4.0 : 0.12;
+    const ahead = this.backgrounded ? 4.0 : 0.2;
     const tickMs = this.backgrounded ? 500 : 25;
     while (this.nextNoteTime < this.ctx.currentTime + ahead) {
       this.tickArrangementFollow(false);
@@ -147,6 +150,7 @@ export class MobileEngine {
     if (!this.project.arrangementPlay || !this.project.arrangement.length) return;
     const region = regionAtBar(this.project, this.bar);
     if (!region) {
+      this.arrStartStep = 0;
       if (this.arrScene != null) {
         for (const track of this.project.tracks) {
           for (const clip of track.clips) clip.playing = false;
@@ -155,8 +159,10 @@ export class MobileEngine {
       }
       return;
     }
-    if (!force && this.arrScene === region.sceneIndex) return;
+    const startStep = region.startBar * 16;
+    if (!force && this.arrScene === region.sceneIndex && this.arrStartStep === startStep) return;
     this.arrScene = region.sceneIndex;
+    this.arrStartStep = startStep;
     this.launchScene(region.sceneIndex);
   }
 
@@ -185,7 +191,10 @@ export class MobileEngine {
       const clip = this.activeClip(track);
       if (!clip) continue;
       const len = Math.max(1, Math.floor(clip.lengthBeats * 4)); // steps at 16th
-      const local = ((globalStep % len) + len) % len;
+      // Arr Play: clip step 0 sits on the region's first bar (desktop `start_beats`);
+      // otherwise a 4-bar phrase starting on bar 2 would begin mid-phrase.
+      const phase = this.project.arrangementPlay ? this.arrStartStep : 0;
+      const local = (((globalStep - phase) % len) + len) % len;
       // Desktop sequencer swing: 50 = straight; >50 delays the 2nd half of each pair.
       // unit 1 = 16th pairs, unit 2 = 8th pairs (swing_unit).
       let when = time;

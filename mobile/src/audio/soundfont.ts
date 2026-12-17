@@ -42,6 +42,15 @@ let busGain: GainNode | null = null;
 /** FluidSynth MIDI sequencer — sample-accurate vs setTimeout (fixes off-beat drums). */
 let sequencer: ISequencer | null = null;
 let seqClientId = -1;
+/**
+ * Maps AudioContext time → FluidSynth sequencer ticks. Relative ticks (the old
+ * path) are measured from wherever the 2048-sample ScriptProcessor last
+ * rendered, so every note landed up to ~46 ms early/late at random — audible as
+ * "off beat". One absolute mapping keeps the grid rigid.
+ */
+let clockSync: { tick0: number; ctx0: number } | null = null;
+/** Headroom so absolute ticks are never already in the past when they arrive. */
+const SEQ_PAD_MS = 130;
 let loading: Promise<boolean> | null = null;
 let ready = false;
 let status = "Loading real instruments…";
@@ -432,6 +441,21 @@ export function sfNoteOn(
   return true;
 }
 
+export async function syncSfClock(ctx: AudioContext): Promise<void> {
+  if (!sequencer) {
+    clockSync = null;
+    return;
+  }
+  try {
+    const before = ctx.currentTime;
+    const tick = await sequencer.getTick();
+    const after = ctx.currentTime;
+    clockSync = { tick0: tick, ctx0: (before + after) / 2 };
+  } catch {
+    clockSync = null;
+  }
+}
+
 export function sfNoteOff(kind: InstrumentKind, note: number, trackIndex?: number) {
   if (!synth || !ready) return;
   const ch = channelFor(kind, trackIndex);
@@ -466,17 +490,20 @@ export function sfPlayAt(
 
   if (sequencer) {
     try {
-      const tick = Math.max(0, Math.round(delaySec * 1000));
+      const absolute = clockSync != null;
+      const tick = absolute
+        ? Math.max(0, Math.round(clockSync!.tick0 + (when - clockSync!.ctx0) * 1000 + SEQ_PAD_MS))
+        : Math.max(0, Math.round(delaySec * 1000));
       // Program change on the same tick as the note (desktop sets program per track channel).
       sequencer.sendEventAt(
         { type: "programchange", channel: ch, preset },
         Math.max(0, tick - 1),
-        false,
+        absolute,
       );
       sequencer.sendEventAt(
         { type: "note", channel: ch, key: note, vel, duration: Math.round(durMs) },
         tick,
-        false,
+        absolute,
       );
       return true;
     } catch {
