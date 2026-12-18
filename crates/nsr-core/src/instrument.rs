@@ -515,9 +515,7 @@ impl InstrumentPreset {
         out.push(Self::strings_sf("Pizzicato Live", 45));
         out.push(Self::strings_sf("Harp Live", 46));
         {
-            let mut timp_live = Self::strings_sf("Timpani Orch Live", 47);
-            timp_live.category = "Percussion".into();
-            out.push(timp_live);
+            out.push(Self::melodic_sf("Timpani Orch Live", "Percussion", 47, 0.58));
         }
         out.push(Self::strings_sf("Solo Violin Live", 40));
         out.push(Self::strings_sf("Solo Viola Live", 41));
@@ -561,9 +559,8 @@ impl InstrumentPreset {
         out.push(Self::drum_kit("World Perc Kit", 56));
         out.push(Self::drum_kit("Cinematic Hits Kit", 56));
         // Tuned / stub hits (also under Drums)
-        let mut timp = Self::perc_tuned("Timpani");
-        timp.category = "Drums".into();
-        out.push(timp);
+        // GM program 47 so desktop playback uses the FluidR3 timpani, not the procedural mallet.
+        out.push(Self::melodic_sf("Timpani", "Percussion", 47, 0.58));
         let mut tom = Self::perc_tuned("Deep Tom");
         tom.category = "Drums".into();
         out.push(tom);

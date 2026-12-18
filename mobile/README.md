@@ -5,7 +5,7 @@ Standalone **Android / iOS** session DAW (Capacitor + Web Audio). Mobile-friendl
 - **Session** — scene × track clip grid with launch
 - **Arrangement** — timeline of scene regions
 - **Clip editor** — steps, instrument, swing, follow actions
-- **Generate** — **Random Song uses the exact Mac engine** (`nsr-generate` Rust → WASM). Track/band still use the TS voicing path; FluidR3 playback matches desktop gains
+- **Generate** — **Random Song uses the exact Mac engine** (`nsr-generate` Rust → WASM). Each genre has its own progression bank; phrase length follows the style (2-bar trap and reggae vamps, 8-bar classical periods, 12-bar blues). Track/band still use the TS voicing path; FluidR3 playback matches desktop gains. Concert timpani plays GM program 47 on cadences.
 - **Music theory** — pitch through form, catchy-song craft, film scoring and a Hans Zimmer breakdown, band roles (Hear notes and chord progressions on FluidR3 piano)
 - **How it works** — tutorial for Session, Arrangement, Generate, Piano/Push, Devices/Levels, Files, Settings
 - **Piano guide** — play/record into selected clip

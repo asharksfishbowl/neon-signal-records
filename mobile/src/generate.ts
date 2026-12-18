@@ -311,8 +311,8 @@ export const STYLES: StyleInfo[] = (
     ["March", "Classical & Orchestral", 120, "march"],
     ["Baroque Pulse", "Classical & Orchestral", 80, "ambient"],
     ["Baroque Prelude", "Classical & Orchestral", 72, "ambient"],
-    ["Classical Sonata", "Classical & Orchestral", 126, "ambient"],
-    ["Classical Rondo", "Classical & Orchestral", 112, "ambient"],
+    ["Classical Sonata", "Classical & Orchestral", 108, "ambient"],
+    ["Classical Rondo", "Classical & Orchestral", 100, "ambient"],
     ["Pizzicato Scherzo", "Classical & Orchestral", 138, "ambient"],
     ["Romantic Nocturne", "Classical & Orchestral", 62, "ambient"],
     ["Romantic Symphony", "Classical & Orchestral", 96, "ambient"],
@@ -1155,7 +1155,7 @@ export function roleInstrument(
     pickInst([...stylePool, ...pool.filter((p) => !stylePool.includes(p))], dup, seed);
 
   if (isOrchestral(genre)) {
-    if (role === "drums") return pick(["perc", "gm-047-timpani", "gm-012-marimba"]);
+    if (role === "drums") return "gm-047-timpani";
     if (role === "bass") return pick(["gm-043-contrabass", "gm-042-cello", "strings"]);
     if (role === "harmony") {
       if (styleLabel.includes("Pizzicato")) return pick(["gm-045-pizzicato", "gm-046-harp"]);
@@ -1765,12 +1765,22 @@ export function randomizePhraseTiming(state: GenerateState, seed: number, genre:
   const r = rng(seed ^ 0x4ba4);
   const counts =
     genre === "blues"
-      ? [4, 6, 8, 12]
-      : genre === "jazz" || genre === "bossa"
-        ? [4, 6, 8, 8]
-        : genre === "ambient" || genre === "minimalist" || genre === "edm" || genre === "synthwave"
-          ? [4, 6, 8, 8]
-          : [3, 4, 4, 5, 6, 6, 8, 8];
+      ? [12]
+      : genre === "classical" || genre === "baroque" || genre === "romantic"
+        ? [8, 8, 8]
+        : genre === "jazz"
+          ? [8, 8, 12]
+          : genre === "bossa"
+            ? [4, 8, 8]
+            : genre === "trap" || genre === "reggae"
+              ? [2, 4, 4]
+              : genre === "ambient" || genre === "impressionist"
+                ? [2, 4, 4]
+                : genre === "minimalist" || genre === "edm" || genre === "synthwave"
+                  ? [4, 8, 8]
+                  : genre === "cinematic"
+                    ? [4, 8, 8]
+                    : [4, 4, 6, 8];
   state.chordCount = counts[Math.floor(r() * counts.length)]!;
 
   const barsPer =

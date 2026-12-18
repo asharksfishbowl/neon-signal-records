@@ -416,11 +416,26 @@ pub fn genre_for(style: GenerateStyle) -> Genre {
     if has("Ballad") {
         return Genre::Pop;
     }
-    if has("Baroque") {
+    if has("Baroque") || has("Renaissance") || has("Gregorian") {
         return Genre::Baroque;
     }
-    if has("Sonata") || has("Scherzo") || has("Rondo") {
+    if has("Sonata")
+        || has("Scherzo")
+        || has("Rondo")
+        || has("Classical")
+        || has("Minuet")
+        || has("Quartet")
+        || has("Étude")
+        || has("Etude")
+        || label == "Choir Hymn"
+        || has("Fanfare")
+        || label == "March"
+        || label == "Waltz"
+    {
         return Genre::Classical;
+    }
+    if has("Opera") {
+        return Genre::Romantic;
     }
     if has("Nocturne") || has("Romantic") {
         return Genre::Romantic;
@@ -536,6 +551,9 @@ fn banks(genre: Genre) -> (&'static [&'static str], &'static [&'static str]) {
                 "Iadd9 V vi7 IVmaj7",
                 "IV V iii vi",
                 "I V vi iii",
+                "I vi ii V I",
+                "I IV I V vi IV V I",
+                "I iii vi IV I V I I",
             ],
             &[
                 "i bVI bIII bVII",
@@ -544,10 +562,22 @@ fn banks(genre: Genre) -> (&'static [&'static str], &'static [&'static str]) {
                 "i bIII bVII iv",
                 "i bVI iv V",
                 "bVI bVII i i",
+                "i iv V i",
+                "i bVI bVII i bIII bVI iv V",
             ],
         ),
         Genre::Edm => (
-            &["I V vi IV", "IV V vi vi", "vi IV I V", "IV I V vi"],
+            &[
+                "vi IV I V",
+                "IV I V vi",
+                "I V vi IV I V IV IV",
+                "vi vi IV IV I I V V",
+                "I IV vi V",
+                "ii IV I V",
+                "I V IV vi I V IV IV",
+                "vi IV ii V I V IV IV",
+                "I I IV IV vi vi V V",
+            ],
             &[
                 "i bVI bIII bVII",
                 "i bVII bVI bVII",
@@ -555,16 +585,31 @@ fn banks(genre: Genre) -> (&'static [&'static str], &'static [&'static str]) {
                 "i v bVI iv",
                 "i bIII bVII bVI",
                 "i bVI bVII V",
+                "i i bVI bVI bIII bIII bVII bVII",
+                "i bVI iv bVII i bVI bVII i",
+                "i i bVII bVII bVI bVI V V",
             ],
         ),
         Genre::Synthwave => (
-            &["I bVII IV IV", "vi IV I V", "I V vi IV"],
+            &[
+                "I bVII IV IV",
+                "vi IV I V",
+                "I bVII vi IV",
+                "I V bVII IV",
+                "I bIII bVII IV",
+                "vi bVII I V",
+                "I bVI bVII IV I bVII IV I",
+                "I V bVI bVII I V IV IV",
+            ],
             &[
                 "i bVI bIII bVII",
                 "i bVII bVI V",
                 "i bVImaj7 bIIImaj7 bVII",
                 "i iv bVII bIII",
                 "i bVI iv bVII",
+                "i bIII IV bVI",
+                "i bVII i bVI",
+                "i bVI i bVII i iv bVII i",
             ],
         ),
         Genre::HipHop => (
@@ -574,6 +619,9 @@ fn banks(genre: Genre) -> (&'static [&'static str], &'static [&'static str]) {
                 "IVmaj7 iii7 ii7 Imaj7",
                 "ii9 V9 Imaj9 Imaj9",
                 "vi7 ii7 V7 Imaj7",
+                "Imaj7 vi7 IV7 V7",
+                "ii7 ii7 V7 V7 Imaj7 Imaj7 vi7 vi7",
+                "Imaj7 iii7 vi7 IVmaj7 ii7 V7 Imaj7 Imaj7",
             ],
             &[
                 "i7 iv7",
@@ -581,18 +629,34 @@ fn banks(genre: Genre) -> (&'static [&'static str], &'static [&'static str]) {
                 "i7 bVImaj7 v7 iv7",
                 "i7 i7 bVImaj7 V7",
                 "iiø V7b9 i7 i7",
+                "i7 bVII7 bVImaj7 V7",
+                "i7 iv7 i7 V7",
+                "i7 i7 iv7 iv7 V7 V7 i7 i7",
             ],
         ),
         Genre::Trap => (
-            &["vi IV", "I vi IV V"],
+            &[
+                "vi IV",
+                "vi IV I V",
+                "I vi",
+                "vi bVII",
+                "I V vi IV",
+                "vi IV vi V",
+                "I bVII",
+                "vi bVI",
+                "I vi IV IV",
+            ],
             &[
                 "i bVI",
                 "i iv",
                 "i bII",
                 "i bVI iv V",
-                "i bVI bIII bVII",
-                "i v bVI bVII",
-                "i i bVI V",
+                "i v",
+                "i bVII",
+                "i i bVI bVII",
+                "i bVI i bII",
+                "i i bII bII",
+                "i bVII i iv",
             ],
         ),
         Genre::RnB => (
@@ -602,12 +666,43 @@ fn banks(genre: Genre) -> (&'static [&'static str], &'static [&'static str]) {
                 "ii9 V13 Imaj9 Imaj9",
                 "Imaj7 iii7 IVmaj7 V7sus4",
                 "vi9 ii9 V7sus4 Imaj9",
+                "Imaj9 iii7 vi9 ii9 V13 Imaj9",
+                "IVmaj7 V7 iii7 vi7 ii7 V7 Imaj7 Imaj7",
+                "Imaj9 Imaj9 IVmaj9 V13",
             ],
-            &["i9 iv9", "i9 bVImaj7 iv9 V7b9", "i9 bVIImaj7 bVImaj7 V7"],
+            &[
+                "i9 iv9",
+                "i9 bVImaj7 iv9 V7b9",
+                "i9 bVIImaj7 bVImaj7 V7",
+                "i9 iv9 V7b9 i9",
+                "iiø V7b9 i9 iv9",
+                "i9 bVImaj7 bVII7 V7b9",
+                "i9 i9 iv9 iv9 V7b9 V7b9 i9 i9",
+                "i9 bVIImaj7 iv9 V7b9",
+            ],
         ),
         Genre::Funk => (
-            &["I7 I7 IV7 I7", "I9 IV9", "I7 bVII7 IV7 I7"],
-            &["i7 IV7", "i9 IV9", "i7 i7 IV7 bVII7", "i7 bIII7 IV7 i7"],
+            &[
+                "I7 I7 IV7 I7",
+                "I9 IV9",
+                "I7 bVII7 IV7 I7",
+                "I7 I7 I7 IV7",
+                "I9 bVII9 IV9 I9",
+                "I7 IV7 I7 V7",
+                "I7 I7 bVII7 bVII7 IV7 IV7 I7 I7",
+                "I9 I9",
+                "I7 bIII7 IV7 I7",
+            ],
+            &[
+                "i7 IV7",
+                "i9 IV9",
+                "i7 i7 IV7 bVII7",
+                "i7 bIII7 IV7 i7",
+                "i7 i7 bVII7 IV7",
+                "i9 i9 IV9 bVII9",
+                "i7 IV7 i7 IV7",
+                "i7 i7 bVII7 bVII7 IV7 IV7 i7 i7",
+            ],
         ),
         Genre::Rock => (
             &[
@@ -616,39 +711,65 @@ fn banks(genre: Genre) -> (&'static [&'static str], &'static [&'static str]) {
                 "I V IV IV",
                 "I bIII IV I",
                 "I IV I V",
-                "vi IV I V",
-                "I V vi IV",
+                "I bVII bVI bVII",
+                "I IV bVII I",
+                "I V bVII IV I",
+                "I IV bVI bVII",
             ],
             &[
                 "i bVII bVI bVII",
                 "i bVI bVII i",
                 "i iv bVII bIII",
                 "i bIII bVII IV",
+                "i bVII i IV",
+                "i iv i V",
+                "i bVI IV i",
+                "i bVII IV i i bVI bVII i",
             ],
         ),
         Genre::Metal => (
-            &["i bVI bVII i"],
+            &[
+                "i bVI bVII i",
+                "i bII i bVII",
+                "i bVI bIII bVII",
+                "i i bII bVI",
+                "i bII bIII bII",
+                "i V bVI bVII",
+                "i bII bVI bII i i bVII i",
+                "i i bVI bII",
+            ],
             &[
                 "i bVI bVII i",
                 "i bII i bVII",
                 "i bVI bIII bVII",
                 "i iv bVI V",
                 "i i bII bVI",
+                "i bII iv bVII",
+                "i V bVI iv bII i",
+                "i bIII bII i",
             ],
         ),
         Genre::Jazz => (
             &[
-                "ii7 V7 Imaj7 VI7",
-                "Imaj7 vi7 ii7 V7",
-                "iii7 VI7 ii7 V7",
-                "Imaj7 VI7 ii7 V7",
                 "Imaj7 VI7 ii7 V7 iii7 VI7 ii7 V7",
-                "ii7 V7 Imaj7 Imaj7 iiø V7b9 vi7 vi7",
+                "iii7 VI7 ii7 V7 Imaj7 VI7 ii7 V7",
+                "ii7 V7 Imaj7 VI7 ii7 V7 Imaj7 Imaj7",
+                "Imaj7 Imaj7 ii7 V7 iii7 VI7 ii7 V7",
+                "Imaj7 VI7 ii7 V7 iii7 VI7 ii7 V7 Imaj7 Imaj7 IV7 IV7",
+                "ii7 V7 iii7 VI7 ii7 V7 Imaj7 VI7",
+                "Imaj7 IV7 iii7 VI7 ii7 V7 Imaj7 Imaj7",
+                "Imaj7 vi7 ii7 V7 iii7 VI7 ii7 V7",
+                "iii7 VI7 ii7 V7 Imaj7 IVmaj7 V7 Imaj7",
             ],
             &[
-                "iiø V7b9 i7 i7",
+                "iiø V7b9 i7 i7 iiø V7b9 i7 i7",
                 "i7 iv7 bVII7 bIIImaj7 bVImaj7 iiø V7b9 i7",
-                "i6 i6 iiø V7b9",
+                "i6 i6 iiø V7b9 i6 VI7 iiø V7b9",
+                "i7 VI7 iiø V7b9 i7 iv7 V7b9 i7",
+                "iiø V7b9 i7 VI7 iiø V7b9 i7 i7",
+                "i7 iv7 V7b9 i7 iiø V7b9 i7 i7",
+                "i7 VI7 iiø V7b9 i7 iv7 iiø V7b9",
+                "i7 i7 iv7 V7b9 i7 VI7 iiø V7b9",
             ],
         ),
         Genre::Blues => (
@@ -656,127 +777,293 @@ fn banks(genre: Genre) -> (&'static [&'static str], &'static [&'static str]) {
                 "I7 I7 I7 I7 IV7 IV7 I7 I7 V7 IV7 I7 V7",
                 "I7 IV7 I7 I7 IV7 IV7 I7 I7 V7 IV7 I7 V7",
                 "I7 IV7 I7 I7 IV7 IV7 I7 VI7 ii7 V7 I7 V7",
+                "I7 I7 I7 I7 IV7 IV7 I7 I7 V7 IV7 I7 I7",
+                "I7 IV7 I7 I7 IV7 IV7 I7 I7 V7 IV7 I7 IV7",
+                "I7 I7 IV7 IV7 I7 I7 V7 IV7 I7 V7 I7 I7",
+                "I7 I7 I7 I7 IV7 IV7 I7 I7 V7 V7 I7 I7",
+                "I7 IV7 I7 V7 IV7 IV7 I7 I7 V7 IV7 I7 V7",
             ],
-            &["i7 i7 i7 i7 iv7 iv7 i7 i7 bVI7 V7 i7 V7"],
+            &[
+                "i7 i7 i7 i7 iv7 iv7 i7 i7 bVI7 V7 i7 V7",
+                "i7 iv7 i7 i7 iv7 iv7 i7 i7 V7 iv7 i7 V7",
+                "i7 i7 i7 i7 iv7 iv7 i7 VI7 iiø V7 i7 V7",
+                "i7 iv7 i7 i7 iv7 iv7 i7 i7 bVI7 V7 i7 i7",
+                "i7 i7 iv7 iv7 i7 i7 V7 iv7 i7 V7 i7 i7",
+                "i7 IV7 i7 i7 IV7 IV7 i7 i7 V7 IV7 i7 V7",
+                "i7 i7 i7 i7 iv7 iv7 i7 i7 V7 V7 i7 i7",
+                "i7 iv7 i7 i7 iv7 iv7 i7 i7 V7 iv7 i7 i7",
+            ],
         ),
         Genre::Reggae => (
-            &["I IV", "I V", "I vi IV V", "IV V I I", "ii V"],
-            &["i iv", "i bVII", "i bVII bVI bVII", "i iv bVII i"],
+            &[
+                "I IV",
+                "I V",
+                "IV V I I",
+                "I vi IV V",
+                "I IV I V",
+                "ii V I IV",
+                "I V IV I",
+            ],
+            &[
+                "i iv",
+                "i bVII",
+                "i bVII bVI bVII",
+                "i iv bVII i",
+                "i bVI bVII i",
+                "i iv i V",
+                "i bVI",
+                "i V",
+                "i iv bVII V",
+            ],
         ),
         Genre::Latin => (
-            &["I IV V IV", "I V7 V7 I", "I IV V7 I"],
-            &["i iv V7 i", "i bVII bVI V7", "i bVI bVII i", "iv V7 i i"],
+            &[
+                "I IV V IV",
+                "I V7 V7 I",
+                "I IV V7 I",
+                "I IV I V7",
+                "ii7 V7 I I",
+                "I vi ii V7",
+                "I IV V7 I IV V7 I I",
+                "I I IV V7",
+            ],
+            &[
+                "i iv V7 i",
+                "i bVII bVI V7",
+                "iv V7 i i",
+                "i iv i V7",
+                "i bVI V7 i",
+                "iiø V7 i i",
+                "i iv V7 V7 i i iv V7",
+                "i bVII i V7",
+            ],
         ),
         Genre::Bossa => (
             &[
                 "Imaj7 II7 ii7 V7",
                 "Imaj7 Imaj7 II7 II7 ii7 V7 Imaj7 V7",
-                "ii7 V7 Imaj7 VI7",
+                "ii7 V7 Imaj7 VI7 ii7 V7 Imaj7 Imaj7",
                 "Imaj7 bVII7 Imaj7 bVII7",
+                "Imaj7 iv7 Imaj7 V7",
+                "iii7 VI7 ii7 V7 Imaj7 VI7 ii7 V7",
+                "Imaj7 VI7 ii7 V7 Imaj7 Imaj7",
+                "Imaj7 iv7 bVII7 Imaj7 ii7 V7 Imaj7 Imaj7",
             ],
-            &["i7 iv7 iiø V7b9", "i6 i6 iv7 V7b9"],
+            &[
+                "i7 iv7 iiø V7b9",
+                "i6 i6 iv7 V7b9",
+                "i7 VI7 iiø V7b9 i7 i7 i7",
+                "i7 iv7 V7b9 i7",
+                "iiø V7b9 i6 VI7",
+                "i7 bVImaj7 iiø V7b9",
+                "i7 iv7 iiø V7b9 i7 i7 i7 i7",
+                "i6 VI7 iiø V7b9 i6 i6 i6",
+            ],
         ),
         Genre::Afro => (
             &[
+                "I IV I V",
+                "I bVII IV I",
+                "I IV V IV",
                 "I vi IV V",
-                "vi IV I V",
-                "IVmaj7 V7 iii7 vi7",
-                "ii7 iii7 IVmaj7 V",
-                "I IV vi V",
+                "I IV I IV",
+                "ii V I IV",
+                "I V IV V",
+                "I IV vi V I IV V I",
             ],
-            &["i7 iv7", "i9 iv9 bVII9 bIIImaj7", "i bVI bVII i"],
+            &[
+                "i7 iv7",
+                "i bVII IV i",
+                "i iv i V",
+                "i bVII i IV",
+                "i iv bVII i",
+                "i7 IV7 i7 bVII7",
+                "i iv V i i iv i V",
+                "i bVII IV V",
+            ],
         ),
         Genre::Ambient => (
             &[
                 "Imaj7 IVmaj7",
-                "Isus2 vi7 IVmaj7 IVmaj7",
-                "Iadd9 Iadd9 IVmaj7 IVmaj7",
-                "Imaj7 iii7 IVmaj7 IVmaj7",
+                "Isus2 IVmaj7",
+                "Iadd9 IVmaj7",
+                "Imaj7 iii7 IVmaj7",
                 "I II I II",
+                "Imaj7 vi7 IVmaj7 Imaj7",
+                "Isus2 vi7 IVmaj7 IVmaj7",
+                "Imaj7 Imaj7 IVmaj7 IVmaj7",
             ],
-            &["i9 bVImaj7", "i bVImaj7 bIIImaj7 bVII", "i9 i9 iv9 bVImaj7"],
+            &[
+                "i9 bVImaj7",
+                "i9 iv9",
+                "i bVImaj7 bIIImaj7 bVII",
+                "i9 i9 iv9 bVImaj7",
+                "i9 bVII i9 bVImaj7",
+                "iadd9 bVImaj7",
+                "i9 i9 i9 bVImaj7",
+                "i9 iv9 i9 bVImaj7",
+            ],
         ),
         Genre::Country => (
             &[
                 "I IV I V",
                 "I V IV I",
                 "I IV V I",
-                "I vi IV V",
                 "I I IV IV V V I I",
+                "I IV V IV",
+                "I V I IV",
+                "I IV I IV I V I I",
             ],
-            &["i bVII bVI bVII", "vi IV I V"],
+            &[
+                "i bVII i V",
+                "i iv i V",
+                "i bVII bVI V",
+                "i iv V i",
+                "i i iv iv V V i i",
+                "i bVII i iv",
+                "i V i IV",
+                "i iv i iv i V i i",
+            ],
         ),
         Genre::World => (
-            &["I bII I bVII", "I bII I iv", "I IV V I"],
-            &["i bII i bII", "i bII bIII bII", "i bVII bVI V", "i iv V7 i"],
+            &[
+                "I bII I bVII",
+                "I bII I iv",
+                "I IV V I",
+                "I bVII I IV",
+                "I bII bVII I",
+                "I iv I V",
+                "I bII I bII I IV V I",
+            ],
+            &[
+                "i bII i bII",
+                "i bII bIII bII",
+                "i bVII bVI V",
+                "i iv V7 i",
+                "i bII iv i",
+                "i bVII i bII",
+                "i bII i iv i bVII i i",
+                "i iv i bII",
+            ],
         ),
         Genre::Classical => (
             &[
-                "I IV V I",
-                "I vi ii V",
+                "I IV V I I IV V I",
+                "I vi ii V I IV V I",
                 "I V vi iii IV I IV V",
-                "I ii V I",
-                "I IV ii V",
+                "I ii V7 I I IV V I",
+                "I IV ii V I vi V I",
+                "I V I IV ii V I I",
+                "I iii IV V I ii V I",
+                "I IV I V I vi ii V",
+                "I V vi iii ii V I I",
             ],
-            &["i iv V i", "i bVI iiø V", "i iv bVII bIII bVI iiø V i"],
+            &[
+                "i iv V i i iv V i",
+                "i VI iv V i iv V i",
+                "i bVI iiø V i iv V i",
+                "i iv i V i VI V i",
+                "i v iv V i iv V i",
+                "i VI III VII i iv V i",
+                "i iv bVI V i iv V i",
+                "i VI iv iio V i V i",
+            ],
         ),
-        // Circle-of-fifths sequences, Pachelbel's ground and the lament bass.
         Genre::Baroque => (
             &[
-                "I IV V I",
                 "I V vi iii IV I IV V",
                 "I IV viio iii vi ii V I",
-                "I vi IV V",
-                "I V vi IV ii V I I",
+                "I IV V I vi IV V I",
+                "I ii V I IV V I I",
+                "I vi ii V I IV V I",
+                "I V I IV ii V I I",
+                "I IV I V vi ii V I",
+                "I vi IV V I ii V I",
+                "I V viio I IV ii V I",
             ],
             &[
-                "i iv V i",
-                "i iv bVII bIII bVI iiø V i",
-                "i bVII bVI V",
-                "i v bVI bIII iv i iv V",
+                "i iv V i i iv V i",
+                "i iv bVII III bVI iiø V i",
+                "i v bVI III iv i V i",
+                "i VI III VII i iv V i",
+                "i iv i V i VI V i",
+                "i bVII VI V i iv V i",
+                "i V i iv iiø V i i",
+                "i iv VI iiø V i V i",
             ],
         ),
-        // Borrowed iv, Neapolitan bII, chromatic mediants.
         Genre::Romantic => (
             &[
-                "I vi IV V7",
-                "I iii IV iv",
-                "I bVI IV V7",
-                "I vi ii V7",
-                "I III7 vi IV",
+                "I vi IV V7 I iii IV V7",
+                "I iii IV iv I IV V7 I",
+                "I bVI IV V7 I vi V7 I",
+                "I vi ii V7 I IV V7 I",
+                "I III7 vi IV I ii V7 I",
+                "I IV iv I V7 I IV I",
+                "I bIII IV V7 I vi V7 I",
+                "I viio vi IV I ii V7 I",
+                "I III vi IV iv I V7 I",
             ],
             &[
-                "i iv V7 i",
-                "i bVI iv V7",
-                "i bII V7 i",
-                "i bVI bIII V7",
-                "i iv bVI V7",
+                "i iv V7 i i VI iv V7",
+                "i bVI iv V7 i iv V7 i",
+                "i bII V7 i i iv V7 i",
+                "i bVI bIII V7 i iv V7 i",
+                "i iv bVI V7 i bII V7 i",
+                "i III iv V7 i VI V7 i",
+                "i bVI III V7 i iv V7 i",
+                "i iv i V7 i bVI V7 i",
             ],
         ),
-        // Planing extended chords, Lydian II, Dorian IV.
         Genre::Impressionist => (
             &[
-                "Imaj7 IImaj7",
-                "Imaj9 IVmaj9",
+                "Imaj7 IImaj7 Imaj7 IImaj7",
+                "Imaj9 IVmaj9 Imaj9 IVmaj9",
                 "Iadd9 IImaj7 Iadd9 IImaj7",
                 "Imaj7 bVIImaj7 IVmaj7 Imaj7",
                 "vi9 IVmaj7 Imaj7 V7sus4",
+                "Imaj7 IIImaj7 VImaj7 IVmaj7",
+                "Imaj9 iii7 VImaj7 IVmaj7",
+                "Imaj7 IImaj7 VImaj7 IVmaj7",
             ],
-            &["i9 IV9", "i9 bVIImaj7 bVImaj7 bVIImaj7", "i9 i9 IV7 IV7"],
+            &[
+                "i9 IV9 i9 IV9",
+                "i9 bVIImaj7 bVImaj7 bVIImaj7",
+                "i9 i9 IV7 IV7",
+                "i9 bIIImaj7 bVImaj7 i9",
+                "i9 IV9 bVIImaj7 i9",
+                "i9 v7 bVImaj7 IV9",
+                "i9 bVImaj7 IV9 i9",
+                "i9 IV9 v7 bVImaj7",
+            ],
         ),
-        // Slow harmonic rhythm so the ostinato does the work.
         Genre::Minimalist => (
-            &["I V vi IV", "Isus2 Isus2 IVmaj7 IVmaj7", "vi IV I V", "I I IV IV"],
-            &["i bVI bIII bVII", "i i bVI bVII", "i bVII bVI bVII"],
+            &[
+                "I I IV IV",
+                "Isus2 Isus2 IVmaj7 IVmaj7",
+                "I V I V",
+                "I IV I IV",
+                "I I I IV",
+                "vi IV vi IV",
+                "Iadd9 Iadd9 IVmaj7 IVmaj7",
+                "I IV V IV",
+            ],
+            &[
+                "i i bVI bVII",
+                "i bVII i bVII",
+                "i i iv iv",
+                "i bVI i bVI",
+                "i i i bVII",
+                "i v i v",
+                "i bVII i bVII i i i i",
+                "i i iv iv i i bVII bVII",
+            ],
         ),
         // Epic film harmony: modal mixture and minor-key loops.
         Genre::Cinematic => (
             &[
-                "I V vi IV",
                 "I bVI bVII I",
-                "IV I V vi",
                 "I iii IV iv",
-                "vi IV I V",
                 // Gladiator "Now We Are Free": a Lydian-ish II chord rising to iii and back.
                 "I II iii II",
                 // Lion King / Planet Earth II: plagal sway and the I–V–vi–IV loop with a sus turn.
@@ -785,6 +1072,9 @@ fn banks(genre: Genre) -> (&'static [&'static str], &'static [&'static str]) {
                 // Modal mixture: borrowed bVI / bVII lift a major key with minor-key colour.
                 "I bVII bVI bVII",
                 "I bVI bIII bVII",
+                "I bVI IV I I bVII IV I",
+                "I V bVI bVII I IV I I",
+                "I iii bVI bVII I V I I",
             ],
             &[
                 "i bVI bIII bVII",
@@ -830,8 +1120,43 @@ fn bridge_bank(genre: Genre, minor: bool) -> &'static [&'static str] {
         (Genre::Classical | Genre::Baroque | Genre::Romantic, true) => {
             &["bVI iv V i", "iv bVII bIII bVI", "bII V i i", "iv V i bVI"]
         }
-        (_, false) => &["vi IV I V", "IV V vi vi", "ii V I vi", "bVI bVII I I", "iv iv I I"],
-        (_, true) => &["bVI bVII i i", "iv v bVI bVII", "bIII bVII iv V", "bVI iv V V"],
+        (Genre::Pop, false) => &["IV V iii vi", "ii V I vi", "IV iv I I", "vi ii V I"],
+        (Genre::Pop, true) => &["bVI bVII i i", "iv V i i", "bIII bVII i V", "iv iv V V"],
+        (Genre::Edm, false) => &["IV IV V V", "vi IV V V", "ii IV I V"],
+        (Genre::Edm, true) => &["bVI bVII i i", "iv bVI bVII V", "bIII bVII i i"],
+        (Genre::Synthwave, false) => &["bVII IV I I", "vi bVII IV V", "I bVI bVII I"],
+        (Genre::Synthwave, true) => &["bVI bVII i i", "iv bVII i i", "bIII bVI bVII i"],
+        (Genre::HipHop, false) => &["IVmaj7 V7 iii7 vi7", "ii7 V7 Imaj7 Imaj7", "vi7 IV7 ii7 V7"],
+        (Genre::HipHop, true) => &["iv7 V7 i7 i7", "bVImaj7 V7 i7 i7", "iiø V7b9 i7 i7"],
+        (Genre::Trap, false) => &["IV V vi vi", "vi IV V V", "I bVII vi vi"],
+        (Genre::Trap, true) => &["bVI bVII i i", "iv bII i i", "bVI iv V V"],
+        (Genre::RnB, false) => &["IVmaj9 V13 iii7 vi9", "ii9 V13 Imaj9 Imaj9", "vi9 IV9 ii9 V13"],
+        (Genre::RnB, true) => &["iv9 V7b9 i9 i9", "bVImaj7 V7b9 i9 i9", "iiø V7b9 i9 iv9"],
+        (Genre::Funk, false) => &["IV9 IV9 I9 I9", "I7 IV7 bVII7 I7", "V7 IV7 I7 I7"],
+        (Genre::Funk, true) => &["IV7 IV7 i7 i7", "i7 bVII7 IV7 i7", "iv7 V7 i7 i7"],
+        (Genre::Rock, false) => &["IV IV I I", "bVII IV I I", "V IV I I"],
+        (Genre::Rock, true) => &["bVII bVI i i", "iv bVII i i", "bVI bVII i V"],
+        (Genre::Metal, false) | (Genre::Metal, true) => &["bII bVII i i", "bVI iv i i", "bII bVI bVII i"],
+        (Genre::Reggae, false) => &["IV IV I I", "V IV I I", "ii V I I"],
+        (Genre::Reggae, true) => &["iv iv i i", "bVII iv i i", "bVI V i i"],
+        (Genre::Latin, false) => &["IV V7 I I", "ii7 V7 I I", "IV IV V7 I"],
+        (Genre::Latin, true) => &["iv V7 i i", "bVI V7 i i", "iiø V7 i i"],
+        (Genre::Bossa, false) => &["II7 V7 Imaj7 Imaj7", "iii7 VI7 ii7 V7", "IVmaj7 V7 Imaj7 Imaj7"],
+        (Genre::Bossa, true) => &["iv7 V7b9 i7 i7", "iiø V7b9 i7 i7", "VI7 iiø V7b9 i7"],
+        (Genre::Afro, false) => &["IV V I I", "I IV V IV", "ii V I IV"],
+        (Genre::Afro, true) => &["iv V i i", "bVII IV i i", "iv iv V i"],
+        (Genre::Ambient, false) => &["IVmaj7 Imaj7", "ii7 V7 Imaj7 Imaj7", "vi7 IVmaj7"],
+        (Genre::Ambient, true) => &["bVImaj7 i9", "iv9 i9", "bVII i9"],
+        (Genre::Country, false) => &["IV IV V V", "I IV V I", "V IV I I"],
+        (Genre::Country, true) => &["iv iv V V", "i iv V i", "bVII IV i i"],
+        (Genre::World, false) => &["bII V I I", "iv V I I", "bVII IV I I"],
+        (Genre::World, true) => &["bII V i i", "iv V i i", "bVII bII i i"],
+        (Genre::Impressionist, false) => &["IImaj7 V7sus4 Imaj7 Imaj7", "bVIImaj7 IVmaj7 Imaj7 Imaj7"],
+        (Genre::Impressionist, true) => &["IV9 V7 i9 i9", "bVIImaj7 bVImaj7 i9 i9"],
+        (Genre::Minimalist, false) => &["IV IV I I", "V V I I", "IV V I I"],
+        (Genre::Minimalist, true) => &["bVII bVII i i", "iv iv i i", "bVI bVII i i"],
+        (Genre::Cinematic, false) => &["bVI bVII I I", "IV iv I I", "ii V I I"],
+        (Genre::Cinematic, true) => &["bVI bVII i i", "iv V i i", "bII V i i"],
     }
 }
 
@@ -1903,44 +2228,88 @@ pub fn apply_dynamics(vels: &mut [u8], start: Dynamic, end: Dynamic) {
     }
 }
 
-/// Timpani part. Baroque/Classical drums are tuned to tonic and dominant only
-/// (as in Haydn and Mozart); later styles follow the chord root. `roll`
-/// writes a 16th-note roll over the last two bars to drive a crescendo.
+/// Timpani pitch in the classical sweet spot (about F2–F3). The lower drum
+/// takes the dominant, the upper drum the tonic — standard two-drum tuning.
+fn timpani_note(pc: u8, tonic: u8) -> u8 {
+    let pc = pc % 12;
+    let tonic = tonic % 12;
+    // Place the tonic on C3–B3 (48–59), dominant a fifth below when that stays >= F2.
+    let upper = 48 + tonic;
+    if pc == tonic {
+        upper
+    } else {
+        let lower = 48 + pc;
+        if lower >= upper {
+            lower - 12
+        } else {
+            lower
+        }
+        .clamp(41, 57)
+    }
+}
+
+/// Timpani part. Baroque and Classical drums stay on tonic and dominant and
+/// mostly mark cadences, not every bar. Later styles may follow the chord root
+/// but still avoid a four-on-the-floor kick pattern. `roll` writes an eighth-note
+/// roll that swells, not a stream of full-velocity sixteenths.
 pub fn render_timpani(prog: &[Chord], key: u8, genre: Genre, energy: u8, roll: bool, rng: &mut Rng) -> PolyPart {
     let bars = prog.len().max(1);
     let mut part = PolyPart::silent(bars * STEPS_PER_BAR);
-    let drum = |pc: u8| 41 + (pc + 12 - 5) % 12;
     let (tonic_pc, dom_pc) = (key % 12, (key + 7) % 12);
+    let concert = matches!(genre, Genre::Baroque | Genre::Classical | Genre::Romantic);
+    let strict = matches!(genre, Genre::Baroque | Genre::Classical);
     for (bar, chord) in prog.iter().enumerate() {
         let root = chord.root_pc(key);
         let pcs = chord.core_pcs(key);
-        let note = if matches!(genre, Genre::Baroque | Genre::Classical) {
+        let prev_root = if bar > 0 { prog[bar - 1].root_pc(key) } else { root };
+        let next_root = prog.get(bar + 1).map(|c| c.root_pc(key));
+        let cadence = root == tonic_pc && (bar + 1 == bars || bar % 4 == 3 || prev_root == dom_pc);
+        let half = root == dom_pc
+            && (bar + 1 == bars || next_root == Some(tonic_pc) || bar % 4 == 3 || bar % 4 == 2);
+        let note_pc = if strict {
             if root == dom_pc || (!pcs.contains(&tonic_pc) && pcs.contains(&dom_pc)) {
-                Some(drum(dom_pc))
+                Some(dom_pc)
             } else if pcs.contains(&tonic_pc) {
-                Some(drum(tonic_pc))
+                Some(tonic_pc)
             } else {
                 None
             }
+        } else if concert && (root == tonic_pc || root == dom_pc) {
+            Some(if root == dom_pc { dom_pc } else { tonic_pc })
         } else {
-            Some(drum(root))
+            Some(root)
         };
-        let Some(note) = note else { continue };
-        let fifth = drum((root + 7) % 12);
+        let Some(pc) = note_pc else { continue };
+        // Concert writing: rest through the phrase and speak on the cadence,
+        // the dominant arrival, or once at the start of a loud section.
+        if concert && !cadence && !half && !(energy >= 3 && bar % 4 == 0) {
+            continue;
+        }
+        let note = timpani_note(pc, tonic_pc);
         let base = bar * STEPS_PER_BAR;
-        let hits: Vec<(usize, u8)> = if roll && bar + 2 >= bars {
-            (0..STEPS_PER_BAR).map(|s| (s, note)).collect()
+        if roll && bar + 2 >= bars {
+            for s in (0..STEPS_PER_BAR).step_by(2) {
+                let swell = 58 + (s as i32) * 2;
+                part.steps[base + s] = vec![note];
+                part.holds[base + s] = 2;
+                part.vels[base + s] = humanize(rng, swell, 3);
+            }
+            continue;
+        }
+        let hits: &[(usize, i32)] = if concert {
+            &[(0, 78)]
         } else {
             match energy {
-                0..=2 => vec![(0, note)],
-                3 => vec![(0, note), (8, note)],
-                _ => vec![(0, note), (4, note), (8, fifth), (12, note), (14, note)],
+                0..=2 => &[(0, 72)],
+                3 => &[(0, 80), (8, 68)],
+                _ => &[(0, 86), (8, 74)],
             }
         };
-        for (s, n) in hits {
-            part.steps[base + s] = vec![n];
-            part.holds[base + s] = if roll { 1 } else { 4 };
-            part.vels[base + s] = humanize(rng, if s % 8 == 0 { 104 } else { 86 }, 5);
+        for &(s, vel) in hits {
+            part.steps[base + s] = vec![note];
+            // Let the head ring instead of choking it after one beat.
+            part.holds[base + s] = 12;
+            part.vels[base + s] = humanize(rng, vel, 4);
         }
     }
     part
@@ -2027,6 +2396,59 @@ mod tests {
     }
 
     #[test]
+    fn each_genre_has_its_own_progressions() {
+        let genres = [
+            Genre::Pop, Genre::Edm, Genre::Synthwave, Genre::HipHop, Genre::Trap, Genre::RnB,
+            Genre::Funk, Genre::Rock, Genre::Metal, Genre::Jazz, Genre::Blues, Genre::Reggae,
+            Genre::Latin, Genre::Bossa, Genre::Afro, Genre::Ambient, Genre::Country, Genre::World,
+            Genre::Classical, Genre::Baroque, Genre::Romantic, Genre::Impressionist,
+            Genre::Minimalist, Genre::Cinematic,
+        ];
+        for g in genres {
+            let (maj, min) = banks(g);
+            let need = match g {
+                Genre::Jazz | Genre::Blues | Genre::Classical | Genre::Baroque | Genre::Romantic | Genre::Cinematic => 8,
+                Genre::Trap | Genre::Reggae | Genre::Funk => 6,
+                _ => 7,
+            };
+            assert!(maj.len() >= need, "{g:?} major bank has only {}", maj.len());
+            assert!(min.len() >= need, "{g:?} minor bank has only {}", min.len());
+        }
+        // Neighbouring genres should not share the same major vocabulary.
+        let signature = |g: Genre| banks(g).0.join("|");
+        for (i, a) in genres.iter().enumerate() {
+            for b in genres.iter().skip(i + 1) {
+                assert_ne!(signature(*a), signature(*b), "{a:?} and {b:?} share a major bank");
+            }
+        }
+        for g in [Genre::Classical, Genre::Baroque, Genre::Romantic] {
+            let (maj, min) = banks(g);
+            for text in maj.iter().chain(min.iter()) {
+                let n = text.split_whitespace().count();
+                assert_eq!(n, 8, "{g:?} phrase should be an 8-bar period ({n}): {text}");
+                assert!(!text.starts_with("I V vi IV"), "{g:?} opens like a pop loop: {text}");
+            }
+        }
+        for text in banks(Genre::Jazz).0.iter().chain(banks(Genre::Jazz).1.iter()) {
+            let n = text.split_whitespace().count();
+            assert!(n >= 8, "jazz phrase too short ({n}): {text}");
+        }
+        assert!(banks(Genre::Trap).0.iter().any(|t| t.split_whitespace().count() == 2));
+        assert!(banks(Genre::Reggae).0.iter().any(|t| t.split_whitespace().count() == 2));
+        for text in banks(Genre::Blues).0.iter().chain(banks(Genre::Blues).1.iter()) {
+            assert_eq!(text.split_whitespace().count(), 12, "blues form is 12 bars: {text}");
+        }
+        // Classical harmony must not reuse the house/pop axis.
+        let axis = ["I V vi IV", "vi IV I V", "i bVI bIII bVII"];
+        for g in [Genre::Classical, Genre::Baroque, Genre::Romantic] {
+            let (maj, min) = banks(g);
+            for text in maj.iter().chain(min.iter()) {
+                assert!(!axis.contains(text), "{g:?} still uses {text}");
+            }
+        }
+    }
+
+    #[test]
     fn voice_leading_moves_little() {
         let prog = parse_progression("I vi IV V");
         let mut prev = Vec::new();
@@ -2094,10 +2516,35 @@ mod tests {
     fn classical_timpani_only_tonic_and_dominant() {
         let prog = parse_progression("I IV V I vi ii V I");
         let p = render_timpani(&prog, 0, Genre::Classical, 3, false, &mut Rng::new(1));
-        for n in p.steps.iter().flatten() {
+        let hits: Vec<u8> = p.steps.iter().flatten().copied().collect();
+        assert!(!hits.is_empty(), "classical cadence should get a timpani stroke");
+        for n in &hits {
             assert!(*n % 12 == 0 || *n % 12 == 7, "timpani on {n}");
+            assert!((41..=59).contains(n), "timpani out of range {n}");
         }
+        // A classical phrase must not pulse on every beat.
+        let struck = p.steps.iter().filter(|s| !s.is_empty()).count();
+        assert!(struck <= prog.len(), "timpani too busy: {struck} strokes in {} bars", prog.len());
         assert_eq!(cadence_name(&prog, false), Some("perfect cadence (V–I)"));
+        // Dominant drums answer the tonic on the half cadence.
+        let dom = render_timpani(&parse_progression("I IV V I"), 0, Genre::Classical, 4, false, &mut Rng::new(2));
+        assert!(dom.steps.iter().flatten().any(|n| n % 12 == 7), "expected a dominant timpani stroke");
+    }
+
+    #[test]
+    fn concert_styles_use_concert_harmony() {
+        use crate::styles::GenerateStyle;
+        let g = |label: &str| genre_for(GenerateStyle::named(label).unwrap());
+        assert_eq!(g("Classical Sonata"), Genre::Classical);
+        assert_eq!(g("Classical Minuet"), Genre::Classical);
+        assert_eq!(g("String Quartet"), Genre::Classical);
+        assert_eq!(g("Piano Étude"), Genre::Classical);
+        assert_eq!(g("Choir Hymn"), Genre::Classical);
+        assert_eq!(g("Fanfare"), Genre::Classical);
+        assert_eq!(g("Renaissance Dance"), Genre::Baroque);
+        assert_eq!(g("Gregorian Chant"), Genre::Baroque);
+        assert_eq!(g("Opera Aria"), Genre::Romantic);
+        assert_ne!(g("Drone Hymn 4st"), Genre::Classical);
     }
 
     #[test]

@@ -124,6 +124,11 @@ function melodicIdFromPreset(inst: CoreInstrument): InstrumentKind {
   const kind = inst.kind;
   const prog = inst.sf_program ?? 0;
 
+  // Timpani is GM program 47. Older projects stored it as tuned percussion or strings.
+  if (inst.name.toLowerCase().includes("timp") || ((prog & 127) === 47 && kind !== "DrumKit")) {
+    return "gm-047-timpani";
+  }
+
   if (kind === "DrumKit") {
     // Prefer exact mobile kit id by desktop preset name / drum program.
     const byLabel = INSTRUMENTS.find(
@@ -197,7 +202,8 @@ function resolveInstrument(
     : undefined;
   if (preset) return melodicIdFromPreset(preset);
   const lower = trackName.toLowerCase();
-  if (lower.includes("drum") || lower.includes("kit") || lower.includes("timp")) return "kit";
+  if (lower.includes("timp")) return "gm-047-timpani";
+  if (lower.includes("drum") || lower.includes("kit")) return "kit";
   if (lower.includes("bass")) return "bass";
   if (lower.includes("pad") || lower.includes("string")) return "strings";
   return "piano";

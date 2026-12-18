@@ -670,7 +670,7 @@ function renderGenerate(): string {
         : `<div class="editor-tools gen-grid">
             <label class="field"><span>Chords</span>
               <select data-act="gen-chords">
-                ${[4, 6, 8].map((n) => `<option value="${n}" ${gen.chordCount === n ? "selected" : ""}>${n}</option>`).join("")}
+                ${[2, 4, 6, 8, 12].map((n) => `<option value="${n}" ${gen.chordCount === n ? "selected" : ""}>${n}</option>`).join("")}
               </select>
             </label>
             <label class="field"><span>Wildness ${Math.round(gen.wildness * 100)}</span>
@@ -1686,7 +1686,7 @@ function bind() {
     render();
   });
   root.querySelector<HTMLSelectElement>('[data-act="gen-chords"]')?.addEventListener("change", (ev) => {
-    gen.chordCount = Number((ev.target as HTMLSelectElement).value) as 4 | 6 | 8;
+    gen.chordCount = Number((ev.target as HTMLSelectElement).value);
     render();
   });
   root.querySelector<HTMLInputElement>('[data-act="gen-wild"]')?.addEventListener("input", (ev) => {

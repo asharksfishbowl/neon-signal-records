@@ -383,7 +383,8 @@ fn timpani_plays(sec: Section, genre: Genre, crescendo: bool) -> bool {
 }
 
 /// Stretch / shrink section lengths so songs aren't locked to the same bar grid.
-fn vary_form_bars(form: Vec<(Section, usize)>, rng: &mut Rng) -> Vec<(Section, usize)> {
+/// Blues heads stay 12 bars, and concert periods stay whole 8-bar phrases.
+fn vary_form_bars(form: Vec<(Section, usize)>, genre: Genre, rng: &mut Rng) -> Vec<(Section, usize)> {
     if form.iter().any(|(s, _)| matches!(s, Section::Pass(_))) {
         return form;
     }
@@ -391,12 +392,50 @@ fn vary_form_bars(form: Vec<(Section, usize)>, rng: &mut Rng) -> Vec<(Section, u
         .into_iter()
         .map(|(sec, bars)| {
             let bars = bars.max(2);
+            if genre == Genre::Blues && matches!(sec, Section::Head | Section::Solo) {
+                return (sec, 12);
+            }
+            let concert_body = matches!(
+                genre,
+                Genre::Classical | Genre::Baroque | Genre::Romantic | Genre::Jazz | Genre::Bossa
+            ) && !matches!(sec, Section::Intro | Section::Outro | Section::Coda | Section::Break);
+            if concert_body {
+                let next = *rng.pick(&[bars, bars, bars, bars * 2]);
+                return (sec, next.clamp(8, 32));
+            }
             let next = if matches!(sec, Section::Intro | Section::Outro | Section::Coda | Section::Break) {
                 *rng.pick(&[bars / 2, bars, bars, bars * 2])
             } else {
                 *rng.pick(&[bars, bars, bars * 2, (bars * 3) / 2, bars / 2])
             };
             (sec, next.clamp(2, 32))
+        })
+        .collect()
+}
+
+/// Grow a body section to whole phrases when the progression is longer than the form slot.
+fn align_form_to_phrases(
+    form: Vec<(Section, usize)>,
+    progs: &[Vec<Chord>; 3],
+    genre: Genre,
+) -> Vec<(Section, usize)> {
+    form.into_iter()
+        .map(|(sec, bars)| {
+            if genre == Genre::Blues && matches!(sec, Section::Head | Section::Solo) {
+                return (sec, 12);
+            }
+            if matches!(sec, Section::Intro | Section::Outro | Section::Coda | Section::Break | Section::Pass(_)) {
+                return (sec, bars);
+            }
+            let phrase = progs[sec.progression_slot()].len();
+            if phrase >= 8 && bars < phrase {
+                (sec, phrase.min(32))
+            } else if phrase >= 8 && bars % phrase != 0 {
+                let n = bars.div_ceil(phrase).max(1);
+                (sec, (n * phrase).min(32))
+            } else {
+                (sec, bars)
+            }
         })
         .collect()
 }
@@ -414,17 +453,17 @@ fn section_progression(
         chords.push(tonic_chord(genre, minor));
     }
     let want = bars.max(1);
-    // Don't force a 4-chord pad when the section is only 2 bars.
-    let min_loop = want.min(4).max(1);
-    while chords.len() < min_loop {
-        let again = chords.clone();
-        chords.extend(again);
+    // A short coda keeps the cadence: take the end of the phrase, not the opening loop.
+    if chords.len() > want {
+        let start = chords.len() - want;
+        chords = chords[start..].to_vec();
+    } else {
+        let phrase = chords.clone();
+        while chords.len() < want {
+            chords.extend(phrase.iter().copied());
+        }
+        chords.truncate(want);
     }
-    while chords.len() < want {
-        let again = chords.clone();
-        chords.extend(again);
-    }
-    chords.truncate(want);
     if matches!(section, Section::Outro | Section::Coda) {
         if let Some(last) = chords.last_mut() {
             *last = tonic_chord(genre, minor);
@@ -642,7 +681,7 @@ pub fn ensure_play_along_track(project: &mut Project) -> usize {
 fn orchestral_names(genre: Genre, role: TrackRole, dup: usize) -> &'static [&'static str] {
     use Genre::*;
     match (role, dup > 0) {
-        (TrackRole::Drums, _) => &["Timpani Orch", "Timpani"],
+        (TrackRole::Drums, _) => &["Timpani Orch"],
         (TrackRole::Bass, _) => match genre {
             Baroque | Romantic | Minimalist => &["Solo Cello", "Contrabass"],
             _ => &["Contrabass", "Solo Cello"],
@@ -1153,9 +1192,9 @@ fn resize_ensemble(
             if still_kit {
                 if let Some(inst) = pick_named(
                     project,
-                    &["Timpani Orch", "Timpani", "Timpani Orch Live"],
+                    &["Timpani Orch", "Timpani Orch Live", "Timpani"],
                     rng,
-                    Some(InstrumentKind::PercussionTuned),
+                    Some(InstrumentKind::MelodicSf),
                     &[],
                 ) {
                     let _ = project.assign_instrument(t, inst);
@@ -1278,7 +1317,7 @@ pub fn apply_generate_song(
         let bars = progs[0].len().clamp(4, 8);
         form.into_iter().map(|(s, _)| (s, bars)).collect()
     } else {
-        vary_form_bars(form, &mut rng)
+        align_form_to_phrases(vary_form_bars(form, genre, &mut rng), &progs, genre)
     };
     let (swing, swing_unit) = swing_for(style);
     let orchestral = genre.is_orchestral();
@@ -1331,7 +1370,7 @@ pub fn apply_generate_song(
     let seed_base = rng.next();
     for (si, &(sec, bars)) in unique.iter().enumerate() {
         let chords = section_progression(sec, bars, &progs, genre, minor);
-        let chord_names: Vec<String> = chords.iter().take(4).map(|c| c.name(key)).collect();
+        let chord_names: Vec<String> = chords.iter().take(12).map(|c| c.name(key)).collect();
         let (dyn_start, dyn_end) = if cathartic && sec == Section::Coda {
             (Dynamic::P, Dynamic::Pp)
         } else {
@@ -1789,6 +1828,19 @@ mod tests {
             }
             if label.contains("Rondo") {
                 assert!(msg.contains("Rondo"), "{msg}");
+            }
+            if label == "Classical Sonata" {
+                assert!(
+                    (project.tempo_bpm - 108.0).abs() <= 4.0,
+                    "sonata tempo {} should sit near 108, not house tempo",
+                    project.tempo_bpm
+                );
+                let timp = project.tracks.iter().find_map(|t| {
+                    t.instrument.and_then(|id| project.instrument(id)).filter(|i| i.name.contains("Timpani"))
+                });
+                let timp = timp.expect("sonata timpani");
+                assert_eq!(timp.kind, InstrumentKind::MelodicSf, "{}", timp.name);
+                assert_eq!(timp.sf_program, 47, "{}", timp.name);
             }
         }
     }

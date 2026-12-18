@@ -222,123 +222,123 @@ function banks(genre: Genre): { maj: string[]; min: string[] } {
   switch (genre) {
     case "pop":
       return {
-        maj: ["I V vi IV", "vi IV I V", "I vi IV V", "I IV vi V", "IV I V vi", "I V vi iii IV I IV V", "I iii IV V", "Iadd9 V vi7 IVmaj7", "IV V iii vi", "I V vi iii"],
-        min: ["i bVI bIII bVII", "i bVII bVI bVII", "i iv bVI bVII", "i bIII bVII iv", "i bVI iv V", "bVI bVII i i"],
+        maj: ["I V vi IV", "vi IV I V", "I vi IV V", "I IV vi V", "IV I V vi", "I V vi iii IV I IV V", "I iii IV V", "Iadd9 V vi7 IVmaj7", "IV V iii vi", "I V vi iii", "I vi ii V I", "I IV I V vi IV V I", "I iii vi IV I V I I"],
+        min: ["i bVI bIII bVII", "i bVII bVI bVII", "i iv bVI bVII", "i bIII bVII iv", "i bVI iv V", "bVI bVII i i", "i iv V i", "i bVI bVII i bIII bVI iv V"],
       };
     case "edm":
       return {
-        maj: ["I V vi IV", "IV V vi vi", "vi IV I V", "IV I V vi"],
-        min: ["i bVI bIII bVII", "i bVII bVI bVII", "bVI bVII i i", "i v bVI iv", "i bIII bVII bVI", "i bVI bVII V"],
+        maj: ["vi IV I V", "IV I V vi", "I V vi IV I V IV IV", "vi vi IV IV I I V V", "I IV vi V", "ii IV I V", "I V IV vi I V IV IV", "vi IV ii V I V IV IV", "I I IV IV vi vi V V"],
+        min: ["i bVI bIII bVII", "i bVII bVI bVII", "bVI bVII i i", "i v bVI iv", "i bIII bVII bVI", "i bVI bVII V", "i i bVI bVI bIII bIII bVII bVII", "i bVI iv bVII i bVI bVII i", "i i bVII bVII bVI bVI V V"],
       };
     case "synthwave":
       return {
-        maj: ["I bVII IV IV", "vi IV I V", "I V vi IV"],
-        min: ["i bVI bIII bVII", "i bVII bVI V", "i bVImaj7 bIIImaj7 bVII", "i iv bVII bIII", "i bVI iv bVII"],
+        maj: ["I bVII IV IV", "vi IV I V", "I bVII vi IV", "I V bVII IV", "I bIII bVII IV", "vi bVII I V", "I bVI bVII IV I bVII IV I", "I V bVI bVII I V IV IV"],
+        min: ["i bVI bIII bVII", "i bVII bVI V", "i bVImaj7 bIIImaj7 bVII", "i iv bVII bIII", "i bVI iv bVII", "i bIII IV bVI", "i bVII i bVI", "i bVI i bVII i iv bVII i"],
       };
     case "hiphop":
       return {
-        maj: ["ii7 V7 Imaj7 vi7", "Imaj7 IVmaj7", "IVmaj7 iii7 ii7 Imaj7", "ii9 V9 Imaj9 Imaj9", "vi7 ii7 V7 Imaj7"],
-        min: ["i7 iv7", "i9 iv9 bVIImaj7 bIIImaj7", "i7 bVImaj7 v7 iv7", "i7 i7 bVImaj7 V7", "iiø V7b9 i7 i7"],
+        maj: ["ii7 V7 Imaj7 vi7", "Imaj7 IVmaj7", "IVmaj7 iii7 ii7 Imaj7", "ii9 V9 Imaj9 Imaj9", "vi7 ii7 V7 Imaj7", "Imaj7 vi7 IV7 V7", "ii7 ii7 V7 V7 Imaj7 Imaj7 vi7 vi7", "Imaj7 iii7 vi7 IVmaj7 ii7 V7 Imaj7 Imaj7"],
+        min: ["i7 iv7", "i9 iv9 bVIImaj7 bIIImaj7", "i7 bVImaj7 v7 iv7", "i7 i7 bVImaj7 V7", "iiø V7b9 i7 i7", "i7 bVII7 bVImaj7 V7", "i7 iv7 i7 V7", "i7 i7 iv7 iv7 V7 V7 i7 i7"],
       };
     case "trap":
       return {
-        maj: ["vi IV", "I vi IV V"],
-        min: ["i bVI", "i iv", "i bII", "i bVI iv V", "i bVI bIII bVII", "i v bVI bVII", "i i bVI V"],
+        maj: ["vi IV", "vi IV I V", "I vi", "vi bVII", "I V vi IV", "vi IV vi V", "I bVII", "vi bVI", "I vi IV IV"],
+        min: ["i bVI", "i iv", "i bII", "i bVI iv V", "i v", "i bVII", "i i bVI bVII", "i bVI i bII", "i i bII bII", "i bVII i iv"],
       };
     case "rnb":
       return {
-        maj: ["Imaj9 vi9 ii9 V13", "IVmaj9 iii7 ii9 Imaj9", "ii9 V13 Imaj9 Imaj9", "Imaj7 iii7 IVmaj7 V7sus4", "vi9 ii9 V7sus4 Imaj9"],
-        min: ["i9 iv9", "i9 bVImaj7 iv9 V7b9", "i9 bVIImaj7 bVImaj7 V7"],
+        maj: ["Imaj9 vi9 ii9 V13", "IVmaj9 iii7 ii9 Imaj9", "ii9 V13 Imaj9 Imaj9", "Imaj7 iii7 IVmaj7 V7sus4", "vi9 ii9 V7sus4 Imaj9", "Imaj9 iii7 vi9 ii9 V13 Imaj9", "IVmaj7 V7 iii7 vi7 ii7 V7 Imaj7 Imaj7", "Imaj9 Imaj9 IVmaj9 V13"],
+        min: ["i9 iv9", "i9 bVImaj7 iv9 V7b9", "i9 bVIImaj7 bVImaj7 V7", "i9 iv9 V7b9 i9", "iiø V7b9 i9 iv9", "i9 bVImaj7 bVII7 V7b9", "i9 i9 iv9 iv9 V7b9 V7b9 i9 i9", "i9 bVIImaj7 iv9 V7b9"],
       };
     case "funk":
       return {
-        maj: ["I7 I7 IV7 I7", "I9 IV9", "I7 bVII7 IV7 I7"],
-        min: ["i7 IV7", "i9 IV9", "i7 i7 IV7 bVII7", "i7 bIII7 IV7 i7"],
+        maj: ["I7 I7 IV7 I7", "I9 IV9", "I7 bVII7 IV7 I7", "I7 I7 I7 IV7", "I9 bVII9 IV9 I9", "I7 IV7 I7 V7", "I7 I7 bVII7 bVII7 IV7 IV7 I7 I7", "I9 I9", "I7 bIII7 IV7 I7"],
+        min: ["i7 IV7", "i9 IV9", "i7 i7 IV7 bVII7", "i7 bIII7 IV7 i7", "i7 i7 bVII7 IV7", "i9 i9 IV9 bVII9", "i7 IV7 i7 IV7", "i7 i7 bVII7 bVII7 IV7 IV7 i7 i7"],
       };
     case "rock":
       return {
-        maj: ["I bVII IV I", "I IV V IV", "I V IV IV", "I bIII IV I", "I IV I V", "vi IV I V", "I V vi IV"],
-        min: ["i bVII bVI bVII", "i bVI bVII i", "i iv bVII bIII", "i bIII bVII IV"],
+        maj: ["I bVII IV I", "I IV V IV", "I V IV IV", "I bIII IV I", "I IV I V", "I bVII bVI bVII", "I IV bVII I", "I V bVII IV I", "I IV bVI bVII"],
+        min: ["i bVII bVI bVII", "i bVI bVII i", "i iv bVII bIII", "i bIII bVII IV", "i bVII i IV", "i iv i V", "i bVI IV i", "i bVII IV i i bVI bVII i"],
       };
     case "metal":
       return {
-        maj: ["i bVI bVII i"],
-        min: ["i bVI bVII i", "i bII i bVII", "i bVI bIII bVII", "i iv bVI V", "i i bII bVI"],
+        maj: ["i bVI bVII i", "i bII i bVII", "i bVI bIII bVII", "i i bII bVI", "i bII bIII bII", "i V bVI bVII", "i bII bVI bII i i bVII i", "i i bVI bII"],
+        min: ["i bVI bVII i", "i bII i bVII", "i bVI bIII bVII", "i iv bVI V", "i i bII bVI", "i bII iv bVII", "i V bVI iv bII i", "i bIII bII i"],
       };
     case "jazz":
       return {
-        maj: ["ii7 V7 Imaj7 VI7", "Imaj7 vi7 ii7 V7", "iii7 VI7 ii7 V7", "Imaj7 VI7 ii7 V7", "Imaj7 VI7 ii7 V7 iii7 VI7 ii7 V7", "ii7 V7 Imaj7 Imaj7 iiø V7b9 vi7 vi7"],
-        min: ["iiø V7b9 i7 i7", "i7 iv7 bVII7 bIIImaj7 bVImaj7 iiø V7b9 i7", "i6 i6 iiø V7b9"],
+        maj: ["Imaj7 VI7 ii7 V7 iii7 VI7 ii7 V7", "iii7 VI7 ii7 V7 Imaj7 VI7 ii7 V7", "ii7 V7 Imaj7 VI7 ii7 V7 Imaj7 Imaj7", "Imaj7 Imaj7 ii7 V7 iii7 VI7 ii7 V7", "Imaj7 VI7 ii7 V7 iii7 VI7 ii7 V7 Imaj7 Imaj7 IV7 IV7", "ii7 V7 iii7 VI7 ii7 V7 Imaj7 VI7", "Imaj7 IV7 iii7 VI7 ii7 V7 Imaj7 Imaj7", "Imaj7 vi7 ii7 V7 iii7 VI7 ii7 V7", "iii7 VI7 ii7 V7 Imaj7 IVmaj7 V7 Imaj7"],
+        min: ["iiø V7b9 i7 i7 iiø V7b9 i7 i7", "i7 iv7 bVII7 bIIImaj7 bVImaj7 iiø V7b9 i7", "i6 i6 iiø V7b9 i6 VI7 iiø V7b9", "i7 VI7 iiø V7b9 i7 iv7 V7b9 i7", "iiø V7b9 i7 VI7 iiø V7b9 i7 i7", "i7 iv7 V7b9 i7 iiø V7b9 i7 i7", "i7 VI7 iiø V7b9 i7 iv7 iiø V7b9", "i7 i7 iv7 V7b9 i7 VI7 iiø V7b9"],
       };
     case "blues":
       return {
-        maj: ["I7 I7 I7 I7 IV7 IV7 I7 I7 V7 IV7 I7 V7", "I7 IV7 I7 I7 IV7 IV7 I7 I7 V7 IV7 I7 V7", "I7 IV7 I7 I7 IV7 IV7 I7 VI7 ii7 V7 I7 V7"],
-        min: ["i7 i7 i7 i7 iv7 iv7 i7 i7 bVI7 V7 i7 V7"],
+        maj: ["I7 I7 I7 I7 IV7 IV7 I7 I7 V7 IV7 I7 V7", "I7 IV7 I7 I7 IV7 IV7 I7 I7 V7 IV7 I7 V7", "I7 IV7 I7 I7 IV7 IV7 I7 VI7 ii7 V7 I7 V7", "I7 I7 I7 I7 IV7 IV7 I7 I7 V7 IV7 I7 I7", "I7 IV7 I7 I7 IV7 IV7 I7 I7 V7 IV7 I7 IV7", "I7 I7 IV7 IV7 I7 I7 V7 IV7 I7 V7 I7 I7", "I7 I7 I7 I7 IV7 IV7 I7 I7 V7 V7 I7 I7", "I7 IV7 I7 V7 IV7 IV7 I7 I7 V7 IV7 I7 V7"],
+        min: ["i7 i7 i7 i7 iv7 iv7 i7 i7 bVI7 V7 i7 V7", "i7 iv7 i7 i7 iv7 iv7 i7 i7 V7 iv7 i7 V7", "i7 i7 i7 i7 iv7 iv7 i7 VI7 iiø V7 i7 V7", "i7 iv7 i7 i7 iv7 iv7 i7 i7 bVI7 V7 i7 i7", "i7 i7 iv7 iv7 i7 i7 V7 iv7 i7 V7 i7 i7", "i7 IV7 i7 i7 IV7 IV7 i7 i7 V7 IV7 i7 V7", "i7 i7 i7 i7 iv7 iv7 i7 i7 V7 V7 i7 i7", "i7 iv7 i7 i7 iv7 iv7 i7 i7 V7 iv7 i7 i7"],
       };
     case "reggae":
       return {
-        maj: ["I IV", "I V", "I vi IV V", "IV V I I", "ii V"],
-        min: ["i iv", "i bVII", "i bVII bVI bVII", "i iv bVII i"],
+        maj: ["I IV", "I V", "IV V I I", "I vi IV V", "I IV I V", "ii V I IV", "I V IV I"],
+        min: ["i iv", "i bVII", "i bVII bVI bVII", "i iv bVII i", "i bVI bVII i", "i iv i V", "i bVI", "i V", "i iv bVII V"],
       };
     case "latin":
       return {
-        maj: ["I IV V IV", "I V7 V7 I", "I IV V7 I"],
-        min: ["i iv V7 i", "i bVII bVI V7", "i bVI bVII i", "iv V7 i i"],
+        maj: ["I IV V IV", "I V7 V7 I", "I IV V7 I", "I IV I V7", "ii7 V7 I I", "I vi ii V7", "I IV V7 I IV V7 I I", "I I IV V7"],
+        min: ["i iv V7 i", "i bVII bVI V7", "iv V7 i i", "i iv i V7", "i bVI V7 i", "iiø V7 i i", "i iv V7 V7 i i iv V7", "i bVII i V7"],
       };
     case "bossa":
       return {
-        maj: ["Imaj7 II7 ii7 V7", "Imaj7 Imaj7 II7 II7 ii7 V7 Imaj7 V7", "ii7 V7 Imaj7 VI7", "Imaj7 bVII7 Imaj7 bVII7"],
-        min: ["i7 iv7 iiø V7b9", "i6 i6 iv7 V7b9"],
+        maj: ["Imaj7 II7 ii7 V7", "Imaj7 Imaj7 II7 II7 ii7 V7 Imaj7 V7", "ii7 V7 Imaj7 VI7 ii7 V7 Imaj7 Imaj7", "Imaj7 bVII7 Imaj7 bVII7", "Imaj7 iv7 Imaj7 V7", "iii7 VI7 ii7 V7 Imaj7 VI7 ii7 V7", "Imaj7 VI7 ii7 V7 Imaj7 Imaj7", "Imaj7 iv7 bVII7 Imaj7 ii7 V7 Imaj7 Imaj7"],
+        min: ["i7 iv7 iiø V7b9", "i6 i6 iv7 V7b9", "i7 VI7 iiø V7b9 i7 i7 i7", "i7 iv7 V7b9 i7", "iiø V7b9 i6 VI7", "i7 bVImaj7 iiø V7b9", "i7 iv7 iiø V7b9 i7 i7 i7 i7", "i6 VI7 iiø V7b9 i6 i6 i6"],
       };
     case "afro":
       return {
-        maj: ["I vi IV V", "vi IV I V", "IVmaj7 V7 iii7 vi7", "ii7 iii7 IVmaj7 V", "I IV vi V"],
-        min: ["i7 iv7", "i9 iv9 bVII9 bIIImaj7", "i bVI bVII i"],
+        maj: ["I IV I V", "I bVII IV I", "I IV V IV", "I vi IV V", "I IV I IV", "ii V I IV", "I V IV V", "I IV vi V I IV V I"],
+        min: ["i7 iv7", "i bVII IV i", "i iv i V", "i bVII i IV", "i iv bVII i", "i7 IV7 i7 bVII7", "i iv V i i iv i V", "i bVII IV V"],
       };
     case "ambient":
       return {
-        maj: ["Imaj7 IVmaj7", "Isus2 vi7 IVmaj7 IVmaj7", "Iadd9 Iadd9 IVmaj7 IVmaj7", "Imaj7 iii7 IVmaj7 IVmaj7", "I II I II"],
-        min: ["i9 bVImaj7", "i bVImaj7 bIIImaj7 bVII", "i9 i9 iv9 bVImaj7"],
+        maj: ["Imaj7 IVmaj7", "Isus2 IVmaj7", "Iadd9 IVmaj7", "Imaj7 iii7 IVmaj7", "I II I II", "Imaj7 vi7 IVmaj7 Imaj7", "Isus2 vi7 IVmaj7 IVmaj7", "Imaj7 Imaj7 IVmaj7 IVmaj7"],
+        min: ["i9 bVImaj7", "i9 iv9", "i bVImaj7 bIIImaj7 bVII", "i9 i9 iv9 bVImaj7", "i9 bVII i9 bVImaj7", "iadd9 bVImaj7", "i9 i9 i9 bVImaj7", "i9 iv9 i9 bVImaj7"],
       };
     case "country":
       return {
-        maj: ["I IV I V", "I V IV I", "I IV V I", "I vi IV V", "I I IV IV V V I I"],
-        min: ["i bVII bVI bVII", "vi IV I V"],
+        maj: ["I IV I V", "I V IV I", "I IV V I", "I I IV IV V V I I", "I IV V IV", "I V I IV", "I IV I IV I V I I"],
+        min: ["i bVII i V", "i iv i V", "i bVII bVI V", "i iv V i", "i i iv iv V V i i", "i bVII i iv", "i V i IV", "i iv i iv i V i i"],
       };
     case "world":
       return {
-        maj: ["I bII I bVII", "I bII I iv", "I IV V I"],
-        min: ["i bII i bII", "i bII bIII bII", "i bVII bVI V", "i iv V7 i"],
+        maj: ["I bII I bVII", "I bII I iv", "I IV V I", "I bVII I IV", "I bII bVII I", "I iv I V", "I bII I bII I IV V I"],
+        min: ["i bII i bII", "i bII bIII bII", "i bVII bVI V", "i iv V7 i", "i bII iv i", "i bVII i bII", "i bII i iv i bVII i i", "i iv i bII"],
       };
     case "classical":
       return {
-        maj: ["I IV V I", "I vi ii V", "I V vi iii IV I IV V", "I ii V I", "I IV ii V"],
-        min: ["i iv V i", "i bVI iiø V", "i iv bVII bIII bVI iiø V i"],
+        maj: ["I IV V I I IV V I", "I vi ii V I IV V I", "I V vi iii IV I IV V", "I ii V7 I I IV V I", "I IV ii V I vi V I", "I V I IV ii V I I", "I iii IV V I ii V I", "I IV I V I vi ii V", "I V vi iii ii V I I"],
+        min: ["i iv V i i iv V i", "i VI iv V i iv V i", "i bVI iiø V i iv V i", "i iv i V i VI V i", "i v iv V i iv V i", "i VI III VII i iv V i", "i iv bVI V i iv V i", "i VI iv iio V i V i"],
       };
     case "baroque":
       return {
-        maj: ["I IV V I", "I V vi iii IV I IV V", "I IV viio iii vi ii V I", "I vi IV V", "I V vi IV ii V I I"],
-        min: ["i iv V i", "i iv bVII bIII bVI iiø V i", "i bVII bVI V", "i v bVI bIII iv i iv V"],
+        maj: ["I V vi iii IV I IV V", "I IV viio iii vi ii V I", "I IV V I vi IV V I", "I ii V I IV V I I", "I vi ii V I IV V I", "I V I IV ii V I I", "I IV I V vi ii V I", "I vi IV V I ii V I", "I V viio I IV ii V I"],
+        min: ["i iv V i i iv V i", "i iv bVII III bVI iiø V i", "i v bVI III iv i V i", "i VI III VII i iv V i", "i iv i V i VI V i", "i bVII VI V i iv V i", "i V i iv iiø V i i", "i iv VI iiø V i V i"],
       };
     case "romantic":
       return {
-        maj: ["I vi IV V7", "I iii IV iv", "I bVI IV V7", "I vi ii V7", "I III7 vi IV"],
-        min: ["i iv V7 i", "i bVI iv V7", "i bII V7 i", "i bVI bIII V7", "i iv bVI V7"],
+        maj: ["I vi IV V7 I iii IV V7", "I iii IV iv I IV V7 I", "I bVI IV V7 I vi V7 I", "I vi ii V7 I IV V7 I", "I III7 vi IV I ii V7 I", "I IV iv I V7 I IV I", "I bIII IV V7 I vi V7 I", "I viio vi IV I ii V7 I", "I III vi IV iv I V7 I"],
+        min: ["i iv V7 i i VI iv V7", "i bVI iv V7 i iv V7 i", "i bII V7 i i iv V7 i", "i bVI bIII V7 i iv V7 i", "i iv bVI V7 i bII V7 i", "i III iv V7 i VI V7 i", "i bVI III V7 i iv V7 i", "i iv i V7 i bVI V7 i"],
       };
     case "impressionist":
       return {
-        maj: ["Imaj7 IImaj7", "Imaj9 IVmaj9", "Iadd9 IImaj7 Iadd9 IImaj7", "Imaj7 bVIImaj7 IVmaj7 Imaj7", "vi9 IVmaj7 Imaj7 V7sus4"],
-        min: ["i9 IV9", "i9 bVIImaj7 bVImaj7 bVIImaj7", "i9 i9 IV7 IV7"],
+        maj: ["Imaj7 IImaj7 Imaj7 IImaj7", "Imaj9 IVmaj9 Imaj9 IVmaj9", "Iadd9 IImaj7 Iadd9 IImaj7", "Imaj7 bVIImaj7 IVmaj7 Imaj7", "vi9 IVmaj7 Imaj7 V7sus4", "Imaj7 IIImaj7 VImaj7 IVmaj7", "Imaj9 iii7 VImaj7 IVmaj7", "Imaj7 IImaj7 VImaj7 IVmaj7"],
+        min: ["i9 IV9 i9 IV9", "i9 bVIImaj7 bVImaj7 bVIImaj7", "i9 i9 IV7 IV7", "i9 bIIImaj7 bVImaj7 i9", "i9 IV9 bVIImaj7 i9", "i9 v7 bVImaj7 IV9", "i9 bVImaj7 IV9 i9", "i9 IV9 v7 bVImaj7"],
       };
     case "minimalist":
       return {
-        maj: ["I V vi IV", "Isus2 Isus2 IVmaj7 IVmaj7", "vi IV I V", "I I IV IV"],
-        min: ["i bVI bIII bVII", "i i bVI bVII", "i bVII bVI bVII"],
+        maj: ["I I IV IV", "Isus2 Isus2 IVmaj7 IVmaj7", "I V I V", "I IV I IV", "I I I IV", "vi IV vi IV", "Iadd9 Iadd9 IVmaj7 IVmaj7", "I IV V IV"],
+        min: ["i i bVI bVII", "i bVII i bVII", "i i iv iv", "i bVI i bVI", "i i i bVII", "i v i v", "i bVII i bVII i i i i", "i i iv iv i i bVII bVII"],
       };
     case "cinematic":
       return {
-        maj: ["I V vi IV", "I bVI bVII I", "IV I V vi", "I iii IV iv"],
-        min: ["i bVI bIII bVII", "i bVI bVII i", "i iv bVI V", "i bVI iv bVII", "i bIII bVII iv"],
+        maj: ["I bVI bVII I", "I iii IV iv", "I II iii II", "I IV I vi V", "I V vi IV I V IV IV", "I bVII bVI bVII", "I bVI bIII bVII", "I bVI IV I I bVII IV I", "I V bVI bVII I IV I I", "I iii bVI bVII I V I I"],
+        min: ["i bVI bIII bVII", "i bVI bVII i", "i iv bVI V", "i bVI iv bVII", "i bIII bVII iv", "i v bVII IV", "IV i bIII bVII", "iv bVImaj7 bIII bVII", "bVImaj7 bVII6 i bVII", "bVImaj7 v i v", "i bVI bVII v bVI i bVII IV", "i bVI bVII v bVI i bVII i", "i i bIII bIII bVII bVII v v", "i bVI v i bVI bIII bVII V", "i bII i bVII", "i i bVI bVII"],
       };
   }
 }
@@ -351,9 +351,30 @@ function bridgeBank(genre: Genre, minor: boolean): string[] {
       ? ["bVI iv V i", "iv bVII bIII bVI", "bII V i i", "iv V i bVI"]
       : ["vi ii V I", "iii vi ii V", "I7 IV iv I", "IV ii V vi"];
   }
-  return minor
-    ? ["bVI bVII i i", "iv v bVI bVII", "bIII bVII iv V", "bVI iv V V"]
-    : ["vi IV I V", "IV V vi vi", "ii V I vi", "bVI bVII I I", "iv iv I I"];
+  const table: Record<string, { maj: string[]; min: string[] }> = {
+    pop: { maj: ["IV V iii vi", "ii V I vi", "IV iv I I", "vi ii V I"], min: ["bVI bVII i i", "iv V i i", "bIII bVII i V", "iv iv V V"] },
+    edm: { maj: ["IV IV V V", "vi IV V V", "ii IV I V"], min: ["bVI bVII i i", "iv bVI bVII V", "bIII bVII i i"] },
+    synthwave: { maj: ["bVII IV I I", "vi bVII IV V", "I bVI bVII I"], min: ["bVI bVII i i", "iv bVII i i", "bIII bVI bVII i"] },
+    hiphop: { maj: ["IVmaj7 V7 iii7 vi7", "ii7 V7 Imaj7 Imaj7", "vi7 IV7 ii7 V7"], min: ["iv7 V7 i7 i7", "bVImaj7 V7 i7 i7", "iiø V7b9 i7 i7"] },
+    trap: { maj: ["IV V vi vi", "vi IV V V", "I bVII vi vi"], min: ["bVI bVII i i", "iv bII i i", "bVI iv V V"] },
+    rnb: { maj: ["IVmaj9 V13 iii7 vi9", "ii9 V13 Imaj9 Imaj9", "vi9 IV9 ii9 V13"], min: ["iv9 V7b9 i9 i9", "bVImaj7 V7b9 i9 i9", "iiø V7b9 i9 iv9"] },
+    funk: { maj: ["IV9 IV9 I9 I9", "I7 IV7 bVII7 I7", "V7 IV7 I7 I7"], min: ["IV7 IV7 i7 i7", "i7 bVII7 IV7 i7", "iv7 V7 i7 i7"] },
+    rock: { maj: ["IV IV I I", "bVII IV I I", "V IV I I"], min: ["bVII bVI i i", "iv bVII i i", "bVI bVII i V"] },
+    metal: { maj: ["bII bVII i i", "bVI iv i i", "bII bVI bVII i"], min: ["bII bVII i i", "bVI iv i i", "bII bVI bVII i"] },
+    reggae: { maj: ["IV IV I I", "V IV I I", "ii V I I"], min: ["iv iv i i", "bVII iv i i", "bVI V i i"] },
+    latin: { maj: ["IV V7 I I", "ii7 V7 I I", "IV IV V7 I"], min: ["iv V7 i i", "bVI V7 i i", "iiø V7 i i"] },
+    bossa: { maj: ["II7 V7 Imaj7 Imaj7", "iii7 VI7 ii7 V7", "IVmaj7 V7 Imaj7 Imaj7"], min: ["iv7 V7b9 i7 i7", "iiø V7b9 i7 i7", "VI7 iiø V7b9 i7"] },
+    afro: { maj: ["IV V I I", "I IV V IV", "ii V I IV"], min: ["iv V i i", "bVII IV i i", "iv iv V i"] },
+    ambient: { maj: ["IVmaj7 Imaj7", "ii7 V7 Imaj7 Imaj7", "vi7 IVmaj7"], min: ["bVImaj7 i9", "iv9 i9", "bVII i9"] },
+    country: { maj: ["IV IV V V", "I IV V I", "V IV I I"], min: ["iv iv V V", "i iv V i", "bVII IV i i"] },
+    world: { maj: ["bII V I I", "iv V I I", "bVII IV I I"], min: ["bII V i i", "iv V i i", "bVII bII i i"] },
+    impressionist: { maj: ["IImaj7 V7sus4 Imaj7 Imaj7", "bVIImaj7 IVmaj7 Imaj7 Imaj7"], min: ["IV9 V7 i9 i9", "bVIImaj7 bVImaj7 i9 i9"] },
+    minimalist: { maj: ["IV IV I I", "V V I I", "IV V I I"], min: ["bVII bVII i i", "iv iv i i", "bVI bVII i i"] },
+    cinematic: { maj: ["bVI bVII I I", "IV iv I I", "ii V I I"], min: ["bVI bVII i i", "iv V i i", "bII V i i"] },
+  };
+  const row = table[genre];
+  if (!row) return minor ? ["iv V i i", "bVI V i i"] : ["IV V I I", "ii V I I"];
+  return minor ? row.min : row.maj;
 }
 
 export function minorBias(genre: Genre): number {
@@ -408,7 +429,11 @@ export function isOrchestral(genre: Genre): boolean {
 
 export function pickProgression(genre: Genre, minor: boolean, rng: Rng, maxChords?: number): TheoryChord[] {
   const { maj, min } = banks(genre);
-  const bank = minor ? min : maj;
+  let bank = minor ? min : maj;
+  if (maxChords) {
+    const fit = bank.filter((text) => text.trim().split(/\s+/).length <= maxChords);
+    if (fit.length) bank = fit;
+  }
   let chords = parseProgression(rng.pick(bank));
   if (maxChords && chords.length > maxChords) chords = chords.slice(0, maxChords);
   return chords;
@@ -447,9 +472,23 @@ export function genreForStyle(label: string, family: string): Genre {
     return "pop";
   if (has("Amapiano") || has("Gqom")) return "afro";
   if (has("Ballad")) return "pop";
-  if (has("Baroque")) return "baroque";
-  if (has("Sonata") || has("Scherzo") || has("Rondo")) return "classical";
-  if (has("Nocturne") || has("Romantic")) return "romantic";
+  if (has("Baroque") || has("Renaissance") || has("Gregorian")) return "baroque";
+  if (
+    has("Sonata") ||
+    has("Scherzo") ||
+    has("Rondo") ||
+    has("Classical") ||
+    has("Minuet") ||
+    has("Quartet") ||
+    has("Étude") ||
+    has("Etude") ||
+    label === "Choir Hymn" ||
+    has("Fanfare") ||
+    label === "March" ||
+    label === "Waltz"
+  )
+    return "classical";
+  if (has("Opera") || has("Nocturne") || has("Romantic")) return "romantic";
   if (has("Impressionist")) return "impressionist";
   if (has("Minimalist")) return "minimalist";
   if (has("Orchestral") || has("Film Score") || has("Cinematic") || has("Epic")) return "cinematic";
