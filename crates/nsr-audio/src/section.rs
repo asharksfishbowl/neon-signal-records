@@ -63,7 +63,8 @@ impl SectionVoice {
         self.env = 0.0;
         self.age = 0.0;
         self.phases = [0.0; 4];
-        self.amp = 0.35 + vel * 0.55;
+        // Scale with velocity so tuned percussion (Deep Tom) can be gain-staged.
+        self.amp = vel * 0.90;
         self.noise_phase = midi_note as f32 * 0.13;
     }
 

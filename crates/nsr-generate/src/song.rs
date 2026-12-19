@@ -206,96 +206,165 @@ fn song_form(genre: Genre, style: GenerateStyle, rng: &mut Rng) -> (Vec<(Section
     } else {
         rng.chance(0.5)
     };
-    let concert = match genre {
-        Genre::Classical if rondo => Some((
-            vec![(A, 8), (B, 8), (A, 8), (Episode, 8), (A, 8), (Coda, 4)],
-            "Rondo form (A B A C A)",
-        )),
-        Genre::Classical => Some((
-            vec![
-                (Exposition, 8),
-                (SecondTheme, 8),
-                (Development, 8),
-                (Recap, 8),
-                (SecondTheme, 8),
-                (Coda, 4),
-            ],
-            "Sonata form (exposition, development, recapitulation)",
-        )),
-        Genre::Baroque => Some((vec![(A, 8), (A, 8), (B, 8), (B, 8), (Coda, 4)], "Binary form (A A B B)")),
-        Genre::Romantic | Genre::Impressionist => Some((
-            vec![(Intro, 4), (A, 8), (B, 8), (A, 8), (Coda, 4)],
-            "Ternary form (A B A)",
-        )),
-        Genre::Minimalist => Some((
-            vec![(Intro, 8), (A, 8), (B, 8), (A, 8), (B, 8), (Outro, 8)],
-            "Process music (slow gradual change)",
-        )),
-        Genre::Cinematic => Some((
-            vec![(Intro, 4), (A, 8), (Build, 8), (Climax, 8), (Break, 8), (Climax, 8), (Coda, 8)],
-            "Film cue (theme, build, climax)",
-        )),
+    let concert: Option<(Vec<(Section, usize)>, &'static str)> = match genre {
+        Genre::Classical if rondo => Some(rng.pick(&[
+            (
+                vec![(A, 8), (B, 8), (A, 8), (Episode, 8), (A, 8), (Coda, 4)],
+                "Rondo form (A B A C A)",
+            ),
+            (
+                vec![(A, 8), (B, 8), (A, 8), (Coda, 4)],
+                "Rondo form (A B A)",
+            ),
+            (
+                vec![(Intro, 4), (A, 8), (B, 8), (A, 8), (Episode, 8), (A, 8), (Coda, 4)],
+                "Rondo form (A B A C A)",
+            ),
+        ]).clone()),
+        Genre::Classical => Some(rng.pick(&[
+            (
+                vec![
+                    (Exposition, 8),
+                    (SecondTheme, 8),
+                    (Development, 8),
+                    (Recap, 8),
+                    (SecondTheme, 8),
+                    (Coda, 4),
+                ],
+                "Sonata form (exposition, development, recapitulation)",
+            ),
+            (
+                vec![
+                    (Intro, 4),
+                    (Exposition, 8),
+                    (SecondTheme, 8),
+                    (Development, 8),
+                    (Recap, 8),
+                    (Coda, 4),
+                ],
+                "Sonata form (exposition, development, recapitulation)",
+            ),
+            (
+                vec![
+                    (Exposition, 8),
+                    (SecondTheme, 8),
+                    (Development, 16),
+                    (Recap, 8),
+                    (SecondTheme, 8),
+                    (Coda, 8),
+                ],
+                "Sonata form (exposition, development, recapitulation)",
+            ),
+        ]).clone()),
+        Genre::Baroque => Some(rng.pick(&[
+            (vec![(A, 8), (A, 8), (B, 8), (B, 8), (Coda, 4)], "Binary form (A A B B)"),
+            (vec![(A, 8), (B, 8), (A, 8), (B, 8), (Coda, 4)], "Binary form (A B A B)"),
+            (vec![(Intro, 4), (A, 8), (A, 8), (B, 8), (B, 8), (Coda, 8)], "Binary form (A A B B)"),
+        ]).clone()),
+        Genre::Romantic | Genre::Impressionist => Some(rng.pick(&[
+            (
+                vec![(Intro, 4), (A, 8), (B, 8), (A, 8), (Coda, 4)],
+                "Ternary form (A B A)",
+            ),
+            (
+                vec![(A, 8), (B, 8), (A, 8), (B, 8), (Coda, 4)],
+                "Ternary form (A B A B)",
+            ),
+            (
+                vec![(Intro, 8), (A, 8), (B, 8), (A, 8), (Coda, 8)],
+                "Ternary form (A B A)",
+            ),
+        ]).clone()),
+        Genre::Minimalist => Some(rng.pick(&[
+            (
+                vec![(Intro, 8), (A, 8), (B, 8), (A, 8), (B, 8), (Outro, 8)],
+                "Process music (slow gradual change)",
+            ),
+            (
+                vec![(Intro, 8), (A, 16), (B, 8), (A, 8), (Outro, 8)],
+                "Process music (slow gradual change)",
+            ),
+            (
+                vec![(A, 8), (A, 8), (B, 8), (B, 8), (A, 8), (Outro, 8)],
+                "Process music (slow gradual change)",
+            ),
+        ]).clone()),
+        Genre::Cinematic => Some(rng.pick(&[
+            (
+                vec![(Intro, 4), (A, 8), (Build, 8), (Climax, 8), (Break, 8), (Climax, 8), (Coda, 8)],
+                "Film cue (theme, build, climax)",
+            ),
+            (
+                vec![(Intro, 8), (A, 8), (Build, 8), (Climax, 8), (Coda, 8)],
+                "Film cue (theme, build, climax)",
+            ),
+            (
+                vec![(A, 8), (Build, 8), (Climax, 8), (Break, 8), (Climax, 8), (Outro, 4)],
+                "Film cue (theme, build, climax)",
+            ),
+            (
+                vec![(Intro, 4), (Build, 8), (A, 8), (Climax, 8), (Break, 4), (Climax, 8), (Coda, 8)],
+                "Film cue (build, theme, climax)",
+            ),
+            (
+                vec![(Intro, 4), (A, 8), (Climax, 8), (Break, 8), (Build, 8), (Climax, 8), (Coda, 4)],
+                "Film cue (theme, climax, rebuild)",
+            ),
+        ]).clone()),
         _ => None,
     };
     if let Some((form, name)) = concert {
         return (form, Some(name));
     }
-    let form = match genre {
-        Genre::Edm => vec![
-            (Intro, 8),
-            (Build, 8),
-            (Drop, 16),
-            (Break, 8),
-            (Build, 8),
-            (Drop, 16),
-            (Outro, 8),
+    let options: &[&[(Section, usize)]] = match genre {
+        Genre::Edm => &[
+            &[(Intro, 8), (Build, 8), (Drop, 16), (Break, 8), (Build, 8), (Drop, 16), (Outro, 8)],
+            &[(Intro, 4), (Drop, 16), (Break, 8), (Build, 8), (Drop, 16), (Outro, 4)],
+            &[(Intro, 8), (Build, 8), (Drop, 8), (Break, 4), (Build, 8), (Drop, 16), (Drop, 8), (Outro, 8)],
         ],
-        Genre::Synthwave => vec![
-            (Intro, 8),
-            (Verse, 8),
-            (Chorus, 8),
-            (Verse, 8),
-            (Chorus, 8),
-            (Break, 8),
-            (Chorus, 8),
-            (Outro, 8),
+        Genre::Synthwave => &[
+            &[(Intro, 8), (Verse, 8), (Chorus, 8), (Verse, 8), (Chorus, 8), (Break, 8), (Chorus, 8), (Outro, 8)],
+            &[(Intro, 4), (Chorus, 8), (Verse, 8), (Chorus, 8), (Break, 8), (Chorus, 8), (Outro, 4)],
+            &[(Intro, 8), (Verse, 8), (Chorus, 8), (Verse, 8), (Bridge, 8), (Chorus, 8), (Outro, 8)],
         ],
-        Genre::HipHop | Genre::Trap => vec![
-            (Intro, 4),
-            (Hook, 8),
-            (Verse, 16),
-            (Hook, 8),
-            (Verse, 16),
-            (Hook, 8),
-            (Outro, 4),
+        Genre::HipHop | Genre::Trap => &[
+            &[(Intro, 4), (Hook, 8), (Verse, 16), (Hook, 8), (Verse, 16), (Hook, 8), (Outro, 4)],
+            &[(Intro, 4), (Verse, 16), (Hook, 8), (Verse, 8), (Hook, 8), (Outro, 4)],
+            &[(Hook, 8), (Verse, 16), (Hook, 8), (Bridge, 8), (Hook, 8), (Outro, 4)],
         ],
-        Genre::Jazz | Genre::Bossa => vec![(Intro, 4), (A, 8), (A, 8), (B, 8), (A, 8), (Outro, 4)],
-        Genre::Blues => vec![(Intro, 4), (Head, 12), (Solo, 12), (Head, 12), (Outro, 4)],
-        Genre::Ambient => vec![(Intro, 8), (A, 16), (B, 16), (A, 16), (Outro, 8)],
-        Genre::Rock | Genre::Metal => vec![
-            (Intro, 4),
-            (Verse, 8),
-            (Chorus, 8),
-            (Verse, 8),
-            (Chorus, 8),
-            (Solo, 8),
-            (Chorus, 8),
-            (Outro, 4),
+        Genre::Jazz | Genre::Bossa => &[
+            &[(Intro, 4), (A, 8), (A, 8), (B, 8), (A, 8), (Outro, 4)],
+            &[(A, 8), (A, 8), (B, 8), (A, 8), (Outro, 4)],
+            &[(Intro, 4), (A, 8), (B, 8), (A, 8), (B, 8), (A, 8), (Outro, 4)],
         ],
-        Genre::World | Genre::Classical => {
-            vec![(Intro, 4), (A, 8), (B, 8), (A, 8), (B, 8), (Outro, 4)]
-        }
-        _ => vec![
-            (Intro, 4),
-            (Verse, 8),
-            (Chorus, 8),
-            (Verse, 8),
-            (Chorus, 8),
-            (Bridge, 8),
-            (Chorus, 8),
-            (Outro, 4),
+        Genre::Blues => &[
+            &[(Intro, 4), (Head, 12), (Solo, 12), (Head, 12), (Outro, 4)],
+            &[(Head, 12), (Head, 12), (Solo, 12), (Head, 12), (Outro, 4)],
+            &[(Intro, 4), (Head, 12), (Solo, 12), (Solo, 12), (Head, 12)],
+        ],
+        Genre::Ambient => &[
+            &[(Intro, 8), (A, 16), (B, 16), (A, 16), (Outro, 8)],
+            &[(Intro, 8), (A, 16), (A, 16), (B, 16), (Outro, 8)],
+            &[(A, 16), (B, 16), (A, 16), (B, 16), (Outro, 8)],
+        ],
+        Genre::Rock | Genre::Metal => &[
+            &[(Intro, 4), (Verse, 8), (Chorus, 8), (Verse, 8), (Chorus, 8), (Solo, 8), (Chorus, 8), (Outro, 4)],
+            &[(Intro, 4), (Chorus, 8), (Verse, 8), (Chorus, 8), (Solo, 8), (Chorus, 8), (Outro, 4)],
+            &[(Verse, 8), (Chorus, 8), (Verse, 8), (Bridge, 8), (Chorus, 8), (Outro, 4)],
+        ],
+        Genre::World | Genre::Classical => &[
+            &[(Intro, 4), (A, 8), (B, 8), (A, 8), (B, 8), (Outro, 4)],
+            &[(A, 8), (B, 8), (A, 8), (Outro, 4)],
+            &[(Intro, 8), (A, 8), (B, 8), (A, 8), (Coda, 4)],
+        ],
+        _ => &[
+            &[(Intro, 4), (Verse, 8), (Chorus, 8), (Verse, 8), (Chorus, 8), (Bridge, 8), (Chorus, 8), (Outro, 4)],
+            &[(Intro, 4), (Chorus, 8), (Verse, 8), (Chorus, 8), (Bridge, 8), (Chorus, 8), (Outro, 4)],
+            &[(Verse, 8), (Chorus, 8), (Verse, 8), (Chorus, 8), (Bridge, 8), (Chorus, 8), (Outro, 4)],
+            &[(Intro, 8), (Verse, 8), (Chorus, 8), (Verse, 8), (Chorus, 8), (Outro, 8)],
         ],
     };
+    let form = rng.pick(options).iter().copied().collect();
     (form, None)
 }
 
@@ -669,7 +738,7 @@ pub fn ensure_play_along_track(project: &mut Project) -> usize {
         track.muted = false;
         track.solo = false;
         // Sit under the mix so live playing doesn't shove the master into the red.
-        track.volume = nsr_core::DEFAULT_TRACK_LEVEL;
+        track.volume = 0.72;
         track.controls.pan = 0.0;
         track.name = NAME.into();
     }
@@ -982,12 +1051,25 @@ pub fn pick_ensemble_size(rng: &mut Rng, genre: Genre) -> usize {
     (lo + offset.min(span)).clamp(4, 20)
 }
 
-/// Put every track/master fader on the shared default.
-///
-/// Relative loudness lives in **instrument preset gains** (see `instrument_gains`
-/// + `nsr-check-levels`), not in √N fader cuts — so Levels feel like real mix moves.
+/// Starting faders for a generated ensemble. All stay under unity so a full
+/// band has mix headroom and the Levels panel is not a wall of 100% faders.
+/// Instrument preset gains still carry the base tone balance.
+pub const GENERATE_MASTER_LEVEL: f32 = 0.82;
+
+fn generate_track_level(role: TrackRole, dup: usize) -> f32 {
+    let base = match role {
+        TrackRole::Drums => 0.84,
+        TrackRole::Bass => 0.80,
+        TrackRole::Melody => 0.76,
+        TrackRole::Harmony => 0.70,
+    };
+    // Extra layers sit a little under the first part of that role.
+    (base - 0.04 * dup.min(3) as f32).clamp(0.55, 0.88)
+}
+
+/// Set generated track faders below max, with a simple role balance.
 pub fn balance_ensemble_levels(project: &mut Project, roles: &[(usize, TrackRole)]) {
-    project.master_volume = nsr_core::DEFAULT_MASTER_LEVEL;
+    project.master_volume = GENERATE_MASTER_LEVEL;
 
     let mut seen = [0usize; 4];
     for &(t, role) in roles {
@@ -1006,7 +1088,7 @@ pub fn balance_ensemble_levels(project: &mut Project, roles: &[(usize, TrackRole
             }
         };
         if let Some(track) = project.tracks.get_mut(t) {
-            track.volume = nsr_core::DEFAULT_TRACK_LEVEL;
+            track.volume = generate_track_level(role, dup);
             track.controls.pan = pan.clamp(-0.55, 0.55);
             track.controls.tone_gain = 1.0;
             match role {
@@ -1650,7 +1732,7 @@ mod tests {
             "only Play Along armed"
         );
         assert!(
-            (project.tracks[play].volume - nsr_core::DEFAULT_TRACK_LEVEL).abs() < 0.001,
+            (project.tracks[play].volume - 0.72).abs() < 0.001,
             "play along volume {}",
             project.tracks[play].volume
         );
@@ -1663,27 +1745,21 @@ mod tests {
         assert!(band.len() >= 4, "ensemble too small");
         for t in &band {
             assert!(
-                (t.volume - nsr_core::DEFAULT_TRACK_LEVEL).abs() < 0.001,
-                "{} volume {} should be default",
+                t.volume < 0.95 && t.volume > 0.5,
+                "{} volume {} should sit under unity",
                 t.name,
                 t.volume
             );
         }
-        // Faders stay on the shared default — instrument gains carry balance.
-        for t in &band {
-            assert!(
-                (t.volume - nsr_core::DEFAULT_TRACK_LEVEL).abs() < 0.001,
-                "track {} volume {} should be default {}",
-                t.name,
-                t.volume,
-                nsr_core::DEFAULT_TRACK_LEVEL
-            );
-        }
         assert!(
-            (project.master_volume - nsr_core::DEFAULT_MASTER_LEVEL).abs() < 0.001,
-            "master {} should be default {}",
+            band.iter().any(|t| (t.volume - band[0].volume).abs() > 0.02),
+            "generated faders should not all share one level"
+        );
+        assert!(
+            (project.master_volume - GENERATE_MASTER_LEVEL).abs() < 0.001,
+            "master {} should be generate level {}",
             project.master_volume,
-            nsr_core::DEFAULT_MASTER_LEVEL
+            GENERATE_MASTER_LEVEL
         );
     }
 
@@ -1776,15 +1852,15 @@ mod tests {
         }
         balance_ensemble_levels(&mut project, &roles);
 
-        for t in &project.tracks {
-            assert!(
-                (t.volume - nsr_core::DEFAULT_TRACK_LEVEL).abs() < 0.001,
-                "{} volume {}",
-                t.name,
-                t.volume
-            );
+        for (i, t) in project.tracks.iter().enumerate() {
+            let role = roles.iter().find(|(idx, _)| *idx == i).map(|(_, r)| *r);
+            if let Some(role) = role {
+                assert!(t.volume < 0.95, "{} volume {} maxed", t.name, t.volume);
+                assert!(t.volume > 0.5, "{} volume {}", t.name, t.volume);
+                let _ = role;
+            }
         }
-        assert!((project.master_volume - nsr_core::DEFAULT_MASTER_LEVEL).abs() < 0.001);
+        assert!((project.master_volume - GENERATE_MASTER_LEVEL).abs() < 0.001);
         // Stereo spread still fans pads/leads off-center.
         let pans: Vec<_> = project.tracks.iter().map(|t| t.controls.pan).collect();
         assert!(
@@ -1856,7 +1932,11 @@ mod tests {
         let msg = apply_generate_song(&mut project, &mut state, false).expect("song");
         assert!(msg.contains("crescendo") && msg.contains("ostinato"), "{msg}");
         // The Build scene is marked with a crescendo and gets louder across the clip.
-        let si = project.scenes.iter().position(|s| s.name.starts_with("Build")).expect("build scene");
+        let si = project
+            .scenes
+            .iter()
+            .position(|s| s.name.contains("cresc."))
+            .expect("crescendo scene");
         assert!(project.scenes[si].name.contains("cresc."), "{}", project.scenes[si].name);
         let clip = project
             .tracks
@@ -1893,5 +1973,29 @@ mod tests {
         assert!(counts[7] > counts[0], "no accumulation: {counts:?}");
         let brk = project.scenes.iter().position(|s| s.name.starts_with("Breakdown")).expect("break");
         assert!(layers(brk) < counts[7], "break should strip back");
+    }
+
+    #[test]
+    fn random_song_changes_form_across_seeds() {
+        let style = GenerateStyle::named("Game Orchestral").unwrap();
+        let form_of = |seed: u32| {
+            let mut project = Project::blank();
+            let mut state = SongState {
+                seed,
+                style,
+                ..SongState::default()
+            };
+            apply_generate_song(&mut project, &mut state, false).expect("song");
+            project
+                .scenes
+                .iter()
+                .map(|s| s.name.split('·').next().unwrap_or("").trim().to_string())
+                .collect::<Vec<_>>()
+        };
+        let forms: std::collections::HashSet<Vec<String>> = (1..24).map(form_of).collect();
+        assert!(
+            forms.len() >= 3,
+            "Game Orchestral kept one form across seeds: {forms:?}"
+        );
     }
 }

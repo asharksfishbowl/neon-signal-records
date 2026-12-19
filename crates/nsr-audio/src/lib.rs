@@ -32,6 +32,7 @@ pub use bass::{BassPoly, BassVoice};
 pub use instruments::{SawVoice, SineVoice, Voice};
 pub use levels::{
     generate_gains_rs, generate_gains_ts, measure_factory_bank, measure_instrument, InstrumentLevel,
+    PEAK_CEILING_DB, TARGET_RMS_DB,
 };
 pub use live::{LivePlay, LiveTrackVoice};
 pub use mixer::{MeterLevels, Mixer};

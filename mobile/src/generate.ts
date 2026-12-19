@@ -1590,21 +1590,24 @@ export function pickEnsembleSize(seed: number, genre: Genre): number {
   return Math.min(20, Math.max(4, lo + Math.min(offset, span)));
 }
 
-/** Shared defaults — relative loudness lives in instrument/SF voice gains, not faders. */
-const DEFAULT_TRACK_LEVEL = 1;
-/** Ableton-style unity master — instrument gains carry relative loudness. */
-const DEFAULT_MASTER_LEVEL = 1;
+/** Generated faders stay under unity. Instrument gains still carry tone balance. */
+const GENERATE_MASTER_LEVEL = 0.82;
+
+function generateTrackLevel(role: TrackRole, dup: number): number {
+  const base = role === "drums" ? 0.84 : role === "bass" ? 0.8 : role === "melody" ? 0.76 : 0.7;
+  return Math.max(0.55, Math.min(0.88, base - 0.04 * Math.min(3, dup)));
+}
 
 function balanceEnsembleLevels(
   project: Project,
   ensemble: { track: Track; role: TrackRole; index: number }[],
 ) {
-  project.masterVolume = DEFAULT_MASTER_LEVEL;
+  project.masterVolume = GENERATE_MASTER_LEVEL;
   const seen: Record<TrackRole, number> = { drums: 0, bass: 0, harmony: 0, melody: 0 };
   for (const { track, role } of ensemble) {
     const dup = seen[role];
     seen[role] += 1;
-    track.volume = DEFAULT_TRACK_LEVEL;
+    track.volume = generateTrackLevel(role, dup);
     track.fxGain = 1;
     if (role === "drums" || role === "bass") {
       track.pan = 0;
@@ -1718,7 +1721,7 @@ export function ensurePlayAlongTrack(project: Project) {
   track.muted = false;
   track.solo = false;
   // Sit under the mix so live playing doesn't shove the master into the red.
-  track.volume = DEFAULT_TRACK_LEVEL;
+  track.volume = 0.72;
   track.fxGain = 1;
   track.pan = 0;
   track.fxGain = 1;

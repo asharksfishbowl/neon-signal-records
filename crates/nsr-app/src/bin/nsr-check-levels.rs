@@ -11,7 +11,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use nsr_audio::{generate_gains_rs, generate_gains_ts, measure_factory_bank};
+use nsr_audio::{
+    generate_gains_rs, generate_gains_ts, measure_factory_bank, PEAK_CEILING_DB, TARGET_RMS_DB,
+};
 use nsr_core::InstrumentPreset;
 
 fn main() -> ExitCode {
@@ -21,21 +23,25 @@ fn main() -> ExitCode {
     let write = args.iter().any(|a| a == "--write" || a == "-w");
     let verify = args.iter().any(|a| a == "--verify" || a == "-v");
     let csv = args.iter().any(|a| a == "--csv");
-    let target_peak_db = args
+    let target_rms_db = args
         .windows(2)
-        .find(|w| w[0] == "--target-db")
+        .find(|w| w[0] == "--target-rms")
         .and_then(|w| w[1].parse().ok())
-        // Ableton clip/instrument working range tops out near −6 dBFS with
-        // faders at unity — hotter than classic −18/−12 staging so playback
-        // feels present without early limiting.
-        .unwrap_or(-6.0f32);
+        .unwrap_or(TARGET_RMS_DB);
+    let peak_ceiling_db = args
+        .windows(2)
+        .find(|w| w[0] == "--peak-ceiling" || w[0] == "--target-db")
+        .and_then(|w| w[1].parse().ok())
+        // Single-note probes stay near −12 dBFS so chords and a full band
+        // keep headroom above the master knee.
+        .unwrap_or(PEAK_CEILING_DB);
     let sample_rate = 22_050.0f32;
     // Default: calibrate from a fixed probe gain. `--verify --write` refines
     // from each preset's *current* gain (handles soft-knee nonlinearity).
     let calibrate = !verify;
 
     println!(
-        "Measuring {} factory instruments @ {sample_rate} Hz (target peak {target_peak_db:.1} dBFS, {})…",
+        "Measuring {} factory instruments @ {sample_rate} Hz (target RMS {target_rms_db:.1} dBFS, peak ceiling {peak_ceiling_db:.1} dBFS, {})…",
         InstrumentPreset::factory_bank().len(),
         if calibrate {
             "calibration gain 0.50"
@@ -44,7 +50,7 @@ fn main() -> ExitCode {
         }
     );
 
-    let levels = measure_factory_bank(sample_rate, target_peak_db, calibrate);
+    let levels = measure_factory_bank(sample_rate, target_rms_db, peak_ceiling_db, calibrate);
     let mut clipped = 0usize;
     let mut silent = 0usize;
     let mut hot = 0usize;
@@ -70,11 +76,11 @@ fn main() -> ExitCode {
             silent += 1;
             flags.push("SILENT");
         }
-        if !level.silent && level.peak_db > -6.0 {
+        if !level.silent && level.peak_db > peak_ceiling_db + 0.5 {
             hot += 1;
             flags.push("HOT");
         }
-        if !level.silent && level.peak_db < -18.0 {
+        if !level.silent && level.rms_db < target_rms_db - 6.0 {
             quiet += 1;
             flags.push("QUIET");
         }
@@ -127,7 +133,11 @@ fn main() -> ExitCode {
         levels.len(),
         audible.len()
     );
-    println!("  clipped={clipped}  hot(>-6)={hot}  quiet(<-18)={quiet}  silent={silent}");
+    println!(
+        "  clipped={clipped}  hot(peak>{:.0})={hot}  quiet(rms<{:.0})={quiet}  silent={silent}",
+        peak_ceiling_db + 0.5,
+        target_rms_db - 6.0
+    );
 
     if write {
         let core_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

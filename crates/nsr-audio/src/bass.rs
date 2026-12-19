@@ -95,11 +95,11 @@ impl BassVoice {
     }
 
     pub fn note_on(&mut self, midi_note: u8, velocity: f32) {
-        let vel = velocity.clamp(0.05, 1.0);
+        let vel = velocity.clamp(0.0, 1.0);
         let note = midi_note.clamp(24, 72); // bass register
         let hz = midi_to_hz(note).clamp(30.0, 400.0);
         self.sub_hz = hz;
-        self.amp = (0.48 + vel * 0.45).clamp(0.28, 0.98);
+        self.amp = vel * 0.92;
         self.env = 1.0;
         self.releasing = false;
         self.active = true;

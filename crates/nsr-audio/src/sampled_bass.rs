@@ -123,7 +123,9 @@ impl Voice {
         zone: &Zone,
         host_sr: f32,
     ) {
-        let vel = velocity.clamp(0.05, 1.0);
+        // Amplitude follows velocity so preset gain can actually set bass level.
+        // The old 0.35 floor kept bass near full scale even at calibration gains.
+        let vel = velocity.clamp(0.0, 1.0);
         let pitch = 2f64.powf((note as f64 - zone.root as f64) / 12.0);
         let resample = zone.sample_rate as f64 / host_sr.max(1.0) as f64;
         self.track = track;
@@ -131,7 +133,7 @@ impl Voice {
         self.samples = Arc::clone(&zone.samples);
         self.pos = 0.0;
         self.step = (resample * pitch).clamp(0.25, 4.0);
-        self.amp = (0.55 + vel * 0.55).clamp(0.35, 1.15);
+        self.amp = vel;
         self.env = 1.0;
         self.releasing = false;
         self.active = true;

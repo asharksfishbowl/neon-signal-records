@@ -23,12 +23,10 @@ fn is_section(kind: InstrumentKind) -> bool {
     )
 }
 
-fn resolve_sf_program(kind: InstrumentKind, sf_program: u8) -> u8 {
-    if sf_program != 0 || matches!(kind, InstrumentKind::GrandPiano) {
-        sf_program
-    } else {
-        kind.default_sf_program()
-    }
+fn resolve_sf_program(_kind: InstrumentKind, sf_program: u8) -> u8 {
+    // Program 0 is Acoustic Grand, not "unset". Factory presets store the
+    // program they play, including Grand Piano and Acoustic Grand.
+    sf_program
 }
 
 /// Groove for a launched clip: per-step dynamics, note lengths, swing, and
@@ -247,7 +245,7 @@ impl TrackClipPlayer {
             return;
         }
         // Preset gain must scale velocity linearly (no floor) so calibration works.
-        let vel = (self.gain * 1.05 * self.step_vel).clamp(0.04, 1.0);
+        let vel = (self.gain * 1.05 * self.step_vel).clamp(0.01, 1.0);
         let art = BassArticulation::from_sf_program(self.sf_program);
         for &note in hits {
             bass.note_on(track, note, vel, art);

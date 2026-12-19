@@ -19,7 +19,8 @@ pub struct InstrumentLevel {
     pub rms: f32,
     pub peak_db: f32,
     pub rms_db: f32,
-    /// Suggested preset gain so peak lands near `target_peak_db`.
+    /// Suggested preset gain so probe RMS lands near the loudness target
+    /// without the probe peak crossing the headroom ceiling.
     pub suggested_gain: f32,
     pub clipped: bool,
     pub silent: bool,
@@ -41,7 +42,10 @@ fn probe_note(kind: InstrumentKind, category: &str, sf_program: u8) -> u8 {
         _ => match category {
             "Bass" => 36,
             "Guitars" => 52,
-            "Mallets" | "Percussion" => 72,
+            "Mallets" => 72,
+            // Timpani speaks in the low register; C5 is a weak edge of the sample.
+            "Percussion" if sf_program == 47 => 45,
+            "Percussion" => 60,
             // Contrabass / tuba / low strings need a low probe note.
             "Strings" if matches!(sf_program, 42 | 43) => 36,
             "Brass" if sf_program == 58 => 36, // tuba
@@ -121,7 +125,8 @@ pub fn measure_instrument(
     preset: &InstrumentPreset,
     sample_rate: f32,
     measure_gain: f32,
-    target_peak_db: f32,
+    target_rms_db: f32,
+    peak_ceiling_db: f32,
 ) -> InstrumentLevel {
     let project = build_probe_project(preset, measure_gain);
     let (peak_raw, rms_raw) = render_probe_linear_levels(&project, sample_rate);
@@ -137,11 +142,16 @@ pub fn measure_instrument(
     let suggested_gain = if silent {
         preset.gain
     } else {
-        // Scale from the measurement gain toward the target peak.
-        // Wide clamp: hot SF drums need low gains; quiet brass can go above 1.0.
-        let delta_db = target_peak_db - peak_db;
-        let scale = 10f32.powf(delta_db / 20.0);
-        (measure_gain * scale).clamp(0.03, 1.35)
+        // Match probe RMS, then pull back if that gain would cross the peak ceiling.
+        // Wide clamp: hot SF drums need low gains; quiet voices can sit above 1.0
+        // until the SoundFont velocity curve saturates.
+        gain_for_loudness(
+            measure_gain,
+            peak_db,
+            rms_db,
+            target_rms_db,
+            peak_ceiling_db,
+        )
     };
 
     InstrumentLevel {
@@ -252,17 +262,67 @@ fn render_probe_linear_levels(project: &Project, sample_rate: f32) -> (f32, f32)
 /// Probe gain used for the first calibration pass.
 pub const CALIBRATION_GAIN: f32 = 0.50;
 
-/// Iteratively chase `target_peak_db`. SF velocity curves are nonlinear, so we
-/// keep the gain that actually landed closest to the target when measured.
+/// Shared probe loudness. Matching RMS (not peak) keeps a decaying piano
+/// audible next to sustained pads, leads, and organs.
+pub const TARGET_RMS_DB: f32 = -20.0;
+
+/// Single-note probe peak ceiling. Chords and a full band then land nearer
+/// the old −6 dBFS track window instead of sitting on the master knee.
+pub const PEAK_CEILING_DB: f32 = -12.0;
+
+/// Pianos decay, so a −12 dBFS peak leaves them quieter than sustained voices.
+/// Let piano-family probes peak nearer −9 dBFS while everything else keeps the
+/// tighter ceiling.
+fn peak_ceiling_for(preset: &InstrumentPreset, peak_ceiling_db: f32) -> f32 {
+    let piano = matches!(
+        preset.kind,
+        InstrumentKind::GrandPiano | InstrumentKind::ElectricPiano
+    ) || (matches!(preset.kind, InstrumentKind::MelodicSf) && preset.sf_program <= 5);
+    if piano {
+        peak_ceiling_db.max(-9.0)
+    } else {
+        peak_ceiling_db
+    }
+}
+
+fn gain_for_loudness(
+    measure_gain: f32,
+    peak_db: f32,
+    rms_db: f32,
+    target_rms_db: f32,
+    peak_ceiling_db: f32,
+) -> f32 {
+    let rms_scale = 10f32.powf((target_rms_db - rms_db) / 20.0);
+    let mut gain = measure_gain * rms_scale;
+    let peak_after = peak_db + 20.0 * (gain / measure_gain.max(1e-4)).log10();
+    if peak_after > peak_ceiling_db {
+        let peak_scale = 10f32.powf((peak_ceiling_db - peak_db) / 20.0);
+        gain = measure_gain * peak_scale;
+    }
+    gain.clamp(0.03, 1.35)
+}
+
+fn loudness_error(level: &InstrumentLevel, target_rms_db: f32, peak_ceiling_db: f32) -> f32 {
+    if level.peak_db > peak_ceiling_db + 0.4 {
+        20.0 + (level.peak_db - peak_ceiling_db)
+    } else {
+        (level.rms_db - target_rms_db).abs()
+    }
+}
+
+/// Iteratively chase the RMS target under the peak ceiling. SF velocity curves
+/// are nonlinear, so we keep the gain that actually measured closest.
 fn calibrate_instrument(
     preset: &InstrumentPreset,
     sample_rate: f32,
-    target_peak_db: f32,
+    target_rms_db: f32,
+    peak_ceiling_db: f32,
 ) -> InstrumentLevel {
     let mut gain = CALIBRATION_GAIN;
-    let mut last = measure_instrument(preset, sample_rate, gain, target_peak_db);
+    let peak_ceiling_db = peak_ceiling_for(preset, peak_ceiling_db);
+    let mut last = measure_instrument(preset, sample_rate, gain, target_rms_db, peak_ceiling_db);
     let mut best_gain = gain;
-    let mut best_err = (last.peak_db - target_peak_db).abs();
+    let mut best_err = loudness_error(&last, target_rms_db, peak_ceiling_db);
     if last.silent {
         best_err = 90.0;
     }
@@ -274,22 +334,52 @@ fn calibrate_instrument(
         let next = last.suggested_gain;
         // Dampen steps — FluidR3 velocity is compressive at the top.
         gain = (gain * 0.3 + next * 0.7).clamp(0.03, 1.35);
-        last = measure_instrument(preset, sample_rate, gain, target_peak_db);
+        last = measure_instrument(preset, sample_rate, gain, target_rms_db, peak_ceiling_db);
         if last.silent {
             continue;
         }
-        let err = (last.peak_db - target_peak_db).abs();
+        let err = loudness_error(&last, target_rms_db, peak_ceiling_db);
         if err < best_err {
             best_err = err;
             best_gain = gain;
         }
-        if err <= 0.85 {
+        if err <= 0.85 && last.peak_db <= peak_ceiling_db + 0.4 {
             best_gain = gain;
             break;
         }
     }
 
-    let mut done = measure_instrument(preset, sample_rate, best_gain, target_peak_db);
+    // If the search stopped short, try the suggested gain and keep it only
+    // when the measured loudness error actually improves.
+    for _ in 0..4 {
+        let probe = measure_instrument(preset, sample_rate, best_gain, target_rms_db, peak_ceiling_db);
+        if probe.silent {
+            break;
+        }
+        let next = probe.suggested_gain;
+        if (next - best_gain).abs() < 0.004 {
+            break;
+        }
+        let candidate = measure_instrument(preset, sample_rate, next, target_rms_db, peak_ceiling_db);
+        if candidate.silent {
+            break;
+        }
+        let err = loudness_error(&candidate, target_rms_db, peak_ceiling_db);
+        if err + 0.15 < best_err && candidate.peak_db <= peak_ceiling_db + 0.4 {
+            best_err = err;
+            best_gain = next;
+        } else {
+            break;
+        }
+    }
+
+    let mut done = measure_instrument(
+        preset,
+        sample_rate,
+        best_gain,
+        target_rms_db,
+        peak_ceiling_db,
+    );
     done.suggested_gain = best_gain;
     done.current_gain = preset.gain;
     done
@@ -297,24 +387,31 @@ fn calibrate_instrument(
 
 /// Measure every factory preset.
 ///
-/// When `calibrate` is true, iteratively finds a preset gain near `target_peak_db`.
+/// When `calibrate` is true, iteratively finds a preset gain near the RMS target.
 /// When false, probes at each preset's current gain (verification).
 pub fn measure_factory_bank(
     sample_rate: f32,
-    target_peak_db: f32,
+    target_rms_db: f32,
+    peak_ceiling_db: f32,
     calibrate: bool,
 ) -> Vec<InstrumentLevel> {
     let bank = InstrumentPreset::factory_bank();
     let mut out = Vec::with_capacity(bank.len());
     for preset in &bank {
         if calibrate {
-            out.push(calibrate_instrument(preset, sample_rate, target_peak_db));
+            out.push(calibrate_instrument(
+                preset,
+                sample_rate,
+                target_rms_db,
+                peak_ceiling_db,
+            ));
         } else {
             out.push(measure_instrument(
                 preset,
                 sample_rate,
                 preset.gain,
-                target_peak_db,
+                target_rms_db,
+                peak_ceiling_for(preset, peak_ceiling_db),
             ));
         }
     }
@@ -346,9 +443,7 @@ pub fn generate_gains_rs(levels: &[InstrumentLevel]) -> String {
             InstrumentKind::Brass => kind_gains.push(("Brass", level.suggested_gain)),
             InstrumentKind::Strings => {
                 // strings_sf uses program; also store kind default from first Strings hit
-                if level.sf_program != 0 || level.name.contains("String") {
-                    melodic[level.sf_program as usize] = level.suggested_gain;
-                }
+                melodic[level.sf_program as usize] = level.suggested_gain;
                 kind_gains.push(("Strings", level.suggested_gain));
             }
             InstrumentKind::WindFlute => kind_gains.push(("WindFlute", level.suggested_gain)),
@@ -374,7 +469,7 @@ pub fn generate_gains_rs(levels: &[InstrumentLevel]) -> String {
     out.push_str("//! Auto-generated instrument gains — do not edit by hand.\n");
     out.push_str("//! Regenerate: `./scripts/check-instrument-levels.sh --write`\n");
     out.push_str(
-        "//! Target peak ≈ -6 dBFS at DEFAULT_TRACK_LEVEL / DEFAULT_MASTER_LEVEL (probe gain 0.50).\n\n",
+        "//! Loudness target ≈ -20 dBFS RMS, probe peak ceiling ≈ -12 dBFS, at DEFAULT_TRACK_LEVEL / DEFAULT_MASTER_LEVEL.\n\n",
     );
     out.push_str("#![allow(clippy::unreadable_literal)]\n\n");
     out.push_str("/// Calibrated GM melodic program gains (index = sf_program).\n");
@@ -395,6 +490,19 @@ pub fn generate_gains_rs(levels: &[InstrumentLevel]) -> String {
         out.push('\n');
     }
     out.push_str("];\n\n");
+
+    // Unlisted GM kits inherit the median calibrated kit so a spare program
+    // does not jump to the old 0.62 placeholder.
+    let mut measured_kits: Vec<f32> = drums.iter().copied().filter(|g| (*g - 0.62).abs() > 0.001).collect();
+    if !measured_kits.is_empty() {
+        measured_kits.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let fill = measured_kits[measured_kits.len() / 2];
+        for g in &mut drums {
+            if (*g - 0.62).abs() <= 0.001 {
+                *g = fill;
+            }
+        }
+    }
 
     out.push_str("/// Calibrated GM drum-kit program gains (index = drum_program).\n");
     out.push_str("pub const DRUM_KIT: [f32; 128] = [\n");
@@ -486,7 +594,7 @@ pub fn generate_gains_ts(levels: &[InstrumentLevel]) -> String {
     out.push_str("/** Auto-generated instrument gains — do not edit by hand.\n");
     out.push_str(" * Regenerate: `./scripts/check-instrument-levels.sh --write`\n");
     out.push_str(
-        " * Mirrors crates/nsr-core/src/instrument_gains.rs (shared −12 dBFS base).\n */\n\n",
+        " * Mirrors crates/nsr-core/src/instrument_gains.rs (RMS loudness, −12 dBFS peak ceiling).\n */\n\n",
     );
     out.push_str("import { instrumentProgram, type InstrumentKind } from \"../project\";\n\n");
     out.push_str("/** Calibrated GM melodic program gains (index = sf_program). */\n");

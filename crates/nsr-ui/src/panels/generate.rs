@@ -666,7 +666,7 @@ pub fn draw_generate_view(
     ui.add_space(8.0);
     ui.label(
         RichText::new(
-            "Tip: Random band / song sizes the ensemble to the style; instrument gains keep faders at default — or Generate one track.",
+            "Tip: Random band / song sizes the ensemble and sets faders under unity so the mix has headroom — or Generate one track.",
         )
         .small()
         .weak(),
@@ -1935,6 +1935,7 @@ pub fn apply_generate_band(
         parts.push(msg);
     }
     super::generate_song::ensure_play_along_track(project);
+    super::generate_song::balance_ensemble_levels(project, &roles);
     let bars = (state.length_beats / 4.0).max(0.5);
     Ok(format!(
         "Random band · {} tracks + Play Along · {} chords × {:.0} bars · {}st/{:.0}b · {} {}",

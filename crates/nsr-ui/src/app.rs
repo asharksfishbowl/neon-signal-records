@@ -1515,7 +1515,9 @@ impl NeonSignalApp {
             .and_then(|t| t.instrument)
             .and_then(|id| self.project.instrument(id));
         let drum_program = preset.map(|p| p.drum_program).unwrap_or(0);
-        let sf_program = preset.map(|p| p.sf_program).unwrap_or(0);
+        let sf_program = preset
+            .map(|p| p.resolved_sf_program())
+            .unwrap_or_else(|| kind.default_sf_program());
         let ctrl = self
             .project
             .tracks
@@ -1538,16 +1540,15 @@ impl NeonSignalApp {
             | InstrumentKind::WindReed
             | InstrumentKind::Organ
             | InstrumentKind::Clav => {
-                let prog = if sf_program != 0 {
-                    sf_program
-                } else {
-                    kind.default_sf_program()
-                };
+                // Program 0 is Acoustic Grand. Factory presets store the real program.
+                let prog = sf_program;
                 self.audio
                     .live_melodic_on(track, note, vel, gain, prog);
             }
             InstrumentKind::GrandPiano | InstrumentKind::ElectricPiano => {
-                let prog = if sf_program != 0 {
+                let prog = if kind == InstrumentKind::GrandPiano {
+                    0
+                } else if sf_program != 0 {
                     sf_program
                 } else {
                     kind.default_sf_program()

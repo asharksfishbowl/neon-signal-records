@@ -328,12 +328,11 @@ impl InstrumentPreset {
     }
 
     /// Resolved GM program for SoundFont playback.
+    ///
+    /// Program 0 is Acoustic Grand Piano. Treating 0 as missing sent that
+    /// preset to the MelodicSf default (square lead) and left the real piano quiet.
     pub fn resolved_sf_program(&self) -> u8 {
-        if self.sf_program != 0 || matches!(self.kind, InstrumentKind::GrandPiano) {
-            self.sf_program
-        } else {
-            self.kind.default_sf_program()
-        }
+        self.sf_program
     }
 
     /// Factory presets — full GM melodic set + sampled bass/drums + aliases.
@@ -582,5 +581,18 @@ impl InstrumentPreset {
         out.push(Self::melodic_sf("Woodblock Hits", "Drums", 115, 0.58));
         out
     }
+}
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn acoustic_grand_keeps_program_zero() {
+        let preset = InstrumentPreset::melodic_sf("Acoustic Grand Piano", "Keys", 0, 0.58);
+        assert_eq!(preset.sf_program, 0);
+        assert_eq!(preset.resolved_sf_program(), 0);
+        let grand = InstrumentPreset::grand_piano("Grand Piano");
+        assert_eq!(grand.resolved_sf_program(), 0);
+    }
 }

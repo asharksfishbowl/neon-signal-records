@@ -482,11 +482,25 @@ impl Project {
         Ok(p)
     }
 
-    /// Append any factory presets missing by name (keeps existing IDs / assignments).
+    /// Append missing factory presets and refresh factory loudness / programs.
+    ///
+    /// Preset gain is the calibrated base level. Existing projects keep their
+    /// instrument IDs so clip assignments stay put, but a factory name picks up
+    /// the current gain table and GM program.
     pub fn merge_factory_instruments(&mut self) {
+        let factory = InstrumentPreset::factory_bank();
+        for preset in &factory {
+            if let Some(existing) = self.instruments.iter_mut().find(|i| i.name == preset.name) {
+                existing.gain = preset.gain;
+                existing.kind = preset.kind;
+                existing.category = preset.category.clone();
+                existing.sf_program = preset.sf_program;
+                existing.drum_program = preset.drum_program;
+            }
+        }
         let have: std::collections::HashSet<String> =
             self.instruments.iter().map(|i| i.name.clone()).collect();
-        for preset in InstrumentPreset::factory_bank() {
+        for preset in factory {
             if !have.contains(&preset.name) {
                 self.instruments.push(preset);
             }
