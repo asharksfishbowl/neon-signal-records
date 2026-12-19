@@ -564,6 +564,10 @@ fn banks(genre: Genre) -> (&'static [&'static str], &'static [&'static str]) {
                 "bVI bVII i i",
                 "i iv V i",
                 "i bVI bVII i bIII bVI iv V",
+                "i bIII iv bVI",
+                "i iv i V",
+                "i bVII iv i",
+                "bVI iv i V",
             ],
         ),
         Genre::Edm => (
@@ -610,6 +614,10 @@ fn banks(genre: Genre) -> (&'static [&'static str], &'static [&'static str]) {
                 "i bIII IV bVI",
                 "i bVII i bVI",
                 "i bVI i bVII i iv bVII i",
+                "i bVI bVII bIII",
+                "i iv bVI i",
+                "i bIII bVI bVII",
+                "i bVII bIII bVI",
             ],
         ),
         Genre::HipHop => (

@@ -25,6 +25,8 @@ enum Section {
     Bridge,
     Solo,
     Build,
+    /// Short lift into the chorus: rising drums, held chords, no full groove yet.
+    Pre,
     Drop,
     Break,
     Hook,
@@ -52,6 +54,7 @@ impl Section {
             Section::Bridge => "Bridge",
             Section::Solo => "Solo",
             Section::Build => "Build",
+            Section::Pre => "Pre-Chorus",
             Section::Drop => "Drop",
             Section::Break => "Breakdown",
             Section::Hook => "Hook",
@@ -90,7 +93,7 @@ impl Section {
             | Section::SecondTheme
             | Section::Climax
             | Section::Coda => 1,
-            Section::Bridge | Section::Break | Section::Development | Section::Episode => 2,
+            Section::Bridge | Section::Break | Section::Development | Section::Episode | Section::Pre => 2,
             _ => 0,
         }
     }
@@ -98,7 +101,7 @@ impl Section {
     fn energy(self) -> u8 {
         match self {
             Section::Intro | Section::Outro | Section::Break => 1,
-            Section::Verse | Section::Build | Section::Bridge | Section::A | Section::Head => 2,
+            Section::Verse | Section::Build | Section::Pre | Section::Bridge | Section::A | Section::Head => 2,
             Section::Exposition | Section::Development | Section::Episode | Section::Coda => 2,
             Section::Chorus | Section::Hook | Section::Solo | Section::B => 3,
             Section::SecondTheme | Section::Recap => 3,
@@ -121,6 +124,7 @@ impl Section {
             Section::Bridge => 3,
             Section::Solo => 4,
             Section::Build => 5,
+            Section::Pre => 28,
             Section::Drop => 6,
             Section::Break => 7,
             Section::Hook => 8,
@@ -162,7 +166,7 @@ impl Section {
             | Section::B
             | Section::SecondTheme
             | Section::Climax => Some(MelodyShape::Chorus),
-            Section::Bridge | Section::Break | Section::Development | Section::Episode => {
+            Section::Bridge | Section::Break | Section::Development | Section::Episode | Section::Pre => {
                 Some(MelodyShape::Bridge)
             }
             Section::Solo => Some(MelodyShape::Solo),
@@ -177,7 +181,7 @@ impl Section {
         );
         match self {
             Section::Break => DrumLevel::None,
-            Section::Build => DrumLevel::Build,
+            Section::Build | Section::Pre => DrumLevel::Build,
             Section::Intro | Section::Outro | Section::Coda if quiet_intro => DrumLevel::None,
             Section::Intro | Section::Outro | Section::Coda => DrumLevel::Light,
             _ => DrumLevel::Full,
@@ -185,7 +189,8 @@ impl Section {
     }
 
     fn has_bass(self) -> bool {
-        matches!(self, Section::Pass(_)) || (self.energy() >= 2 && self != Section::Build)
+        matches!(self, Section::Pass(_))
+            || (self.energy() >= 2 && !matches!(self, Section::Build | Section::Pre))
     }
 }
 
@@ -324,7 +329,8 @@ fn song_form(genre: Genre, style: GenerateStyle, rng: &mut Rng) -> (Vec<(Section
         ],
         Genre::Synthwave => &[
             &[(Intro, 8), (Verse, 8), (Chorus, 8), (Verse, 8), (Chorus, 8), (Break, 8), (Chorus, 8), (Outro, 8)],
-            &[(Intro, 4), (Chorus, 8), (Verse, 8), (Chorus, 8), (Break, 8), (Chorus, 8), (Outro, 4)],
+            &[(Intro, 8), (Verse, 8), (Pre, 4), (Chorus, 8), (Verse, 8), (Pre, 4), (Chorus, 8), (Outro, 8)],
+            &[(Intro, 4), (Chorus, 8), (Verse, 8), (Chorus, 8), (Break, 8), (Chorus, 8), (Outro, 8)],
             &[(Intro, 8), (Verse, 8), (Chorus, 8), (Verse, 8), (Bridge, 8), (Chorus, 8), (Outro, 8)],
         ],
         Genre::HipHop | Genre::Trap => &[
@@ -348,9 +354,10 @@ fn song_form(genre: Genre, style: GenerateStyle, rng: &mut Rng) -> (Vec<(Section
             &[(A, 16), (B, 16), (A, 16), (B, 16), (Outro, 8)],
         ],
         Genre::Rock | Genre::Metal => &[
-            &[(Intro, 4), (Verse, 8), (Chorus, 8), (Verse, 8), (Chorus, 8), (Solo, 8), (Chorus, 8), (Outro, 4)],
-            &[(Intro, 4), (Chorus, 8), (Verse, 8), (Chorus, 8), (Solo, 8), (Chorus, 8), (Outro, 4)],
-            &[(Verse, 8), (Chorus, 8), (Verse, 8), (Bridge, 8), (Chorus, 8), (Outro, 4)],
+            &[(Intro, 4), (Verse, 8), (Chorus, 8), (Verse, 8), (Chorus, 8), (Solo, 8), (Chorus, 8), (Outro, 8)],
+            &[(Intro, 8), (Verse, 8), (Pre, 4), (Chorus, 8), (Verse, 8), (Pre, 4), (Chorus, 8), (Solo, 8), (Chorus, 8), (Outro, 8)],
+            &[(Intro, 4), (Chorus, 8), (Verse, 8), (Chorus, 8), (Solo, 8), (Chorus, 8), (Outro, 8)],
+            &[(Verse, 8), (Chorus, 8), (Verse, 8), (Bridge, 8), (Chorus, 8), (Outro, 8)],
         ],
         Genre::World | Genre::Classical => &[
             &[(Intro, 4), (A, 8), (B, 8), (A, 8), (B, 8), (Outro, 4)],
@@ -358,9 +365,10 @@ fn song_form(genre: Genre, style: GenerateStyle, rng: &mut Rng) -> (Vec<(Section
             &[(Intro, 8), (A, 8), (B, 8), (A, 8), (Coda, 4)],
         ],
         _ => &[
-            &[(Intro, 4), (Verse, 8), (Chorus, 8), (Verse, 8), (Chorus, 8), (Bridge, 8), (Chorus, 8), (Outro, 4)],
-            &[(Intro, 4), (Chorus, 8), (Verse, 8), (Chorus, 8), (Bridge, 8), (Chorus, 8), (Outro, 4)],
-            &[(Verse, 8), (Chorus, 8), (Verse, 8), (Chorus, 8), (Bridge, 8), (Chorus, 8), (Outro, 4)],
+            &[(Intro, 4), (Verse, 8), (Chorus, 8), (Verse, 8), (Chorus, 8), (Bridge, 8), (Chorus, 8), (Outro, 8)],
+            &[(Intro, 8), (Verse, 8), (Pre, 4), (Chorus, 8), (Verse, 8), (Pre, 4), (Chorus, 8), (Bridge, 8), (Chorus, 8), (Outro, 8)],
+            &[(Intro, 4), (Chorus, 8), (Verse, 8), (Chorus, 8), (Bridge, 8), (Chorus, 8), (Outro, 8)],
+            &[(Verse, 8), (Chorus, 8), (Verse, 8), (Chorus, 8), (Bridge, 8), (Chorus, 8), (Outro, 8)],
             &[(Intro, 8), (Verse, 8), (Chorus, 8), (Verse, 8), (Chorus, 8), (Outro, 8)],
         ],
     };
@@ -369,12 +377,20 @@ fn song_form(genre: Genre, style: GenerateStyle, rng: &mut Rng) -> (Vec<(Section
 }
 
 /// Dynamic marking at the start and end of a section (equal = no hairpin).
-fn section_dynamics(sec: Section, genre: Genre) -> (Dynamic, Dynamic) {
+fn section_dynamics(sec: Section, genre: Genre, statement: u8) -> (Dynamic, Dynamic) {
     use Dynamic::*;
     if !genre.is_orchestral() {
         return match sec {
-            Section::Build => (Mp, F),
-            Section::Outro => (Mf, P),
+            Section::Intro => (P, Mp),
+            Section::Verse | Section::A | Section::Head => {
+                if statement > 0 { (Mp, Mf) } else { (Mp, Mp) }
+            }
+            Section::Pre | Section::Build => (Mp, F),
+            Section::Chorus | Section::Hook | Section::Drop | Section::B | Section::Solo => {
+                if statement > 0 { (F, F) } else { (Mf, Mf) }
+            }
+            Section::Bridge | Section::Break => (Mp, Mp),
+            Section::Outro | Section::Coda => (Mf, P),
             _ => (Mf, Mf),
         };
     }
@@ -451,35 +467,81 @@ fn timpani_plays(sec: Section, genre: Genre, crescendo: bool) -> bool {
     }
 }
 
-/// Stretch / shrink section lengths so songs aren't locked to the same bar grid.
-/// Blues heads stay 12 bars, and concert periods stay whole 8-bar phrases.
-fn vary_form_bars(form: Vec<(Section, usize)>, genre: Genre, rng: &mut Rng) -> Vec<(Section, usize)> {
+/// Keep section lengths on whole phrases so a chorus cannot collapse to 4 bars
+/// while the bridge stretches to 16. Blues heads stay 12. Variety comes from
+/// which form is chosen, not from scrambling the bar grid.
+fn shape_form_bars(form: Vec<(Section, usize)>, genre: Genre, rng: &mut Rng) -> Vec<(Section, usize)> {
     if form.iter().any(|(s, _)| matches!(s, Section::Pass(_))) {
         return form;
     }
+    let long_chorus = !genre.is_orchestral() && rng.chance(0.35);
     form
         .into_iter()
         .map(|(sec, bars)| {
-            let bars = bars.max(2);
             if genre == Genre::Blues && matches!(sec, Section::Head | Section::Solo) {
                 return (sec, 12);
             }
-            let concert_body = matches!(
-                genre,
-                Genre::Classical | Genre::Baroque | Genre::Romantic | Genre::Jazz | Genre::Bossa
-            ) && !matches!(sec, Section::Intro | Section::Outro | Section::Coda | Section::Break);
-            if concert_body {
-                let next = *rng.pick(&[bars, bars, bars, bars * 2]);
-                return (sec, next.clamp(8, 32));
+            if matches!(sec, Section::Pre) {
+                return (sec, 4);
             }
-            let next = if matches!(sec, Section::Intro | Section::Outro | Section::Coda | Section::Break) {
-                *rng.pick(&[bars / 2, bars, bars, bars * 2])
-            } else {
-                *rng.pick(&[bars, bars, bars * 2, (bars * 3) / 2, bars / 2])
-            };
-            (sec, next.clamp(2, 32))
+            if matches!(
+                sec,
+                Section::Intro | Section::Outro | Section::Coda | Section::Break
+            ) {
+                let bars = if bars < 4 { 4 } else if bars > 8 { 8 } else { bars };
+                return (sec, bars);
+            }
+            let mut bars = bars.max(8);
+            if long_chorus
+                && matches!(
+                    sec,
+                    Section::Chorus | Section::Hook | Section::Drop | Section::Climax
+                )
+            {
+                bars = bars.max(16);
+            }
+            (sec, bars.min(32))
         })
         .collect()
+}
+
+fn statement_label(sec: Section, statement: u8) -> String {
+    if statement == 0 {
+        sec.label().to_string()
+    } else {
+        format!("{} {}", sec.label(), statement + 1)
+    }
+}
+
+/// Band arrangement: verse states the song, later verses add a counter-line,
+/// chorus and later returns bring the full band, bridge and breakdown thin out.
+fn band_layer_active(sec: Section, role: TrackRole, dup: usize, statement: u8) -> bool {
+    match role {
+        TrackRole::Drums => true,
+        TrackRole::Bass => sec.has_bass(),
+        TrackRole::Harmony => {
+            dup == 0
+                || matches!(
+                    sec,
+                    Section::Chorus | Section::Hook | Section::Drop | Section::Climax | Section::Solo
+                )
+                || statement > 0
+        }
+        TrackRole::Melody => {
+            if sec.melody().is_none() {
+                false
+            } else if dup == 0 {
+                true
+            } else if matches!(sec, Section::Break | Section::Bridge | Section::Pre) {
+                false
+            } else {
+                matches!(
+                    sec,
+                    Section::Chorus | Section::Hook | Section::Drop | Section::Solo | Section::Climax
+                ) || statement > 0
+            }
+        }
+    }
 }
 
 /// Grow a body section to whole phrases when the progression is longer than the form slot.
@@ -493,7 +555,10 @@ fn align_form_to_phrases(
             if genre == Genre::Blues && matches!(sec, Section::Head | Section::Solo) {
                 return (sec, 12);
             }
-            if matches!(sec, Section::Intro | Section::Outro | Section::Coda | Section::Break | Section::Pass(_)) {
+            if matches!(
+                sec,
+                Section::Intro | Section::Outro | Section::Coda | Section::Break | Section::Pre | Section::Pass(_)
+            ) {
                 return (sec, bars);
             }
             let phrase = progs[sec.progression_slot()].len();
@@ -1335,7 +1400,7 @@ fn section_color(section: Section) -> [u8; 3] {
             [0x00, 0xf0, 0xff]
         }
         Section::Solo => [0xff, 0x8a, 0x5c],
-        Section::Build => [0xff, 0xd1, 0x6e],
+        Section::Build | Section::Pre => [0xff, 0xd1, 0x6e],
         Section::Pass(n) => {
             let t = (n as u32).min(7);
             [(0x4d + t * 0x1c) as u8, (0x7c - t * 0x0d) as u8, (0xff - t * 0x07) as u8]
@@ -1399,7 +1464,7 @@ pub fn apply_generate_song(
         let bars = progs[0].len().clamp(4, 8);
         form.into_iter().map(|(s, _)| (s, bars)).collect()
     } else {
-        align_form_to_phrases(vary_form_bars(form, genre, &mut rng), &progs, genre)
+        align_form_to_phrases(shape_form_bars(form, genre, &mut rng), &progs, genre)
     };
     let (swing, swing_unit) = swing_for(style);
     let orchestral = genre.is_orchestral();
@@ -1414,11 +1479,27 @@ pub fn apply_generate_song(
 
     let roles = assign_roles(project, genre, style, surprise, &mut rng);
 
-    // One scene per unique section, in order of first appearance.
-    let mut unique: Vec<(Section, usize)> = Vec::new();
+    // One scene per section statement. The first verse and a later verse are
+    // different scenes, so the return can add a counter-line instead of looping
+    // the identical clip. A returning chorus keeps the hook and comes back fuller.
+    let mut unique: Vec<(Section, usize, u8)> = Vec::new();
+    let mut seen = [0u8; 32];
+    let mut cues: Vec<(Section, usize, u8)> = Vec::new();
     for &(sec, bars) in &form {
-        if !unique.iter().any(|(s, _)| *s == sec) {
-            unique.push((sec, bars));
+        let idx = sec.seed_id() as usize;
+        let restates = matches!(
+            sec,
+            Section::Verse | Section::Chorus | Section::Hook | Section::Drop
+        );
+        let statement = if orchestral || cathartic || !restates || seen[idx] == 0 {
+            0
+        } else {
+            1
+        };
+        seen[idx] = seen[idx].saturating_add(1);
+        cues.push((sec, bars, statement));
+        if !unique.iter().any(|(s, _, st)| *s == sec && *st == statement) {
+            unique.push((sec, bars, statement));
         }
     }
     while project.scenes.len() < unique.len() {
@@ -1430,9 +1511,9 @@ pub fn apply_generate_song(
     }
 
     let mut followed_by_change = vec![false; unique.len()];
-    for w in form.windows(2) {
-        if w[0].0 != w[1].0 {
-            if let Some(i) = unique.iter().position(|(s, _)| *s == w[0].0) {
+    for w in cues.windows(2) {
+        if w[0].0 != w[1].0 || w[0].2 != w[1].2 {
+            if let Some(i) = unique.iter().position(|(s, _, st)| *s == w[0].0 && *st == w[0].2) {
                 followed_by_change[i] = true;
             }
         }
@@ -1450,22 +1531,19 @@ pub fn apply_generate_song(
     }
 
     let seed_base = rng.next();
-    for (si, &(sec, bars)) in unique.iter().enumerate() {
+    for (si, &(sec, bars, statement)) in unique.iter().enumerate() {
         let chords = section_progression(sec, bars, &progs, genre, minor);
         let chord_names: Vec<String> = chords.iter().take(12).map(|c| c.name(key)).collect();
         let (dyn_start, dyn_end) = if cathartic && sec == Section::Coda {
             (Dynamic::P, Dynamic::Pp)
         } else {
-            section_dynamics(sec, genre)
+            section_dynamics(sec, genre, statement)
         };
         let crescendo = dyn_end > dyn_start;
-        let shaped = orchestral || dyn_start != dyn_end;
+        let shaped = true;
+        let label = statement_label(sec, statement);
         if let Some(scene) = project.scenes.get_mut(si) {
-            scene.name = if shaped {
-                format!("{} · {} · {}", sec.label(), dynamics_label(dyn_start, dyn_end), chord_names.join(" "))
-            } else {
-                format!("{} · {}", sec.label(), chord_names.join(" "))
-            };
+            scene.name = format!("{} · {} · {}", label, dynamics_label(dyn_start, dyn_end), chord_names.join(" "));
         }
         if orchestral {
             if crescendo {
@@ -1496,14 +1574,22 @@ pub fn apply_generate_song(
             } else {
                 sec
             };
+            let return_verse = statement > 0 && theme_sec == Section::Verse;
             let material = (match theme_sec {
                 Section::Pass(_) => 0x7a55,
                 s => s.material().seed_id() + 1,
             })
-            .wrapping_mul(0x9E37_79B9);
+            .wrapping_mul(0x9E37_79B9)
+                ^ if return_verse { 0xA5A5_1234 } else { 0 };
             let mut part_rng = Rng::new(seed_base ^ material ^ (t as u32).wrapping_mul(0x85EB_CA6B));
-            let name = format!("{} {}", sec.label(), role_label(role, orchestral));
-            let active = !cathartic || layer_active(sec, role, dup);
+            let name = format!("{} {}", statement_label(sec, statement), role_label(role, orchestral));
+            let active = if cathartic {
+                layer_active(sec, role, dup)
+            } else if orchestral {
+                true
+            } else {
+                band_layer_active(sec, role, dup, statement)
+            };
             let clip = if !active {
                 None
             } else {
@@ -1614,8 +1700,11 @@ pub fn apply_generate_song(
     // Arrangement: sections in song order on every track that plays in them.
     project.arrangement.clear();
     let mut cursor = 0.0f32;
-    for &(sec, bars) in &form {
-        let si = unique.iter().position(|(s, _)| *s == sec).unwrap_or(0);
+    for &(sec, bars, statement) in &cues {
+        let si = unique
+            .iter()
+            .position(|(s, _, st)| *s == sec && *st == statement)
+            .unwrap_or(0);
         let len = (bars * 4) as f32;
         for &(t, _) in &roles {
             let plays = project.tracks[t].clips.get(si).map(|c| !c.is_empty()).unwrap_or(false);
@@ -1625,7 +1714,7 @@ pub fn apply_generate_song(
                     scene: si,
                     start_beats: cursor,
                     length_beats: len,
-                    name: sec.label().to_string(),
+                    name: statement_label(sec, statement),
                     color: section_color(sec),
                 });
             }
@@ -1638,7 +1727,7 @@ pub fn apply_generate_song(
     ensure_play_along_track(project);
 
     let total_bars: usize = form.iter().map(|(_, b)| b).sum();
-    let form_text: Vec<&str> = form.iter().map(|(s, _)| s.label()).collect();
+    let form_text: Vec<String> = cues.iter().map(|(s, _, st)| statement_label(*s, *st)).collect();
     let mut msg = format!(
         "Random song · {} tracks + Play Along · {} ({}) · {} {} · {:.0} BPM · {} bars · {}",
         roles.len(),
@@ -1997,5 +2086,116 @@ mod tests {
             forms.len() >= 3,
             "Game Orchestral kept one form across seeds: {forms:?}"
         );
+    }
+
+    #[test]
+    fn band_songs_keep_phrase_lengths_and_restate_sections() {
+        for seed in [1u32, 2, 7, 11, 42] {
+            let mut project = Project::blank();
+            let mut state = SongState {
+                seed,
+                style: GenerateStyle::named("Pop").unwrap(),
+                ..SongState::default()
+            };
+            let msg = apply_generate_song(&mut project, &mut state, false).expect("song");
+            let mut spans: Vec<(String, i32)> = Vec::new();
+            let mut regions = project.arrangement.regions.clone();
+            regions.sort_by(|a, b| a.start_beats.partial_cmp(&b.start_beats).unwrap());
+            for r in &regions {
+                let bars = (r.length_beats / 4.0).round() as i32;
+                if spans.last().map(|(n, _)| n != &r.name).unwrap_or(true) {
+                    spans.push((r.name.clone(), bars));
+                }
+            }
+            assert!(!spans.is_empty(), "{msg}");
+            for (name, bars) in &spans {
+                if name.starts_with("Pre-Chorus") {
+                    assert_eq!(*bars, 4, "{msg}: {name} should be a 4-bar lift");
+                } else if name.starts_with("Intro") || name.starts_with("Outro") {
+                    assert!(*bars >= 4, "{msg}: {name} collapsed to {bars} bars");
+                } else {
+                    assert!(
+                        *bars >= 8 && bars % 4 == 0,
+                        "{msg}: {name} is {bars} bars, not a whole phrase"
+                    );
+                }
+            }
+            let chorus_bars: Vec<i32> = spans
+                .iter()
+                .filter(|(n, _)| n.starts_with("Chorus"))
+                .map(|(_, b)| *b)
+                .collect();
+            if chorus_bars.len() >= 2 {
+                assert!(
+                    chorus_bars.iter().all(|b| *b == chorus_bars[0]),
+                    "{msg}: chorus lengths drifted: {chorus_bars:?}"
+                );
+            }
+        }
+
+        let mut found = None;
+        for seed in 1..40u32 {
+            let mut project = Project::blank();
+            let mut state = SongState {
+                seed,
+                style: GenerateStyle::named("Synthwave").unwrap(),
+                ..SongState::default()
+            };
+            let msg = apply_generate_song(&mut project, &mut state, false).expect("song");
+            if project.scenes.iter().any(|s| s.name.starts_with("Verse 2")) {
+                found = Some((project, msg));
+                break;
+            }
+        }
+        let (project, msg) = found.expect("a synthwave seed with a second verse");
+        let verse = project
+            .scenes
+            .iter()
+            .position(|s| s.name.starts_with("Verse ·"))
+            .expect("verse");
+        let verse2 = project
+            .scenes
+            .iter()
+            .position(|s| s.name.starts_with("Verse 2"))
+            .expect("verse 2");
+        let chorus = project
+            .scenes
+            .iter()
+            .position(|s| s.name.starts_with("Chorus ·"))
+            .expect("chorus");
+        let lead = project
+            .tracks
+            .iter()
+            .position(|t| t.name != "Play Along" && t.clips[verse].name.contains("Lead"))
+            .or_else(|| {
+                project.tracks.iter().position(|t| {
+                    t.clips.get(verse).map(|c| !c.is_empty() && c.name.contains("Lead")).unwrap_or(false)
+                })
+            });
+        let lead = lead.expect("lead track");
+        assert_ne!(
+            project.tracks[lead].clips[verse].notes, project.tracks[lead].clips[verse2].notes,
+            "{msg}: second verse reused the first verse melody"
+        );
+        let playing = |si: usize| {
+            project
+                .tracks
+                .iter()
+                .filter(|t| t.name != "Play Along")
+                .filter(|t| t.clips.get(si).map(|c| !c.is_empty()).unwrap_or(false))
+                .count()
+        };
+        assert!(
+            playing(chorus) >= playing(verse),
+            "{msg}: chorus dropped parts that the verse kept"
+        );
+        if project.tracks.iter().filter(|t| t.name != "Play Along").count() > 4 {
+            assert!(
+                playing(chorus) > playing(verse),
+                "{msg}: chorus should bring in more of the band than the verse ({} vs {})",
+                playing(chorus),
+                playing(verse)
+            );
+        }
     }
 }
