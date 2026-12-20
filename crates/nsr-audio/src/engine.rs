@@ -762,6 +762,11 @@ impl AudioEngine {
         // Softer release so gauges linger between notes.
         self.shared.lock().mixer.snapshot_meters(0.90)
     }
+
+    /// Non-mutating check so the UI can sleep once live notes decay to silence.
+    pub fn meters_active(&self) -> bool {
+        self.shared.lock().mixer.has_active_signal()
+    }
 }
 
 fn resolve_output_device(
@@ -803,7 +808,7 @@ fn open_output_stream(
         ),
     };
 
-    let candidates: &[u32] = &[128, 256, 512];
+    let candidates: &[u32] = &[256, 512];
     let mut last_err = None;
     for &frames in candidates {
         let shared_cb = Arc::clone(&shared);

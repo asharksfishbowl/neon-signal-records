@@ -41,6 +41,26 @@ fn load_window_icon() -> Option<eframe::egui::IconData> {
     None
 }
 
+fn preferred_renderer() -> eframe::Renderer {
+    if let Ok(choice) = std::env::var("NSR_RENDERER") {
+        match choice.trim().to_ascii_lowercase().as_str() {
+            "glow" | "opengl" | "gl" => return eframe::Renderer::Glow,
+            "wgpu" | "metal" => return eframe::Renderer::Wgpu,
+            _ => {}
+        }
+    }
+    // macOS deprecated OpenGL (`AppleIntelICLGraphicsGLDriver` can wedge
+    // WindowServer under continuous redraws); use native Metal via wgpu.
+    #[cfg(target_os = "macos")]
+    {
+        eframe::Renderer::Wgpu
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        eframe::Renderer::Glow
+    }
+}
+
 fn main() -> eframe::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     nsr_ui::install_panic_hook();
@@ -55,6 +75,8 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport,
+        vsync: true,
+        renderer: preferred_renderer(),
         ..Default::default()
     };
 

@@ -37,6 +37,8 @@ pub struct MidiController {
     events: Arc<Mutex<Vec<ControllerEvent>>>,
     /// Running-status + partial-message state shared with the midir callback.
     parse_state: Arc<Mutex<ParseState>>,
+    /// Optional UI repaint hook so MIDI wakes the event loop without idle polling.
+    waker: Option<Arc<dyn Fn() + Send + Sync>>,
     _input: Option<MidiInputConnection<()>>,
 }
 
@@ -61,8 +63,14 @@ impl MidiController {
             port_index: None,
             events: Arc::new(Mutex::new(Vec::new())),
             parse_state: Arc::new(Mutex::new(ParseState::default())),
+            waker: None,
             _input: None,
         }
+    }
+
+    /// Register a callback fired from the MIDI driver thread whenever events arrive.
+    pub fn set_waker(&mut self, waker: impl Fn() + Send + Sync + 'static) {
+        self.waker = Some(Arc::new(waker));
     }
 
     pub fn is_connected(&self) -> bool {
@@ -137,6 +145,7 @@ impl MidiController {
     ) -> Result<(), MidiError> {
         let events = Arc::clone(&self.events);
         let parse_state = Arc::clone(&self.parse_state);
+        let waker = self.waker.clone();
         {
             let mut state = parse_state.lock();
             state.running_status = 0;
@@ -148,9 +157,15 @@ impl MidiController {
                 &port,
                 "nsr-controller",
                 move |_stamp, message, _| {
-                    let mut state = parse_state.lock();
-                    for ev in parse_midi_stream(message, &mut state) {
-                        events.lock().push(ev);
+                    let parsed = {
+                        let mut state = parse_state.lock();
+                        parse_midi_stream(message, &mut state)
+                    };
+                    if !parsed.is_empty() {
+                        events.lock().extend(parsed);
+                        if let Some(wake) = &waker {
+                            wake();
+                        }
                     }
                 },
                 (),

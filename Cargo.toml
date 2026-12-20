@@ -25,7 +25,7 @@ nsr-collab = { path = "crates/nsr-collab" }
 nsr-generate = { path = "crates/nsr-generate" }
 nsr-ui = { path = "crates/nsr-ui" }
 
-eframe = { version = "=0.29.1", default-features = true, features = ["default_fonts", "glow"] }
+eframe = { version = "=0.29.1", default-features = true, features = ["default_fonts", "glow", "wgpu"] }
 egui = "=0.29.1"
 cpal = "=0.15.3"
 midir = "=0.9.1"

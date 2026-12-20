@@ -38,9 +38,6 @@ fn draw_device_rack_inner(
             .color(NEON_CYAN),
     );
 
-    // Keep factory bank complete even on older projects.
-    project.merge_factory_instruments();
-
     // Instrument picker — grouped by category with filter (flat lists hide the bank).
     let current_id = project.tracks[selected_track].instrument;
     let current_label = current_id

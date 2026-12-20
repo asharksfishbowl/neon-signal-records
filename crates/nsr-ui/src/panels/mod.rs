@@ -48,7 +48,7 @@ pub use piano_overlay::{
 };
 pub use push_pads::{draw_virtual_push, pad_glow_on, tick_pad_glow};
 pub use session::{draw_session_view, SessionAction, SessionLaunch};
-pub use settings::{draw_settings, SettingsState, SettingsTab, SettingsView};
+pub use settings::{draw_settings, SettingsState, SettingsView};
 pub use transport::{draw_transport, TransportAction};
 pub use update_banner::{draw_update_banner, UpdateBannerAction};
 pub use views::{draw_view_switcher, AppView};

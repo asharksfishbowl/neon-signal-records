@@ -91,6 +91,7 @@ pub enum UpdateCheckResult {
 #[derive(Debug, Clone)]
 pub enum UpdateDownloadResult {
     /// Installer saved (non-macOS) — user applies manually.
+    #[allow(dead_code)]
     Saved { path: PathBuf, bytes: u64 },
     /// macOS: staged + helper launched; app should quit so replace can finish.
     InstalledAndRelaunching { dest: PathBuf },

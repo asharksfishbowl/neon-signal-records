@@ -129,6 +129,7 @@ impl ScaleKind {
         }
     }
 
+    #[allow(dead_code)]
     pub(crate) fn is_minor(self) -> bool {
         matches!(
             self,

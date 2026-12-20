@@ -169,6 +169,11 @@ impl Mixer {
         }
         MeterLevels { tracks, master }
     }
+
+    /// True while master or any channel peak is still visibly above zero.
+    pub fn has_active_signal(&self) -> bool {
+        self.master_peak > 0.002 || self.channel_peaks.iter().any(|&p| p > 0.002)
+    }
 }
 
 /// Unity gain below `knee`, then a smooth tanh shoulder approaching `ceiling`.

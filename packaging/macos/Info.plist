@@ -26,6 +26,8 @@
 	<string>AppIcon</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Neon Signal Records may access audio input devices for recording.</string>
 </dict>

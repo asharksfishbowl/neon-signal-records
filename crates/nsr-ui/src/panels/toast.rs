@@ -71,6 +71,10 @@ impl ToastQueue {
         self.items.retain(|t| t.alive());
     }
 
+    pub fn has_active(&self) -> bool {
+        !self.items.is_empty()
+    }
+
     pub fn draw(&self, ctx: &egui::Context) {
         if self.items.is_empty() {
             return;

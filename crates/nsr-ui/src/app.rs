@@ -152,6 +152,8 @@ pub struct NeonSignalApp {
     region_anchor: Vec<Option<f64>>,
     /// Fingerprint of last FX sync (avoid redundant rebuilds from UI side).
     last_fx_fingerprint: u64,
+    /// Fingerprint of last mixer/send/tone sync (avoid locking audio every frame).
+    last_mixer_fingerprint: u64,
     /// Last volume/pan for automation write detection.
     last_auto_vals: Vec<(f32, f32)>,
     /// Selected arrangement region index for edit.
@@ -210,6 +212,8 @@ impl NeonSignalApp {
         }
 
         let mut controller = MidiController::new();
+        let wake_ctx = cc.egui_ctx.clone();
+        controller.set_waker(move || wake_ctx.request_repaint());
         let mut status_message =
             "Ready — play MiniLab keys, or A–K on the computer keyboard.".to_string();
         // AudioEngine::start_or_stub already tried to load/fetch FluidR3.
@@ -281,6 +285,7 @@ impl NeonSignalApp {
             region_anchor: Vec::new(),
             clip_started_beat: vec![0.0; tracks],
             last_fx_fingerprint: 0,
+            last_mixer_fingerprint: 0,
             last_auto_vals: Vec::new(),
             selected_region: None,
             generate: GenerateState::default(),
@@ -1071,8 +1076,6 @@ impl NeonSignalApp {
                 (vol, muted, pan)
             })
             .collect();
-        self.audio
-            .sync_levels(&levels, self.project.master_volume);
 
         // Sends → returns
         let returns = self.project.return_track_indices();
@@ -1090,22 +1093,57 @@ impl NeonSignalApp {
                     .collect()
             })
             .collect();
-        self.audio.sync_sends(matrix, returns);
 
-        // Instrument dials → each track's own SoundFont channel. Every track keeps
-        // its own tone, so selecting a track never changes how the others sound.
-        for (track, t) in self.project.tracks.iter().enumerate() {
-            let c = &t.controls;
-            self.audio.sync_tone(
-                track,
-                c.attack,
-                c.hardness,
-                c.brightness,
-                c.release,
-                c.cutoff,
-                c.resonance,
-                c.tone_gain,
-            );
+        let fingerprint = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            self.project.master_volume.to_bits().hash(&mut h);
+            for &(v, m, p) in &levels {
+                v.to_bits().hash(&mut h);
+                m.hash(&mut h);
+                p.to_bits().hash(&mut h);
+            }
+            returns.hash(&mut h);
+            for row in &matrix {
+                for &(ri, amt) in row {
+                    ri.hash(&mut h);
+                    amt.to_bits().hash(&mut h);
+                }
+            }
+            for t in &self.project.tracks {
+                let c = &t.controls;
+                c.attack.to_bits().hash(&mut h);
+                c.hardness.to_bits().hash(&mut h);
+                c.brightness.to_bits().hash(&mut h);
+                c.release.to_bits().hash(&mut h);
+                c.cutoff.to_bits().hash(&mut h);
+                c.resonance.to_bits().hash(&mut h);
+                c.tone_gain.to_bits().hash(&mut h);
+            }
+            h.finish()
+        };
+
+        if fingerprint != self.last_mixer_fingerprint {
+            self.last_mixer_fingerprint = fingerprint;
+            self.audio
+                .sync_levels(&levels, self.project.master_volume);
+            self.audio.sync_sends(matrix, returns);
+
+            // Instrument dials → each track's own SoundFont channel. Every track keeps
+            // its own tone, so selecting a track never changes how the others sound.
+            for (track, t) in self.project.tracks.iter().enumerate() {
+                let c = &t.controls;
+                self.audio.sync_tone(
+                    track,
+                    c.attack,
+                    c.hardness,
+                    c.brightness,
+                    c.release,
+                    c.cutoff,
+                    c.resonance,
+                    c.tone_gain,
+                );
+            }
         }
 
         self.sync_track_fx();
@@ -2076,6 +2114,8 @@ impl NeonSignalApp {
                 self.generate_undo = Some(Box::new(self.project.clone()));
                 self.project = project;
                 self.generate = generate;
+                self.last_mixer_fingerprint = 0;
+                self.last_fx_fingerprint = 0;
                 let arrangement = action.apply_song;
                 self.stop_and_play_after_generate(arrangement);
                 // Band / song always leave a Play Along track — focus it so the
@@ -2320,6 +2360,8 @@ impl NeonSignalApp {
             .min(self.project.tracks.len().saturating_sub(1));
         self.clip_started_beat = vec![0.0; self.project.tracks.len()];
         self.region_anchor = vec![None; self.project.tracks.len()];
+        self.last_mixer_fingerprint = 0;
+        self.last_fx_fingerprint = 0;
         self.mark_dirty();
         self.toast_ok("Generate undone");
         self.status_message = "Restored previous project (generate undo)".into();
@@ -2343,6 +2385,7 @@ impl NeonSignalApp {
         self.clip_started_beat = vec![0.0; n];
         self.region_anchor = vec![None; n];
         self.last_fx_fingerprint = 0;
+        self.last_mixer_fingerprint = 0;
         self.last_auto_vals = Vec::new();
         self.audio.set_tempo(self.project.tempo_bpm);
         self.sync_mixer_levels();
@@ -2475,22 +2518,27 @@ impl eframe::App for NeonSignalApp {
         let playing = self.playing_cells();
         tick_pad_glow(&mut self.pad_glow, &playing, dt);
 
-        if self.project.transport == TransportState::Playing
+        let push_hw_connected = matches!(&self.push, PushBackend::Midir(m) if m.is_connected());
+        let meters_decaying = self.show_levels && self.audio.meters_active();
+        let animating = self.project.transport == TransportState::Playing
             || self.project.transport == TransportState::Recording
             || !self.pending_launches.is_empty()
-            || self.controller.is_connected()
             || self.controller.has_pending_events()
-            || self.show_levels
-            || self.view == AppView::Arrangement
-            || self.show_piano_guide
+            || self.toasts.has_active()
+            || meters_decaying
             || self.note_glow.iter().any(|g| *g > 0.01)
             || self.guide_glow.iter().any(|g| *g > 0.01)
-            || self.pad_glow.iter().any(|g| *g > 0.01)
-        {
-            // Keep meters / piano + push glow / live MIDI animating smoothly.
-            // Always repaint while a controller is open so WinMM note callbacks aren't
-            // stuck until the next mouse move.
-            ctx.request_repaint();
+            || self.pad_glow.iter().any(|g| *g > 0.01);
+
+        if animating {
+            // Never use 0-ms `request_repaint()` here: when unfocused or occluded on
+            // macOS, unthrottled redraws spin at hundreds of FPS and can wedge
+            // WindowServer. Audio runs on its own realtime thread regardless.
+            let focused = ctx.input(|i| i.focused);
+            let frame_ms = if focused { 16 } else { 100 };
+            ctx.request_repaint_after(std::time::Duration::from_millis(frame_ms));
+        } else if push_hw_connected {
+            ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
 
         if self.show_update_banner() {
@@ -2719,6 +2767,8 @@ impl eframe::App for NeonSignalApp {
             match self.audio.set_output_device(Some(&name)) {
                 Ok(()) => {
                     self.audio_devices = list_output_devices();
+                    self.last_mixer_fingerprint = 0;
+                    self.last_fx_fingerprint = 0;
                     self.status_message = format!(
                         "Audio output → {} · use interface monitor knob for listen volume",
                         self.audio.device_name()
