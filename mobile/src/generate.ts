@@ -1709,14 +1709,34 @@ function ensureEnsemble(
   return ensemble;
 }
 
-/** Empty armed piano track so the player can jam over the generate. */
-export function ensurePlayAlongTrack(project: Project) {
+/**
+ * Empty armed track so the player can jam over the generate, voiced with a
+ * style-fitting lead the band isn't already using (mirrors desktop).
+ */
+export function ensurePlayAlongTrack(
+  project: Project,
+  genre?: Genre,
+  styleLabel = "",
+  seed = 0,
+): InstrumentKind {
+  let voice: InstrumentKind = "piano";
+  if (genre) {
+    const band = new Set(
+      project.tracks.filter((t) => t.name !== "Play Along").map((t) => t.instrument),
+    );
+    const s = (seed ^ 0x504c4159) >>> 0;
+    voice = roleInstrument("melody", genre, styleLabel, 0, s);
+    for (let n = 1; n < 8 && band.has(voice); n++) {
+      voice = roleInstrument("melody", genre, styleLabel, n, s ^ (n * 31));
+    }
+    if (voice.startsWith("kit")) voice = "piano";
+  }
   let track = project.tracks.find((t) => t.name === "Play Along");
   if (!track) {
-    addTrack(project, "Play Along", "piano");
+    addTrack(project, "Play Along", voice);
     track = project.tracks[project.tracks.length - 1]!;
   }
-  track.instrument = "piano";
+  track.instrument = voice;
   track.armed = true;
   track.muted = false;
   track.solo = false;
@@ -1739,7 +1759,7 @@ export function ensurePlayAlongTrack(project: Project) {
       poly: [],
       velocities: [],
       holds: [],
-      instrument: "piano",
+      instrument: voice,
       playing: false,
       swing: 0,
       swingUnit: 1,
@@ -1754,12 +1774,13 @@ export function ensurePlayAlongTrack(project: Project) {
     poly: [],
     velocities: [],
     holds: [],
-    instrument: "piano",
+    instrument: voice,
     playing: false,
   }));
   for (const t of project.tracks) {
     if (t !== track) t.armed = false;
   }
+  return voice;
 }
 
 
@@ -1824,7 +1845,7 @@ export function applyGenerateBand(project: Project, state: GenerateState) {
     writeTrackScenes(track, sliceFilledByBar(full, theory.length, names, barsPer));
   }
   syncArrangement(project, theory.length, barsPer);
-  ensurePlayAlongTrack(project);
+  ensurePlayAlongTrack(project, genre, style.label, timed.seed);
   project.name = `Band · ${ensemble.length} tracks + Play Along · ${timed.chordCount}×${barsPer}b · ${style.label} · ${NOTE_NAMES[timed.root]}`;
 }
 

@@ -761,8 +761,39 @@ fn style_role_names(style: GenerateStyle, role: TrackRole) -> &'static [&'static
     }
 }
 
-/// Empty armed track so the player can jam over a generated band/song.
-pub fn ensure_play_along_track(project: &mut Project) -> usize {
+/// Lead-voice instrument for the Play Along track: matches the style's melody
+/// pool but avoids anything the band already plays, so the jam stands out.
+fn play_along_instrument(project: &Project, style: GenerateStyle, seed: u32) -> Option<InstrumentId> {
+    let band: Vec<InstrumentId> = project
+        .tracks
+        .iter()
+        .filter(|t| t.kind == TrackKind::Midi && t.name != "Play Along")
+        .filter_map(|t| t.instrument)
+        .collect();
+    let mut rng = Rng::new(seed ^ 0x504C_4159);
+    instrument_for(project, genre_for(style), TrackRole::Melody, style, 0, &mut rng, &band)
+        .filter(|id| {
+            project
+                .instrument(*id)
+                .map(|i| i.kind != InstrumentKind::DrumKit)
+                .unwrap_or(false)
+        })
+}
+
+/// Name of the instrument on the Play Along track (for status messages).
+pub fn play_along_instrument_name(project: &Project) -> Option<String> {
+    project
+        .tracks
+        .iter()
+        .find(|t| t.kind == TrackKind::Midi && t.name == "Play Along")
+        .and_then(|t| t.instrument)
+        .and_then(|id| project.instrument(id))
+        .map(|i| i.name.clone())
+}
+
+/// Empty armed track so the player can jam over a generated band/song, voiced
+/// with a lead instrument that fits `style`.
+pub fn ensure_play_along_track(project: &mut Project, style: GenerateStyle, seed: u32) -> usize {
     const NAME: &str = "Play Along";
     let existing = project
         .tracks
@@ -788,12 +819,15 @@ pub fn ensure_play_along_track(project: &mut Project) -> usize {
         *clip = Clip::empty(format!("Play {}", ci + 1));
     }
 
-    if let Some(piano) = find_instrument(
-        project,
-        &["Grand Piano", "Acoustic Grand Piano", "Bright Acoustic Piano"],
-        Some(InstrumentKind::GrandPiano),
-    ) {
-        let _ = project.assign_instrument(idx, piano);
+    let voice = play_along_instrument(project, style, seed).or_else(|| {
+        find_instrument(
+            project,
+            &["Grand Piano", "Acoustic Grand Piano", "Bright Acoustic Piano"],
+            Some(InstrumentKind::GrandPiano),
+        )
+    });
+    if let Some(id) = voice {
+        let _ = project.assign_instrument(idx, id);
     }
 
     for (i, track) in project.tracks.iter_mut().enumerate() {
@@ -1724,13 +1758,15 @@ pub fn apply_generate_song(
     project.arrangement.length_beats = cursor;
     project.arrangement_play = true;
 
-    ensure_play_along_track(project);
+    ensure_play_along_track(project, style, state.seed);
+    let play_voice = play_along_instrument_name(project).unwrap_or_else(|| "Piano".into());
 
     let total_bars: usize = form.iter().map(|(_, b)| b).sum();
     let form_text: Vec<String> = cues.iter().map(|(s, _, st)| statement_label(*s, *st)).collect();
     let mut msg = format!(
-        "Random song · {} tracks + Play Along · {} ({}) · {} {} · {:.0} BPM · {} bars · {}",
+        "Random song · {} tracks + Play Along ({}) · {} ({}) · {} {} · {:.0} BPM · {} bars · {}",
         roles.len(),
+        play_voice,
         style.label(),
         genre.label(),
         NOTE_NAMES[key as usize],
@@ -1800,6 +1836,33 @@ mod tests {
     }
 
     // Audio smoke tests stay in nsr-ui (needs nsr-audio).
+
+    #[test]
+    fn play_along_voice_fits_style() {
+        let mut voices = std::collections::HashSet::new();
+        for style in GenerateStyle::all() {
+            let mut project = Project::blank();
+            let mut state = SongState {
+                seed: 31,
+                style,
+                ..SongState::default()
+            };
+            let msg = apply_generate_song(&mut project, &mut state, false).expect("song");
+            let play = project
+                .tracks
+                .iter()
+                .find(|t| t.name == "Play Along")
+                .expect("Play Along track");
+            let inst = play
+                .instrument
+                .and_then(|id| project.instrument(id))
+                .unwrap_or_else(|| panic!("{msg}: Play Along has no instrument"));
+            assert_ne!(inst.kind, InstrumentKind::DrumKit, "{msg}: drum kit on Play Along");
+            assert!(msg.contains(&format!("Play Along ({})", inst.name)), "{msg}");
+            voices.insert(inst.name.clone());
+        }
+        assert!(voices.len() >= 8, "Play Along voices barely vary: {voices:?}");
+    }
 
     #[test]
     fn song_balances_levels_and_arms_play_along() {

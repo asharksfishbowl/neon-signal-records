@@ -9,7 +9,8 @@ use nsr_generate::{ScaleKind as SharedScale, SongState};
 use super::generate::{GenerateState, ScaleKind};
 
 pub use nsr_generate::song::{
-    balance_ensemble_levels, ensure_play_along_track, pick_ensemble_size, resize_ensemble_for_band,
+    balance_ensemble_levels, ensure_play_along_track, pick_ensemble_size, play_along_instrument_name,
+    resize_ensemble_for_band,
 };
 
 fn to_shared_scale(scale: ScaleKind) -> SharedScale {

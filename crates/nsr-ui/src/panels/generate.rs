@@ -1934,12 +1934,15 @@ pub fn apply_generate_band(
         let msg = apply_generate_with_role(project, t, state, role)?;
         parts.push(msg);
     }
-    super::generate_song::ensure_play_along_track(project);
+    super::generate_song::ensure_play_along_track(project, state.style, state.seed);
     super::generate_song::balance_ensemble_levels(project, &roles);
+    let play_voice = super::generate_song::play_along_instrument_name(project)
+        .unwrap_or_else(|| "Piano".into());
     let bars = (state.length_beats / 4.0).max(0.5);
     Ok(format!(
-        "Random band · {} tracks + Play Along · {} chords × {:.0} bars · {}st/{:.0}b · {} {}",
+        "Random band · {} tracks + Play Along ({}) · {} chords × {:.0} bars · {}st/{:.0}b · {} {}",
         roles.len(),
+        play_voice,
         state.chord_count,
         bars,
         state.steps_per_chord,
