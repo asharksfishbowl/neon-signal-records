@@ -17,7 +17,7 @@ Standalone **Android** / **iOS** session DAW apps ship from `mobile/` (Capacitor
 | `nsr-midi` | Native MIDI I/O (any controller via midir) + Push 2/3 adapters |
 | `nsr-plugins` | Plugin host API + simple DSP plugin stubs |
 | `nsr-collab` | Share/collab stubs (JSON export, invite placeholder) |
-| `nsr-ui` | egui Session View, Arrangement stub, Device rack, Browser, Teach mode |
+| `nsr-ui` | egui desktop UI: Session, Arrangement, clip editor, Generate, Mixer, Keys, Pads, Devices |
 | `nsr-app` | Binary entrypoint (`nsr-app`) + offline bounce (`nsr-render`) |
 
 ## Prerequisites
@@ -127,11 +127,15 @@ GitHub Actions builds and tests on **ubuntu-latest**, **macos-latest**, and **wi
 - Session grid (scenes × tracks) with launchable clips
 - **Progression track** — demo Am → F → C → G arpeggios across Intro / Drive / Chorus / Breakdown
 - **Add / remove tracks** and **create / assign instruments** from the browser
-- **MIDI clip editor** — right-click a clip (or double-click empty) to edit steps, length, name
+- **Clip editor** — piano roll in the bottom dock: draw, move, resize and duplicate notes, edit velocity, fold to used pitches, double or halve the loop. Hold Shift while dragging the loop end to stretch the notes
+- **Arrangement editing** — drag regions to move them, drag an edge to trim, Shift-drag an edge to time-stretch; Split (Cmd/Ctrl+E), Duplicate (Cmd/Ctrl+D), Delete, Undo/Redo
+- **Zoom** — Cmd/Ctrl+scroll or drag the ruler in both editors; Fit shows the whole song
+- **Responsive desktop layout** — one top bar and one resizable dock (Clip, Mixer, Keys, Pads); Devices folds into the dock on narrow windows
+- **Generate songs** — 300+ styles with their own forms, grooves and progressions. Most band songs have a section on five to seven different chord roots, and later choruses vary the tune
+- **Composed classical pieces** — bagatelle (rondo), moonlight-style adagio, nocturne, waltz, prelude, impromptu, sonata, minuet and rondo, each with its full form, key changes, dynamics and a coda
 - **Session sequencer** — launched clips step MIDI note patterns (sine/saw/drum stubs) in tempo
 - Transport: play / stop / record / tempo
 - Device rack with instrument picker + built-in FX stubs
-- Teach mode lesson steps for music production
 - **Levels** — per-track + master faders (wired into the realtime mixer)
 - **Settings** — Audio / MIDI / Push / Interface / About (buffer + latency; Check for updates reads GitHub `releases/latest` and can download the installer)
 - **Report** — always-available status-bar / mobile top-bar button; optional window screenshot saved to Downloads, then a prefilled GitHub issue
