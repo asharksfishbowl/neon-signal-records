@@ -2,6 +2,7 @@
 
 use nsr_core::InstrumentKind;
 use std::f32::consts::TAU;
+use std::sync::Arc;
 
 use crate::bass::BassPoly;
 use crate::instruments::{SawVoice, SineVoice, Voice};
@@ -29,8 +30,7 @@ fn resolve_sf_program(_kind: InstrumentKind, sf_program: u8) -> u8 {
     sf_program
 }
 
-/// Groove for a launched clip: per-step dynamics, note lengths, swing, and
-/// where step 0 falls on the timeline.
+/// Groove for a launched clip: per-step dynamics, note lengths and swing.
 #[derive(Debug, Clone, Default)]
 pub struct ClipFeel {
     /// Per-step velocity 1–127 (missing / 0 = 100).
@@ -41,19 +41,16 @@ pub struct ClipFeel {
     pub swing: f32,
     /// Steps per swung unit: 1 = 16ths, 2 = 8ths (0 treated as 1).
     pub swing_unit: u8,
-    /// Beat where the clip's step 0 sits (arrangement regions). None = global grid.
-    pub anchor_beat: Option<f64>,
 }
 
 impl ClipFeel {
-    /// Feel stored on a session clip, optionally anchored to a timeline beat.
-    pub fn from_clip(clip: &nsr_core::Clip, anchor_beat: Option<f64>) -> Self {
+    /// Feel stored on a session clip.
+    pub fn from_clip(clip: &nsr_core::Clip) -> Self {
         Self {
             velocities: clip.velocities.clone(),
             holds: clip.holds.clone(),
             swing: clip.swing,
             swing_unit: clip.swing_unit,
-            anchor_beat,
         }
     }
 
@@ -93,11 +90,11 @@ impl ClipFeel {
     }
 }
 
-/// A launched clip pattern playing on one track.
-#[derive(Debug)]
-pub struct TrackClipPlayer {
+/// The notes and sound of one clip, shared between the UI and audio threads.
+#[derive(Debug, Clone)]
+pub struct ClipPattern {
     pub notes: Vec<u8>,
-    /// Extra simultaneous hits per step (layered drums).
+    /// Extra simultaneous hits per step (chords, layered drums).
     pub poly: Vec<Vec<u8>>,
     pub length_beats: f32,
     pub kind: InstrumentKind,
@@ -106,7 +103,33 @@ pub struct TrackClipPlayer {
     pub drum_program: u8,
     /// GM melodic program for SoundFont instruments.
     pub sf_program: u8,
+    pub feel: ClipFeel,
+}
+
+impl Default for ClipPattern {
+    fn default() -> Self {
+        Self {
+            notes: Vec::new(),
+            poly: Vec::new(),
+            length_beats: 4.0,
+            kind: InstrumentKind::SineSynth,
+            gain: 0.35,
+            drum_program: 0,
+            sf_program: 48,
+            feel: ClipFeel::default(),
+        }
+    }
+}
+
+/// A launched clip pattern playing on one track.
+#[derive(Debug)]
+pub struct TrackClipPlayer {
+    pattern: Arc<ClipPattern>,
+    /// Timeline beat where step 0 falls. None = global grid.
+    anchor: Option<f64>,
     pub active: bool,
+    /// Notes from the previous pattern still need releasing.
+    fresh: bool,
     step: usize,
     voice_sine: SineVoice,
     voice_saw: SawVoice,
@@ -118,13 +141,12 @@ pub struct TrackClipPlayer {
     drum_amp: f32,
     drum_phase: f32,
     sample_rate: f32,
-    /// Active SoundFont melodic notes this step.
-    sf_melodic_notes: Vec<u8>,
+    /// Sounding SoundFont melodic notes and the steps each has left.
+    sf_held: Vec<(u8, u32)>,
     /// Active SoundFont drum notes this step (for note-offs).
     sf_drum_notes: Vec<u8>,
     /// Active sampled-bass notes this step.
     bass_notes: Vec<u8>,
-    pub feel: ClipFeel,
     /// Velocity scale for the step being triggered.
     step_vel: f32,
     /// Steps left before the current notes are released on a rest.
@@ -134,14 +156,10 @@ pub struct TrackClipPlayer {
 impl TrackClipPlayer {
     pub fn new(sample_rate: f32) -> Self {
         Self {
-            notes: Vec::new(),
-            poly: Vec::new(),
-            length_beats: 4.0,
-            kind: InstrumentKind::SineSynth,
-            gain: 0.35,
-            drum_program: 0,
-            sf_program: 48,
+            pattern: Arc::new(ClipPattern::default()),
+            anchor: None,
             active: false,
+            fresh: false,
             step: usize::MAX,
             voice_sine: SineVoice::new(sample_rate),
             voice_saw: SawVoice::new(sample_rate),
@@ -152,46 +170,39 @@ impl TrackClipPlayer {
             drum_amp: 0.0,
             drum_phase: 0.0,
             sample_rate,
-            sf_melodic_notes: Vec::new(),
+            sf_held: Vec::new(),
             sf_drum_notes: Vec::new(),
             bass_notes: Vec::new(),
-            feel: ClipFeel::default(),
             step_vel: 1.0,
             gate_left: 0,
         }
     }
 
-    pub fn launch(
-        &mut self,
-        notes: Vec<u8>,
-        poly: Vec<Vec<u8>>,
-        length_beats: f32,
-        kind: InstrumentKind,
-        gain: f32,
-        drum_program: u8,
-        sf_program: u8,
-        feel: ClipFeel,
-    ) {
-        self.feel = feel;
+    pub fn launch(&mut self, pattern: Arc<ClipPattern>, anchor: Option<f64>) {
+        self.active = !pattern.notes.is_empty();
+        self.pattern = pattern;
+        self.anchor = anchor;
         self.gate_left = 0;
-        self.notes = notes;
-        self.poly = poly;
-        self.length_beats = length_beats.max(0.25);
-        self.kind = kind;
-        self.gain = gain.clamp(0.0, 1.5);
-        self.drum_program = drum_program;
-        self.sf_program = sf_program;
-        self.active = !self.notes.is_empty();
         self.step = usize::MAX;
-        self.sf_melodic_notes.clear();
-        self.sf_drum_notes.clear();
-        self.bass_notes.clear();
+        self.fresh = true;
         self.voice_sine.note_off();
         self.voice_saw.note_off();
         self.voice_piano.force_off();
         self.voice_section.force_off();
         self.voice_bass.all_notes_off();
         self.drum_samples_left = 0;
+    }
+
+    /// Replace the pattern without restarting it, so edits made while playing
+    /// and back-to-back regions of one clip don't cut sounding notes.
+    pub fn swap(&mut self, pattern: Arc<ClipPattern>, anchor: Option<f64>) {
+        self.active = !pattern.notes.is_empty();
+        self.pattern = pattern;
+        self.anchor = anchor;
+        if !self.active {
+            self.step = usize::MAX;
+            self.fresh = true;
+        }
     }
 
     pub fn stop(&mut self, track: usize, sampled: &mut SampledPiano, bass: &mut SampledBass) {
@@ -209,12 +220,12 @@ impl TrackClipPlayer {
 
     fn hits_at(&self, step: usize) -> Vec<u8> {
         let mut out = Vec::new();
-        if let Some(&n) = self.notes.get(step) {
+        if let Some(&n) = self.pattern.notes.get(step) {
             if n != 0 {
                 out.push(n);
             }
         }
-        if let Some(extra) = self.poly.get(step) {
+        if let Some(extra) = self.pattern.poly.get(step) {
             for &n in extra {
                 if n != 0 && !out.contains(&n) {
                     out.push(n);
@@ -225,12 +236,28 @@ impl TrackClipPlayer {
     }
 
     fn release_sf(&mut self, track: usize, sampled: &mut SampledPiano) {
-        for n in self.sf_melodic_notes.drain(..) {
+        for (n, _) in self.sf_held.drain(..) {
             sampled.note_off_melodic(track, n);
         }
+        self.release_drums(sampled);
+    }
+
+    fn release_drums(&mut self, sampled: &mut SampledPiano) {
         for n in self.sf_drum_notes.drain(..) {
             sampled.note_off_drum(n);
         }
+    }
+
+    /// One step has passed: release the melodic notes whose length is up. Each
+    /// note rings for its own length, even if others start in the meantime.
+    fn tick_held(&mut self, track: usize, sampled: &mut SampledPiano) {
+        self.sf_held.retain_mut(|(n, left)| {
+            *left = left.saturating_sub(1);
+            if *left == 0 {
+                sampled.note_off_melodic(track, *n);
+            }
+            *left > 0
+        });
     }
 
     fn release_bass(&mut self, track: usize, bass: &mut SampledBass) {
@@ -245,31 +272,37 @@ impl TrackClipPlayer {
             return;
         }
         // Preset gain must scale velocity linearly (no floor) so calibration works.
-        let vel = (self.gain * 1.05 * self.step_vel).clamp(0.01, 1.0);
-        let art = BassArticulation::from_sf_program(self.sf_program);
+        let vel = (self.gain() * 1.05 * self.step_vel).clamp(0.01, 1.0);
+        let art = BassArticulation::from_sf_program(self.pattern.sf_program);
         for &note in hits {
             bass.note_on(track, note, vel, art);
             self.bass_notes.push(note);
         }
     }
 
-    fn trigger_sf_hits(&mut self, track: usize, hits: &[u8], sampled: &mut SampledPiano) {
-        self.release_sf(track, sampled);
+    fn trigger_sf_hits(
+        &mut self,
+        track: usize,
+        hits: &[u8],
+        hold: u32,
+        sampled: &mut SampledPiano,
+    ) {
+        self.release_drums(sampled);
         if hits.is_empty() || !sampled.is_ready() {
             return;
         }
         // Preset gain is the instrument base; track fader is applied in the mixer.
-        let mut vel = (self.gain * 1.15 * self.step_vel).clamp(0.03, 1.0);
-        match self.kind {
+        let mut vel = (self.gain() * 1.15 * self.step_vel).clamp(0.03, 1.0);
+        match self.pattern.kind {
             InstrumentKind::DrumKit => {
-                sampled.set_drum_program(self.drum_program);
+                sampled.set_drum_program(self.pattern.drum_program);
                 for &note in hits {
                     sampled.note_on_drum(track, note, vel);
                     self.sf_drum_notes.push(note);
                 }
             }
             k if k.uses_sf_melodic() => {
-                let prog = resolve_sf_program(k, self.sf_program);
+                let prog = resolve_sf_program(k, self.pattern.sf_program);
                 // Real bass samples handle 32–35 elsewhere.
                 if (32..=35).contains(&prog) {
                     return;
@@ -278,23 +311,25 @@ impl TrackClipPlayer {
                     vel = (vel * 1.12).clamp(0.05, 1.0);
                 }
                 for &note in hits {
+                    if let Some(i) = self.sf_held.iter().position(|h| h.0 == note) {
+                        self.sf_held.swap_remove(i);
+                        sampled.note_off_melodic(track, note);
+                    }
                     sampled.note_on_melodic(track, prog, note, vel);
-                    self.sf_melodic_notes.push(note);
+                    self.sf_held.push((note, hold));
                 }
             }
             _ => {}
         }
     }
 
-    fn trigger_step(&mut self, note: u8) {
-        let base_gain = self.gain;
-        self.gain = (base_gain * self.step_vel).clamp(0.0, 1.5);
-        self.trigger_step_inner(note);
-        self.gain = base_gain;
+    fn gain(&self) -> f32 {
+        self.pattern.gain.clamp(0.0, 1.5)
     }
 
-    fn trigger_step_inner(&mut self, note: u8) {
-        match self.kind {
+    fn trigger_step(&mut self, note: u8) {
+        let gain = (self.gain() * self.step_vel).clamp(0.0, 1.5);
+        match self.pattern.kind {
             InstrumentKind::SineSynth | InstrumentKind::MelodicSf => {
                 self.voice_saw.note_off();
                 self.voice_piano.force_off();
@@ -302,7 +337,7 @@ impl TrackClipPlayer {
                 if note == 0 {
                     self.voice_sine.note_off();
                 } else {
-                    self.voice_sine.note_on(note, self.gain);
+                    self.voice_sine.note_on(note, gain);
                 }
             }
             InstrumentKind::SawSynth => {
@@ -312,7 +347,7 @@ impl TrackClipPlayer {
                 if note == 0 {
                     self.voice_saw.note_off();
                 } else {
-                    self.voice_saw.note_on(note, self.gain);
+                    self.voice_saw.note_on(note, gain);
                 }
             }
             InstrumentKind::GrandPiano | InstrumentKind::ElectricPiano => {
@@ -323,7 +358,7 @@ impl TrackClipPlayer {
                 if note == 0 {
                     self.voice_piano.note_off();
                 } else {
-                    self.voice_piano.note_on(note, self.gain);
+                    self.voice_piano.note_on(note, gain);
                 }
             }
             InstrumentKind::ElectricBass => {
@@ -334,7 +369,7 @@ impl TrackClipPlayer {
                 if note == 0 {
                     self.voice_bass.all_notes_off();
                 } else {
-                    self.voice_bass.note_on(note, self.gain);
+                    self.voice_bass.note_on(note, gain);
                 }
             }
             k if is_section(k) => {
@@ -345,7 +380,7 @@ impl TrackClipPlayer {
                 if note == 0 {
                     self.voice_section.note_off();
                 } else {
-                    self.voice_section.note_on(k, note, self.gain);
+                    self.voice_section.note_on(k, note, gain);
                 }
             }
             InstrumentKind::SamplerStub | InstrumentKind::DrumKit => {
@@ -359,10 +394,10 @@ impl TrackClipPlayer {
                 } else {
                     let hz = 440.0 * 2f32.powf((note as f32 - 69.0) / 12.0);
                     self.drum_phase = 0.0;
-                    self.drum_amp = self.gain * 0.9;
+                    self.drum_amp = gain * 0.9;
                     let ms = (90.0 * (60.0 / hz.max(40.0))).clamp(40.0, 160.0);
                     self.drum_samples_left = (self.sample_rate * ms / 1000.0) as u32;
-                    self.voice_sine.note_on(note, self.gain);
+                    self.voice_sine.note_on(note, gain);
                 }
             }
             _ => {}
@@ -377,40 +412,46 @@ impl TrackClipPlayer {
         sampled: &mut SampledPiano,
         bass: &mut SampledBass,
     ) -> f32 {
-        if !self.active || self.notes.is_empty() {
+        if self.fresh {
+            self.fresh = false;
+            self.release_sf(track, sampled);
+            self.release_bass(track, bass);
+        }
+        if !self.active {
             return 0.0;
         }
 
-        let len = self.length_beats as f64;
-        let origin = self.feel.anchor_beat.unwrap_or(0.0);
+        let len = self.pattern.length_beats.max(0.25) as f64;
+        let origin = self.anchor.unwrap_or(0.0);
         let local = (beat_position - origin).rem_euclid(len);
-        let n = self.notes.len();
-        let step = self.feel.step_at(local, len, n);
+        let step = self.pattern.feel.step_at(local, len, self.pattern.notes.len());
 
         if step != self.step {
             self.step = step;
+            self.tick_held(track, sampled);
             let hits = self.hits_at(step);
             if hits.is_empty() && self.gate_left > 1 {
                 // Inside a held note: let it ring through this rest.
                 self.gate_left -= 1;
                 return self.render_voices(sampled, bass);
             }
-            self.gate_left = if hits.is_empty() { 0 } else { self.feel.hold(step) };
-            self.step_vel = self.feel.velocity_scale(step);
-            let prog = resolve_sf_program(self.kind, self.sf_program);
+            let hold = self.pattern.feel.hold(step);
+            self.gate_left = if hits.is_empty() { 0 } else { hold };
+            self.step_vel = self.pattern.feel.velocity_scale(step);
+            let kind = self.pattern.kind;
+            let prog = resolve_sf_program(kind, self.pattern.sf_program);
             let use_real_bass = bass.is_ready()
-                && (matches!(self.kind, InstrumentKind::ElectricBass)
-                    || (matches!(self.kind, InstrumentKind::MelodicSf)
-                        && (32..=35).contains(&prog)));
+                && (matches!(kind, InstrumentKind::ElectricBass)
+                    || (matches!(kind, InstrumentKind::MelodicSf) && (32..=35).contains(&prog)));
             let use_sf = sampled.is_ready()
                 && !use_real_bass
-                && (self.kind.uses_sf_melodic() || matches!(self.kind, InstrumentKind::DrumKit));
+                && (kind.uses_sf_melodic() || matches!(kind, InstrumentKind::DrumKit));
             if use_real_bass {
                 self.release_sf(track, sampled);
                 self.trigger_bass_hits(track, &hits, bass);
             } else if use_sf {
                 self.release_bass(track, bass);
-                self.trigger_sf_hits(track, &hits, sampled);
+                self.trigger_sf_hits(track, &hits, hold, sampled);
             } else {
                 self.trigger_step(hits.first().copied().unwrap_or(0));
             }
@@ -420,7 +461,7 @@ impl TrackClipPlayer {
     }
 
     fn render_voices(&mut self, sampled: &SampledPiano, bass: &SampledBass) -> f32 {
-        match self.kind {
+        match self.pattern.kind {
             InstrumentKind::SineSynth => self.voice_sine.process(),
             InstrumentKind::SawSynth => self.voice_saw.process(),
             InstrumentKind::ElectricBass => {
@@ -431,7 +472,7 @@ impl TrackClipPlayer {
                 }
             }
             InstrumentKind::MelodicSf => {
-                let prog = resolve_sf_program(self.kind, self.sf_program);
+                let prog = resolve_sf_program(self.pattern.kind, self.pattern.sf_program);
                 if bass.is_ready() && (32..=35).contains(&prog) {
                     0.0
                 } else if sampled.is_ready() {
@@ -462,7 +503,7 @@ impl TrackClipPlayer {
             return 0.0;
         }
         self.drum_samples_left -= 1;
-        let note = self.notes.get(self.step).copied().unwrap_or(36);
+        let note = self.pattern.notes.get(self.step).copied().unwrap_or(36);
         let hz = 440.0 * 2f32.powf((note as f32 - 69.0) / 12.0);
         let env = self.drum_samples_left as f32 / (self.sample_rate * 0.09).max(1.0);
         let env = env.clamp(0.0, 1.0);
@@ -473,10 +514,135 @@ impl TrackClipPlayer {
     }
 }
 
+/// One region of the Arrangement, ready for the audio thread.
+#[derive(Debug, Clone)]
+pub struct TimelineClip {
+    pub track: usize,
+    pub scene: usize,
+    pub start: f64,
+    pub end: f64,
+    /// Beat where the clip's step 0 falls; may be before `start`.
+    pub anchor: f64,
+    pub pattern: Arc<ClipPattern>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Playing {
+    scene: usize,
+    anchor: f64,
+    length: f64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct TimelineCursor {
+    playing: Option<Playing>,
+    /// Beat at which this track has to be looked at again.
+    until: f64,
+}
+
+const IDLE: TimelineCursor = TimelineCursor {
+    playing: None,
+    until: f64::NEG_INFINITY,
+};
+
+/// The Arrangement as the audio thread plays it: regions start and stop on the
+/// exact sample, whatever the UI is doing. Loops at `length`.
+#[derive(Debug, Default)]
+pub struct Timeline {
+    tracks: Vec<Vec<TimelineClip>>,
+    length: f64,
+    cursors: Vec<TimelineCursor>,
+    last_beat: f64,
+}
+
+impl Timeline {
+    pub fn new(tracks: usize, clips: Vec<TimelineClip>, length: f64) -> Self {
+        let mut lanes: Vec<Vec<TimelineClip>> = (0..tracks).map(|_| Vec::new()).collect();
+        for c in clips {
+            if let Some(lane) = lanes.get_mut(c.track) {
+                lane.push(c);
+            }
+        }
+        for lane in &mut lanes {
+            lane.sort_by(|a, b| a.start.total_cmp(&b.start));
+        }
+        Self {
+            tracks: lanes,
+            length: length.max(1.0),
+            cursors: vec![IDLE; tracks],
+            last_beat: 0.0,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.cursors.fill(IDLE);
+    }
+
+    fn advance(
+        &mut self,
+        beat: f64,
+        players: &mut [TrackClipPlayer],
+        sampled: &mut SampledPiano,
+        bass: &mut SampledBass,
+    ) {
+        if beat < self.last_beat || beat > self.last_beat + 1.0 {
+            for (t, c) in self.cursors.iter_mut().enumerate() {
+                if c.playing.is_some() {
+                    players[t].stop(t, sampled, bass);
+                }
+                *c = IDLE;
+            }
+        }
+        self.last_beat = beat;
+        for (t, cursor) in self.cursors.iter_mut().enumerate() {
+            if beat < cursor.until {
+                continue;
+            }
+            let cycle = ((beat + 1e-6) / self.length).floor() * self.length;
+            let song = beat - cycle + 1e-6;
+            let lane = &self.tracks[t];
+            // The latest start wins where recorded regions overlap.
+            let now = lane.iter().rev().find(|c| c.start <= song && song < c.end);
+            let next_start = lane
+                .iter()
+                .map(|c| c.start)
+                .find(|&s| s > song)
+                .unwrap_or(self.length);
+            let until = now.map_or(next_start, |c| c.end.min(next_start));
+            cursor.until = cycle + until.min(self.length);
+
+            let Some(clip) = now else {
+                if cursor.playing.take().is_some() {
+                    players[t].stop(t, sampled, bass);
+                }
+                continue;
+            };
+            let next = Playing {
+                scene: clip.scene,
+                anchor: cycle + clip.anchor,
+                length: clip.pattern.length_beats.max(0.25) as f64,
+            };
+            let continues = cursor.playing.is_some_and(|p| {
+                let shift = (next.anchor - p.anchor).rem_euclid(next.length);
+                p.scene == next.scene
+                    && p.length == next.length
+                    && shift.min(next.length - shift) < 1e-3
+            });
+            if continues {
+                players[t].swap(clip.pattern.clone(), Some(next.anchor));
+            } else {
+                players[t].launch(clip.pattern.clone(), Some(next.anchor));
+            }
+            cursor.playing = Some(next);
+        }
+    }
+}
+
 /// Multi-track session sequencer shared with the audio callback.
 #[derive(Debug)]
 pub struct SessionSequencer {
     pub tracks: Vec<TrackClipPlayer>,
+    timeline: Option<Timeline>,
 }
 
 impl SessionSequencer {
@@ -485,6 +651,37 @@ impl SessionSequencer {
             tracks: (0..track_count)
                 .map(|_| TrackClipPlayer::new(sample_rate))
                 .collect(),
+            timeline: None,
+        }
+    }
+
+    /// Play this arrangement (or go back to session clips with `None`). What is
+    /// already sounding carries on if the new timeline has it in the same place.
+    pub fn set_timeline(&mut self, timeline: Option<Timeline>, sample_rate: f32) {
+        let old = std::mem::replace(&mut self.timeline, timeline);
+        if let Some(new) = &mut self.timeline {
+            while self.tracks.len() < new.tracks.len() {
+                self.tracks.push(TrackClipPlayer::new(sample_rate));
+            }
+            if let Some(old) = old {
+                new.last_beat = old.last_beat;
+                for (n, o) in new.cursors.iter_mut().zip(&old.cursors) {
+                    n.playing = o.playing;
+                }
+            }
+        }
+    }
+
+    /// Start and stop the regions due at `beat`. Call once per sample while the
+    /// transport runs, before `process_tracks`.
+    pub fn advance_timeline(
+        &mut self,
+        beat: f64,
+        sampled: &mut SampledPiano,
+        bass: &mut SampledBass,
+    ) {
+        if let Some(t) = &mut self.timeline {
+            t.advance(beat, &mut self.tracks, sampled, bass);
         }
     }
 
@@ -494,29 +691,9 @@ impl SessionSequencer {
         }
     }
 
-    pub fn launch_track(
-        &mut self,
-        track: usize,
-        notes: Vec<u8>,
-        poly: Vec<Vec<u8>>,
-        length_beats: f32,
-        kind: InstrumentKind,
-        gain: f32,
-        drum_program: u8,
-        sf_program: u8,
-        feel: ClipFeel,
-    ) {
+    pub fn launch_track(&mut self, track: usize, pattern: Arc<ClipPattern>, anchor: Option<f64>) {
         if let Some(t) = self.tracks.get_mut(track) {
-            t.launch(
-                notes,
-                poly,
-                length_beats,
-                kind,
-                gain,
-                drum_program,
-                sf_program,
-                feel,
-            );
+            t.launch(pattern, anchor);
         }
     }
 
@@ -534,6 +711,9 @@ impl SessionSequencer {
     pub fn stop_all(&mut self, sampled: &mut SampledPiano, bass: &mut SampledBass) {
         for (i, t) in self.tracks.iter_mut().enumerate() {
             t.stop(i, sampled, bass);
+        }
+        if let Some(t) = &mut self.timeline {
+            t.reset();
         }
     }
 
@@ -564,14 +744,15 @@ mod tests {
         let mut bass = SampledBass::try_load(48_000.0);
         seq.launch_track(
             0,
-            vec![60, 0, 64, 0],
-            Vec::new(),
-            4.0,
-            InstrumentKind::SineSynth,
-            0.4,
-            0,
-            0,
-            ClipFeel::default(),
+            Arc::new(ClipPattern {
+                notes: vec![60, 0, 64, 0],
+                length_beats: 4.0,
+                kind: InstrumentKind::SineSynth,
+                gain: 0.4,
+                feel: ClipFeel::default(),
+                ..ClipPattern::default()
+            }),
+            None,
         );
         assert!(seq.tracks[0].active);
         let mut buf = [0.0f32; 1];
@@ -592,14 +773,15 @@ mod tests {
         let mut bass = SampledBass::try_load(48_000.0);
         seq.launch_track(
             0,
-            vec![60],
-            Vec::new(),
-            4.0,
-            InstrumentKind::SawSynth,
-            0.5,
-            0,
-            0,
-            ClipFeel::default(),
+            Arc::new(ClipPattern {
+                notes: vec![60],
+                length_beats: 4.0,
+                kind: InstrumentKind::SawSynth,
+                gain: 0.5,
+                feel: ClipFeel::default(),
+                ..ClipPattern::default()
+            }),
+            None,
         );
         seq.stop_track(0, &mut sf, &mut bass);
         let mut buf = [0.0f32; 1];
@@ -638,17 +820,18 @@ mod tests {
         let mut bass = SampledBass::try_load(48_000.0);
         seq.launch_track(
             0,
-            vec![60, 0, 0, 0],
-            Vec::new(),
-            4.0,
-            InstrumentKind::SineSynth,
-            0.5,
-            0,
-            0,
-            ClipFeel {
+            Arc::new(ClipPattern {
+                notes: vec![60, 0, 0, 0],
+                length_beats: 4.0,
+                kind: InstrumentKind::SineSynth,
+                gain: 0.5,
+                feel: ClipFeel {
                 holds: vec![4],
                 ..ClipFeel::default()
             },
+                ..ClipPattern::default()
+            }),
+            None,
         );
         let mut buf = [0.0f32; 1];
         let mut late = 0.0f32;
@@ -661,5 +844,85 @@ mod tests {
             }
         }
         assert!(late > 1.0, "held note should still sound on step 3, got {late}");
+    }
+
+    /// Notes started on each track, sampled a few times per step.
+    fn play(tl: Timeline, tracks: usize, beats: f64) -> Vec<Vec<(f64, u8)>> {
+        let mut seq = SessionSequencer::new(tracks, 1_000.0);
+        let mut sf = SampledPiano::try_load(1_000.0);
+        let mut bass = SampledBass::try_load(1_000.0);
+        seq.set_timeline(Some(tl), 1_000.0);
+        let mut out = vec![Vec::new(); tracks];
+        let mut buf = vec![0.0; tracks];
+        let mut last = vec![(usize::MAX, false); tracks];
+        for i in 0..(beats * 100.0) as usize {
+            let beat = i as f64 / 100.0;
+            seq.advance_timeline(beat, &mut sf, &mut bass);
+            seq.process_tracks(beat, &mut buf, &mut sf, &mut bass);
+            for (t, p) in seq.tracks.iter().enumerate() {
+                let now = (p.step, p.active);
+                if p.active && now != last[t] {
+                    if let Some(&n) = p.hits_at(p.step).first() {
+                        out[t].push((beat, n));
+                    }
+                }
+                last[t] = now;
+            }
+        }
+        out
+    }
+
+    fn region(track: usize, start: f64, end: f64, anchor: f64, len: f32) -> TimelineClip {
+        TimelineClip {
+            track,
+            scene: 0,
+            start,
+            end,
+            anchor,
+            pattern: Arc::new(ClipPattern {
+                notes: vec![60, 62, 64, 65],
+                length_beats: len,
+                ..ClipPattern::default()
+            }),
+        }
+    }
+
+    #[test]
+    fn timeline_starts_trims_and_stops_on_the_beat() {
+        let tl = Timeline::new(
+            1,
+            // Trimmed to the clip's second half, then silence, then half speed.
+            vec![region(0, 1.0, 3.0, -1.0, 4.0), region(0, 4.0, 8.0, 4.0, 8.0)],
+            8.0,
+        );
+        assert_eq!(
+            play(tl, 1, 8.0)[0],
+            vec![(1.0, 64), (2.0, 65), (4.0, 60), (6.0, 62)]
+        );
+    }
+
+    #[test]
+    fn timeline_loops_and_split_clips_play_through() {
+        let whole = Timeline::new(1, vec![region(0, 0.0, 4.0, 0.0, 4.0)], 4.0);
+        let split = Timeline::new(
+            1,
+            vec![region(0, 0.0, 1.5, 0.0, 4.0), region(0, 1.5, 4.0, 0.0, 4.0)],
+            4.0,
+        );
+        let a = play(whole, 1, 8.0);
+        assert_eq!(a[0].len(), 8, "second pass plays too: {:?}", a[0]);
+        assert_eq!(a, play(split, 1, 8.0));
+    }
+
+    #[test]
+    fn notes_ring_for_their_own_length() {
+        let mut p = TrackClipPlayer::new(1_000.0);
+        let mut sf = SampledPiano::try_load(1_000.0);
+        p.sf_held = vec![(48, 3), (60, 1)];
+        p.tick_held(0, &mut sf);
+        assert_eq!(p.sf_held, vec![(48, 2)]);
+        p.tick_held(0, &mut sf);
+        p.tick_held(0, &mut sf);
+        assert!(p.sf_held.is_empty());
     }
 }

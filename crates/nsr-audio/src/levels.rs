@@ -174,7 +174,7 @@ pub fn measure_instrument(
 /// Offline probe that meters the dry voice bus (no mixer soft-knee).
 fn render_probe_linear_levels(project: &Project, sample_rate: f32) -> (f32, f32) {
     use crate::{
-        launches_for_scene, ClipFeel, SessionSequencer, TrackFxBank, TransportClock,
+        launches_for_scene, SessionSequencer, TrackFxBank, TransportClock,
     };
 
     let tracks = project.tracks.len().max(1);
@@ -212,25 +212,12 @@ fn render_probe_linear_levels(project: &Project, sample_rate: f32) -> (f32, f32)
         }
         let scene_beats = launches
             .iter()
-            .map(|l| l.length_beats)
+            .map(|(_, p)| p.length_beats)
             .fold(4.0f32, f32::max);
         sequencer.stop_all(&mut sampled, &mut bass);
-        for launch in &launches {
-            sequencer.ensure_tracks(launch.track + 1, sample_rate);
-            sequencer.launch_track(
-                launch.track,
-                launch.notes.clone(),
-                launch.poly.clone(),
-                launch.length_beats,
-                launch.kind,
-                launch.gain,
-                launch.drum_program,
-                launch.sf_program,
-                ClipFeel {
-                    anchor_beat: Some(clock.beat_position),
-                    ..launch.feel.clone()
-                },
-            );
+        let anchor = Some(clock.beat_position);
+        for (track, pattern) in launches {
+            sequencer.launch_track(track, std::sync::Arc::new(pattern), anchor);
         }
         let scene_end = clock.beat_position + scene_beats as f64;
         while clock.beat_position < scene_end {

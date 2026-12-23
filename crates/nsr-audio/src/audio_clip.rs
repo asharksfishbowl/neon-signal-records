@@ -59,6 +59,8 @@ impl AudioClipPlayer {
         self.voices.clear();
     }
 
+    /// `start_secs` skips into the clip, for regions whose start was trimmed.
+    #[allow(clippy::too_many_arguments)]
     pub fn launch(
         &mut self,
         track: usize,
@@ -67,11 +69,14 @@ impl AudioClipPlayer {
         rate: f32,
         length_beats: f32,
         gain: f32,
+        start_secs: f64,
     ) {
         self.stop_track(track);
         if samples.is_empty() {
             return;
         }
+        let phase = (start_secs.max(0.0) * (sample_rate * rate.max(0.05)) as f64)
+            % samples.len() as f64;
         self.voices.push(AudioClipVoice {
             track,
             samples,
@@ -79,7 +84,7 @@ impl AudioClipPlayer {
             rate: rate.max(0.05),
             length_beats: length_beats.max(0.25),
             gain,
-            phase: 0.0,
+            phase,
             playing: true,
         });
     }

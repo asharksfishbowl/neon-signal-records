@@ -4,51 +4,78 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-use nsr_core::{ClipKind, InstrumentKind, Project};
+use std::sync::Arc;
 
-use crate::{ClipFeel, FxSlotSync, Mixer, SessionSequencer, TrackFxBank, TransportClock};
+use nsr_core::{Clip, ClipKind, InstrumentKind, Project, Track};
 
-/// One clip to feed into the offline sequencer.
-#[derive(Debug, Clone)]
-pub struct RenderLaunch {
-    pub track: usize,
-    pub notes: Vec<u8>,
-    pub poly: Vec<Vec<u8>>,
-    pub length_beats: f32,
-    pub kind: InstrumentKind,
-    pub gain: f32,
-    pub drum_program: u8,
-    pub sf_program: u8,
-    pub feel: ClipFeel,
+use crate::{
+    ClipFeel, ClipPattern, FxSlotSync, Mixer, SessionSequencer, Timeline, TimelineClip,
+    TrackFxBank, TransportClock,
+};
+
+/// The playable pattern of a MIDI clip on a track. `None` if it has no notes.
+/// The track's instrument wins over one stored in the clip.
+pub fn clip_pattern(project: &Project, track: &Track, clip: &Clip) -> Option<ClipPattern> {
+    if matches!(clip.kind, ClipKind::Empty | ClipKind::Audio) || clip.notes.is_empty() {
+        return None;
+    }
+    let preset = track
+        .instrument
+        .or(clip.instrument)
+        .and_then(|id| project.instrument(id));
+    Some(ClipPattern {
+        notes: clip.notes.clone(),
+        poly: clip.poly.clone(),
+        length_beats: clip.length_beats.max(0.25),
+        kind: preset.map(|p| p.kind).unwrap_or(InstrumentKind::SineSynth),
+        gain: preset.map(|p| p.gain).unwrap_or(0.35),
+        drum_program: preset.map(|p| p.drum_program).unwrap_or(0),
+        sf_program: preset.map(|p| p.sf_program).unwrap_or(0),
+        feel: ClipFeel::from_clip(clip),
+    })
+}
+
+/// The Arrangement as the sequencer plays it, live or offline.
+pub fn project_timeline(project: &Project) -> Timeline {
+    let mut clips = Vec::new();
+    for region in &project.arrangement.regions {
+        let Some(track) = project.tracks.get(region.track) else {
+            continue;
+        };
+        let Some(pattern) = track
+            .clips
+            .get(region.scene)
+            .and_then(|c| clip_pattern(project, track, c))
+        else {
+            continue;
+        };
+        clips.push(TimelineClip {
+            track: region.track,
+            scene: region.scene,
+            start: region.start_beats as f64,
+            end: region.end_beats() as f64,
+            anchor: region.anchor_beats() as f64,
+            pattern: Arc::new(ClipPattern {
+                length_beats: pattern.length_beats * region.stretch_factor(),
+                ..pattern
+            }),
+        });
+    }
+    let length = project.arrangement.length_beats as f64;
+    Timeline::new(project.tracks.len(), clips, length)
 }
 
 /// Collect non-empty clip launches for a scene index.
-pub fn launches_for_scene(project: &Project, scene: usize) -> Vec<RenderLaunch> {
-    let mut out = Vec::new();
-    for (ti, track) in project.tracks.iter().enumerate() {
-        let Some(clip) = track.clips.get(scene) else {
-            continue;
-        };
-        if clip.kind == ClipKind::Empty || clip.notes.is_empty() {
-            continue;
-        }
-        let preset = clip
-            .instrument
-            .or(track.instrument)
-            .and_then(|id| project.instrument(id));
-        out.push(RenderLaunch {
-            track: ti,
-            notes: clip.notes.clone(),
-            poly: clip.poly.clone(),
-            length_beats: clip.length_beats.max(0.25),
-            kind: preset.map(|p| p.kind).unwrap_or(InstrumentKind::SineSynth),
-            gain: preset.map(|p| p.gain).unwrap_or(0.35),
-            drum_program: preset.map(|p| p.drum_program).unwrap_or(0),
-            sf_program: preset.map(|p| p.sf_program).unwrap_or(0),
-            feel: ClipFeel::from_clip(clip, None),
-        });
-    }
-    out
+pub fn launches_for_scene(project: &Project, scene: usize) -> Vec<(usize, ClipPattern)> {
+    project
+        .tracks
+        .iter()
+        .enumerate()
+        .filter_map(|(ti, track)| {
+            let clip = track.clips.get(scene)?;
+            Some((ti, clip_pattern(project, track, clip)?))
+        })
+        .collect()
 }
 
 /// Render `scene_count` scenes in order, each for `beats_per_scene` beats (or the
@@ -103,27 +130,14 @@ pub fn render_progression(
         let scene_beats = beats_per_scene.unwrap_or_else(|| {
             launches
                 .iter()
-                .map(|l| l.length_beats)
+                .map(|(_, p)| p.length_beats)
                 .fold(4.0f32, f32::max)
         });
 
         sequencer.stop_all(&mut sampled, &mut bass);
-        for launch in &launches {
-            sequencer.ensure_tracks(launch.track + 1, sample_rate);
-            sequencer.launch_track(
-                launch.track,
-                launch.notes.clone(),
-                launch.poly.clone(),
-                launch.length_beats,
-                launch.kind,
-                launch.gain,
-                launch.drum_program,
-                launch.sf_program,
-                ClipFeel {
-                    anchor_beat: Some(clock.beat_position),
-                    ..launch.feel.clone()
-                },
-            );
+        let anchor = Some(clock.beat_position);
+        for (track, pattern) in launches {
+            sequencer.launch_track(track, Arc::new(pattern), anchor);
         }
 
         let scene_start = clock.beat_position;
@@ -232,98 +246,28 @@ pub fn render_arrangement(project: &Project, sample_rate: f32) -> Vec<f32> {
     let mut pcm = Vec::new();
     clock.playing = true;
 
-    // Boundary beats: every region start + song end.
-    let mut bounds: Vec<f32> = project
-        .arrangement
-        .regions
-        .iter()
-        .map(|r| r.start_beats)
-        .collect();
     let song_end = project
         .arrangement
-        .regions
-        .iter()
-        .map(|r| r.end_beats())
-        .fold(project.arrangement.length_beats, f32::max)
-        .max(4.0);
-    bounds.push(0.0);
-    bounds.push(song_end);
-    bounds.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    bounds.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+        .content_end()
+        .max(project.arrangement.length_beats)
+        .max(4.0) as f64;
+    let mut song = project.clone();
+    song.arrangement.length_beats = song_end as f32;
+    sequencer.set_timeline(Some(project_timeline(&song)), sample_rate);
 
-    for w in bounds.windows(2) {
-        let start = w[0];
-        let end = w[1];
-        let dur = end - start;
-        if dur < 1e-4 {
-            continue;
-        }
-
-        // Launch every region active at this window start.
-        sequencer.stop_all(&mut sampled, &mut bass);
-        let mut any = false;
-        for region in &project.arrangement.regions {
-            if region.start_beats > start + 1e-4 || region.end_beats() <= start + 1e-4 {
-                continue;
-            }
-            let Some(track) = project.tracks.get(region.track) else {
-                continue;
-            };
-            let Some(clip) = track.clips.get(region.scene) else {
-                continue;
-            };
-            if clip.kind == ClipKind::Empty || clip.notes.is_empty() {
-                continue;
-            }
-            let preset = clip
-                .instrument
-                .or(track.instrument)
-                .and_then(|id| project.instrument(id));
-            // Offset into the clip so mid-region windows stay in sync.
-            let into = (start - region.start_beats).max(0.0);
-            sequencer.ensure_tracks(region.track + 1, sample_rate);
-            sequencer.launch_track(
-                region.track,
-                clip.notes.clone(),
-                clip.poly.clone(),
-                clip.length_beats.max(0.25),
-                preset.map(|p| p.kind).unwrap_or(InstrumentKind::SineSynth),
-                preset.map(|p| p.gain).unwrap_or(0.35),
-                preset.map(|p| p.drum_program).unwrap_or(0),
-                preset.map(|p| p.sf_program).unwrap_or(0),
-                ClipFeel::from_clip(clip, Some(clock.beat_position - into as f64)),
-            );
-            any = true;
-        }
-        if !any {
-            // Keep timeline length even through silence.
-            let samples = ((dur as f64) * (60.0 / project.tempo_bpm as f64) * sample_rate as f64)
-                .round() as usize;
-            for _ in 0..samples {
-                clock.advance(1);
-                pcm.push(0.0);
-            }
-            continue;
-        }
-
-        let scene_start = clock.beat_position;
-        let scene_end = scene_start + dur as f64;
-        let fade_beats = 0.08f64;
-        while clock.beat_position < scene_end {
-            clock.advance(1);
-            scratch.fill(0.0);
-            sequencer.process_tracks(clock.beat_position, &mut scratch, &mut sampled, &mut bass);
-            bass.mix_into(&mut scratch);
-            let sf_return = sampled.process_tracks(&mut scratch);
-            track_fx.process_tracks(&mut scratch);
-            let (l, r) = mixer.mix_with_return(&scratch, sf_return);
-            let mono = (l + r) * 0.5;
-            let into = clock.beat_position - scene_start;
-            let left = scene_end - clock.beat_position;
-            let fade_in = (into / fade_beats).clamp(0.0, 1.0) as f32;
-            let fade_out = (left / fade_beats).clamp(0.0, 1.0) as f32;
-            pcm.push(mono * fade_in * fade_out);
-        }
+    let fade_beats = 0.08f64;
+    while clock.beat_position < song_end {
+        sequencer.advance_timeline(clock.beat_position, &mut sampled, &mut bass);
+        scratch.fill(0.0);
+        sequencer.process_tracks(clock.beat_position, &mut scratch, &mut sampled, &mut bass);
+        bass.mix_into(&mut scratch);
+        let sf_return = sampled.process_tracks(&mut scratch);
+        track_fx.process_tracks(&mut scratch);
+        let (l, r) = mixer.mix_with_return(&scratch, sf_return);
+        let left = song_end - clock.beat_position;
+        let fade_out = (left / fade_beats).clamp(0.0, 1.0) as f32;
+        pcm.push((l + r) * 0.5 * fade_out);
+        clock.advance(1);
     }
 
     pcm
@@ -368,5 +312,26 @@ mod tests {
         assert_eq!(&bytes[0..4], b"RIFF");
         assert_eq!(&bytes[8..12], b"WAVE");
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn trimmed_region_is_silent_after_its_end() {
+        let sr = 8_000.0;
+        let mut project = Project::blank();
+        project.set_tempo(120.0);
+        // Sine preset: needs no SoundFont and stops at once.
+        let sine = project.add_instrument("Sine", InstrumentKind::SineSynth);
+        let sine = project.instruments[sine].id;
+        project.tracks[0].instrument = Some(sine);
+        project.tracks[0].clips[0] = Clip::midi("tone", sine, vec![69; 4], [0; 3]);
+        let mut region = nsr_core::ArrangementRegion::new(0, 0, 0.0, 4.0, "tone", [0; 3]);
+        region.length_beats = 2.0;
+        project.arrangement.add_region(region);
+        project.arrangement.length_beats = 8.0;
+        let pcm = render_arrangement(&project, sr);
+        let beat = (sr * 0.5) as usize;
+        let energy = |a: usize, b: usize| pcm[a * beat..b * beat].iter().map(|s| s.abs()).sum::<f32>();
+        assert!(energy(0, 2) > 1.0);
+        assert!(energy(3, 7) < energy(0, 2) * 0.05, "{} vs {}", energy(3, 7), energy(0, 2));
     }
 }

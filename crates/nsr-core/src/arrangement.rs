@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// One clip region on the Arrangement timeline.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArrangementRegion {
     pub track: usize,
     /// Scene index whose clip content is referenced.

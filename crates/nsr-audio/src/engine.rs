@@ -6,7 +6,7 @@ use std::sync::Arc;
 use thiserror::Error;
 
 use crate::{
-    ClipFeel,
+    ClipPattern, Timeline,
     AudioClipPlayer, BassArticulation, FxSlotSync, LivePlay, MeterLevels, Mixer, RecordBuffer,
     SampledBass, SampledPiano, SessionSequencer, TrackFxBank, TransportClock,
 };
@@ -83,14 +83,7 @@ impl EngineShared {
 #[derive(Debug, Clone)]
 pub struct ClipLaunch {
     pub track: usize,
-    pub notes: Vec<u8>,
-    pub poly: Vec<Vec<u8>>,
-    pub length_beats: f32,
-    pub kind: InstrumentKind,
-    pub gain: f32,
-    pub drum_program: u8,
-    pub sf_program: u8,
-    pub feel: ClipFeel,
+    pub pattern: Arc<ClipPattern>,
 }
 
 /// One Core Audio / cpal output device.
@@ -434,6 +427,28 @@ impl AudioEngine {
         self.shared.lock().clock.beat_position
     }
 
+    /// Jump to a timeline beat. Sounding clip notes are released.
+    pub fn seek(&self, beat: f64) {
+        let mut s = self.shared.lock();
+        let EngineShared {
+            sequencer,
+            sampled_piano,
+            sampled_bass,
+            clock,
+            ..
+        } = &mut *s;
+        sequencer.stop_all(sampled_piano, sampled_bass);
+        clock.beat_position = beat.max(0.0);
+    }
+
+    /// Hand the Arrangement to the audio thread, or `None` for session clips.
+    pub fn set_timeline(&self, timeline: Option<Timeline>) {
+        self.shared
+            .lock()
+            .sequencer
+            .set_timeline(timeline, self.sample_rate);
+    }
+
     pub fn start_record(&self) {
         self.shared.lock().record.start();
     }
@@ -446,18 +461,17 @@ impl AudioEngine {
         if s.track_scratch.len() <= launch.track {
             s.track_scratch.resize(launch.track + 1, 0.0);
         }
-        s.sequencer.launch_track(
-            launch.track,
-            launch.notes,
-            launch.poly,
-            launch.length_beats,
-            launch.kind,
-            launch.gain,
-            launch.drum_program,
-            launch.sf_program,
-            launch.feel,
-        );
+        s.sequencer
+            .launch_track(launch.track, launch.pattern, None);
         s.clock.playing = true;
+    }
+
+    /// Change the notes of a clip that is playing, without restarting it.
+    pub fn update_clip(&self, launch: ClipLaunch) {
+        let mut s = self.shared.lock();
+        if let Some(t) = s.sequencer.tracks.get_mut(launch.track) {
+            t.swap(launch.pattern, None);
+        }
     }
 
     pub fn stop_track(&self, track: usize) {
@@ -708,10 +722,11 @@ impl AudioEngine {
         rate: f32,
         length_beats: f32,
         gain: f32,
+        start_secs: f64,
     ) {
         let mut s = self.shared.lock();
         s.audio_clips
-            .launch(track, samples, file_sr, rate, length_beats, gain);
+            .launch(track, samples, file_sr, rate, length_beats, gain, start_secs);
     }
 
     pub fn stop_audio_track(&self, track: usize) {
@@ -1031,6 +1046,9 @@ where
                         }
                     }
 
+                    if clock.playing {
+                        sequencer.advance_timeline(beat, sampled_piano, sampled_bass);
+                    }
                     sequencer.process_tracks(beat, &mut scratch, sampled_piano, sampled_bass);
                     live.mix_into(&mut scratch);
                     audio_clips.mix_into(&mut scratch, tempo, sr);

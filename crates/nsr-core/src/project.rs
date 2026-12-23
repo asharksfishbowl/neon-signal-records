@@ -637,7 +637,63 @@ impl Project {
             return Err(ProjectError::LastTrack);
         }
         self.tracks.remove(index);
+        // Regions point at tracks by index, so later ones shift down.
+        self.arrangement.regions.retain(|r| r.track != index);
+        for r in &mut self.arrangement.regions {
+            if r.track > index {
+                r.track -= 1;
+            }
+        }
         Ok(())
+    }
+
+    /// First empty clip slot on a track, adding a scene if they are all taken.
+    pub fn free_clip_slot(&mut self, track: usize) -> Option<usize> {
+        let slot = self.tracks.get(track)?.clips.iter().position(|c| c.is_empty());
+        let slot = slot.filter(|&s| s < self.scenes.len()).unwrap_or_else(|| {
+            let n = self.scenes.len();
+            self.scenes.push(Scene::new(format!("Scene {}", n + 1), n));
+            n
+        });
+        let scenes = self.scenes.len();
+        for t in &mut self.tracks {
+            while t.clips.len() < scenes {
+                let n = t.clips.len() + 1;
+                t.clips.push(crate::Clip::empty(format!("Slot {n}")));
+            }
+        }
+        Some(slot)
+    }
+
+    /// How many arrangement regions play a clip.
+    pub fn region_uses(&self, track: usize, scene: usize) -> usize {
+        self.arrangement
+            .regions
+            .iter()
+            .filter(|r| r.track == track && r.scene == scene)
+            .count()
+    }
+
+    /// Give a region its own copy of its clip, so edits no longer reach the
+    /// other regions that play it. Returns the new clip's scene.
+    pub fn make_region_unique(&mut self, region: usize) -> Option<usize> {
+        let (track, scene) = {
+            let r = self.arrangement.regions.get(region)?;
+            (r.track, r.scene)
+        };
+        if self.region_uses(track, scene) < 2 {
+            return Some(scene);
+        }
+        let mut copy = self.tracks.get(track)?.clips.get(scene)?.clone();
+        copy.id = crate::ClipId::new();
+        copy.is_playing = false;
+        copy.name = format!("{} copy", copy.name);
+        let slot = self.free_clip_slot(track)?;
+        let r = &mut self.arrangement.regions[region];
+        r.scene = slot;
+        r.name = copy.name.clone();
+        self.tracks[track].clips[slot] = copy;
+        Some(slot)
     }
 
     /// Create a user instrument and return its index in `instruments`.
@@ -764,6 +820,38 @@ fn fill_clip_poly(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unique_region_gets_its_own_clip() {
+        let mut p = Project::blank();
+        let inst = p.tracks[0].instrument.unwrap();
+        for s in 0..p.scenes.len() {
+            p.tracks[0].clips[s] = crate::Clip::midi("riff", inst, vec![60; 4], [0; 3]);
+        }
+        let scenes = p.scenes.len();
+        for i in 0..2 {
+            let r = crate::ArrangementRegion::new(0, 0, i as f32 * 4.0, 4.0, "riff", [0; 3]);
+            p.arrangement.add_region(r);
+        }
+        let slot = p.make_region_unique(1).unwrap();
+        assert_eq!(slot, scenes, "all slots were taken, so a scene is added");
+        assert!(p.tracks.iter().all(|t| t.clips.len() == scenes + 1));
+        p.tracks[0].clips[slot].set_note_at(0, 72);
+        assert_eq!(p.tracks[0].clips[0].notes[0], 60);
+        assert_eq!(p.make_region_unique(1), Some(slot), "already unique");
+    }
+
+    #[test]
+    fn removing_a_track_keeps_regions_on_their_tracks() {
+        let mut p = Project::blank();
+        for t in 0..2 {
+            let r = crate::ArrangementRegion::new(t, 0, 0.0, 4.0, format!("{t}"), [0; 3]);
+            p.arrangement.add_region(r);
+        }
+        p.remove_track(0).unwrap();
+        assert_eq!(p.arrangement.regions.len(), 1);
+        assert_eq!((p.arrangement.regions[0].track, &*p.arrangement.regions[0].name), (0, "1"));
+    }
 
     #[test]
     fn demo_roundtrips_json() {

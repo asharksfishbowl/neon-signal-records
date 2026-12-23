@@ -39,11 +39,11 @@ pub use mixer::{MeterLevels, Mixer};
 pub use piano::{PianoPoly, PianoVoice};
 pub use record::RecordBuffer;
 pub use render::{
-    bounce_project_wav, launches_for_scene, render_arrangement, render_progression, render_project,
-    write_wav, RenderLaunch,
+    bounce_project_wav, clip_pattern, launches_for_scene, project_timeline, render_arrangement,
+    render_progression, render_project, write_wav,
 };
 pub use sampled_bass::{BassArticulation, SampledBass};
 pub use section::{SectionPoly, SectionVoice};
-pub use sequencer::{ClipFeel, SessionSequencer, TrackClipPlayer};
+pub use sequencer::{ClipFeel, ClipPattern, SessionSequencer, Timeline, TimelineClip, TrackClipPlayer};
 pub use sf_piano::SampledPiano;
 pub use track_fx::{FxSlotSync, TrackFxBank};
