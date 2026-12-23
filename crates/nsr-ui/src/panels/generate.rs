@@ -438,7 +438,7 @@ impl Default for GenerateState {
             preset: GeneratePreset::AmFCG,
             root: 9, // A
             scale: ScaleKind::Minor,
-            chord_count: 4,
+            chord_count: 8,
             steps_per_chord: GenerateStyle::default().default_steps(),
             length_beats: GenerateStyle::default().default_length_beats(),
             pattern: ArpPattern::Mix,
@@ -559,9 +559,9 @@ pub fn draw_generate_view(
             );
             ui.horizontal(|ui| {
                 ui.label("Chords");
-                ui.selectable_value(&mut state.chord_count, 4, "4");
-                ui.selectable_value(&mut state.chord_count, 6, "6");
-                ui.selectable_value(&mut state.chord_count, 8, "8");
+                for n in 4..=8 {
+                    ui.selectable_value(&mut state.chord_count, n, n.to_string());
+                }
             });
             ui.checkbox(&mut state.include_sevenths, "Seventh chords");
             ui.checkbox(
@@ -741,18 +741,21 @@ fn draw_style_dropdown(ui: &mut Ui, state: &mut GenerateState) {
             state.steps_per_chord,
             state.length_beats
         );
-        egui::ComboBox::from_id_salt("gen_world_style")
+        let mut filter_clicked = false;
+        let list = egui::ComboBox::from_id_salt("gen_world_style")
             .selected_text(selected)
             .width(320.0)
             .show_ui(ui, |ui| {
                 ui.set_min_width(320.0);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Filter").small());
-                    ui.add(
+                    let field = ui.add(
                         egui::TextEdit::singleline(&mut state.style_filter)
                             .desired_width(180.0)
-                            .hint_text("samba, maqsum, trap…"),
+                            .hint_text("samba, chopin, trap…"),
                     );
+                    field.request_focus();
+                    filter_clicked = field.clicked();
                 });
                 ui.separator();
                 let filter = state.style_filter.to_lowercase();
@@ -805,6 +808,10 @@ fn draw_style_dropdown(ui: &mut Ui, state: &mut GenerateState) {
                     apply_style_timing_defaults(state);
                 }
             });
+        // The list closes on any click; one in the filter field should not count.
+        if filter_clicked {
+            ui.memory_mut(|m| m.open_popup(list.response.id.with("popup")));
+        }
     });
     ui.label(
         RichText::new(format!(
@@ -1047,6 +1054,9 @@ fn random_progression(state: &GenerateState) -> Vec<(String, ChordSpec)> {
         pool.extend([1, 6, 2, 4, 5, 6]);
     }
 
+    // A long progression visits five to seven roots instead of circling three.
+    let roots = if count >= 7 { 5 + rng_usize(&mut seed, 3) } else { count.min(5) };
+
     let mut degrees: Vec<u8> = Vec::with_capacity(count);
     // Often start off-tonic when wild.
     let start = if rng_f32(&mut seed) < 0.35 + wild * 0.45 {
@@ -1067,6 +1077,11 @@ fn random_progression(state: &GenerateState) -> Vec<(String, ChordSpec)> {
         // Occasional leap by thirds/fifths in degree space.
         if rng_f32(&mut seed) < wild * 0.55 {
             next = (last + [2, 3, 4, 5][rng_usize(&mut seed, 4)]) % 7;
+        }
+        let mut fresh: Vec<u8> = (0..7).filter(|d| !degrees.contains(d)).collect();
+        let missing = roots.saturating_sub(7 - fresh.len());
+        if degrees.contains(&next) && missing > 0 && missing + degrees.len() + 1 >= count.min(7) {
+            next = fresh.swap_remove(rng_usize(&mut seed, fresh.len()));
         }
         degrees.push(next);
     }
@@ -1878,8 +1893,8 @@ pub fn randomize_phrase_timing(
         Genre::Blues => &[4, 6, 8, 12],
         Genre::Jazz | Genre::Bossa => &[4, 6, 8, 8],
         Genre::Ambient | Genre::Minimalist => &[4, 6, 8, 8],
-        Genre::Edm | Genre::Synthwave => &[4, 6, 8, 8],
-        _ => &[3, 4, 4, 5, 6, 6, 8, 8],
+        Genre::Edm | Genre::Synthwave => &[4, 8, 8, 8],
+        _ => &[4, 5, 6, 7, 8, 8, 8],
     };
     state.chord_count = *rng.pick(counts);
 
@@ -1951,4 +1966,26 @@ pub fn apply_generate_band(
         NOTE_NAMES[state.root as usize % 12],
         state.style.label()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_random_progressions_visit_many_roots() {
+        let mut wide = 0;
+        for seed in 1..=100u32 {
+            let state = GenerateState { seed: seed * 7919, chord_count: 8, ..GenerateState::default() };
+            let mut roots: Vec<&str> = Vec::new();
+            for (name, _) in random_progression(&state) {
+                let root = NOTE_NAMES.iter().filter(|n| name.starts_with(**n)).max_by_key(|n| n.len()).unwrap();
+                if !roots.contains(root) {
+                    roots.push(root);
+                }
+            }
+            wide += (roots.len() >= 5) as usize;
+        }
+        assert!(wide >= 90, "only {wide} of 100 have five roots");
+    }
 }
