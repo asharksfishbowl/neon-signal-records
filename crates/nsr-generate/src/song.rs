@@ -7,6 +7,7 @@
 
 use nsr_core::{ArrangementRegion, Clip, InstrumentId, InstrumentKind, Project, TrackKind};
 
+use crate::classical::{compose_piece, piece_for, PieceKind, SectionRole, Voice};
 use crate::ensemble::prefer_drum_kit;
 use crate::roles::{ScaleKind, SongState, TrackRole};
 use crate::styles::GenerateStyle;
@@ -523,7 +524,7 @@ fn band_layer_active(sec: Section, role: TrackRole, dup: usize, statement: u8) -
             dup == 0
                 || matches!(
                     sec,
-                    Section::Chorus | Section::Hook | Section::Drop | Section::Climax | Section::Solo
+                    Section::Chorus | Section::Hook | Section::Drop | Section::Climax | Section::Solo | Section::B
                 )
                 || statement > 0
         }
@@ -537,7 +538,7 @@ fn band_layer_active(sec: Section, role: TrackRole, dup: usize, statement: u8) -
             } else {
                 matches!(
                     sec,
-                    Section::Chorus | Section::Hook | Section::Drop | Section::Solo | Section::Climax
+                    Section::Chorus | Section::Hook | Section::Drop | Section::Solo | Section::Climax | Section::B
                 ) || statement > 0
             }
         }
@@ -1470,7 +1471,11 @@ pub fn apply_generate_song(
     let mut rng = Rng::new(state.seed ^ 0x5049_4E47);
     if surprise {
         let styles: Vec<GenerateStyle> = GenerateStyle::all().collect();
-        state.style = *rng.pick(&styles);
+        let pieces: Vec<GenerateStyle> =
+            styles.iter().copied().filter(|s| piece_for(*s).is_some()).collect();
+        // A dozen composed styles among hundreds of grooves would hardly ever come up.
+        let pool = if rng.chance(0.2) { &pieces } else { &styles };
+        state.style = *rng.pick(pool);
         state.root = rng.range(12) as u8;
     }
     let style = state.style;
@@ -1488,6 +1493,10 @@ pub fn apply_generate_song(
         };
     }
     let key = state.root % 12;
+    if let Some((kind, chamber)) = piece_for(style) {
+        return Ok(write_piece(project, state, kind, chamber, key, minor, &mut rng));
+    }
+    project.beats_per_bar = 4.0;
     let mut progs = pick_song_progressions(genre, minor, &mut rng);
     let (form, form_name) = song_form(genre, style, &mut rng);
     let cathartic = form.iter().any(|(s, _)| matches!(s, Section::Pass(_)));
@@ -1515,7 +1524,7 @@ pub fn apply_generate_song(
 
     // One scene per section statement. The first verse and a later verse are
     // different scenes, so the return can add a counter-line instead of looping
-    // the identical clip. A returning chorus keeps the hook and comes back fuller.
+    // the identical clip. A returning chorus keeps the hook but decorates it.
     let mut unique: Vec<(Section, usize, u8)> = Vec::new();
     let mut seen = [0u8; 32];
     let mut cues: Vec<(Section, usize, u8)> = Vec::new();
@@ -1523,12 +1532,18 @@ pub fn apply_generate_song(
         let idx = sec.seed_id() as usize;
         let restates = matches!(
             sec,
-            Section::Verse | Section::Chorus | Section::Hook | Section::Drop
+            Section::Verse
+                | Section::Chorus
+                | Section::Hook
+                | Section::Drop
+                | Section::A
+                | Section::B
+                | Section::Head
         );
-        let statement = if orchestral || cathartic || !restates || seen[idx] == 0 {
+        let statement = if orchestral || cathartic || !restates {
             0
         } else {
-            1
+            seen[idx].min(2)
         };
         seen[idx] = seen[idx].saturating_add(1);
         cues.push((sec, bars, statement));
@@ -1646,7 +1661,7 @@ pub fn apply_generate_song(
                 }
                 TrackRole::Bass => sec
                     .has_bass()
-                    .then(|| mono_clip(name, inst, render_bass(&chords, key, genre, sec.energy(), &mut part_rng), color)),
+                    .then(|| mono_clip(name, inst, render_bass(&chords, key, genre, (sec.energy() + statement.min(1)).min(4), &mut part_rng), color)),
                 TrackRole::Harmony if dup > 0 => {
                     let layer = if genre == Genre::Baroque { Texture::Chorale } else { Texture::Sustain };
                     let mut part = render_texture(&chords, key, layer, sec.energy(), &mut part_rng);
@@ -1667,6 +1682,9 @@ pub fn apply_generate_song(
                 )),
                 TrackRole::Melody => theme_sec.melody().map(|shape| {
                     let mut part = render_melody(&chords, key, genre, minor, shape, &mut part_rng);
+                    if statement > 0 && !return_verse {
+                        embellish(&mut part, statement, sec.energy() >= 3, &mut part_rng);
+                    }
                     // A second melody track answers an octave down.
                     if dup > 0 {
                         for n in part.notes.iter_mut().filter(|n| **n != 0) {
@@ -1782,6 +1800,206 @@ pub fn apply_generate_song(
     Ok(msg)
 }
 
+/// Vary a tune that comes back: long notes get a pickup into the next one, and
+/// the last time round a loud section finishes an octave higher. Borrows only
+/// pitches the tune already uses, so it stays in key.
+fn embellish(part: &mut Part, statement: u8, loud: bool, rng: &mut Rng) {
+    let mut pitches: Vec<u8> = part.notes.iter().copied().filter(|&n| n != 0).collect();
+    pitches.sort_unstable();
+    pitches.dedup();
+    let onsets: Vec<usize> = (0..part.notes.len()).filter(|&i| part.notes[i] != 0).collect();
+    for w in onsets.windows(2) {
+        let (at, next) = (w[0], w[1]);
+        if next - at < 4 || part.holds[at] < 4 || !rng.chance(0.6) {
+            continue;
+        }
+        let (from, to) = (part.notes[at], part.notes[next]);
+        let pickup = pitches
+            .iter()
+            .copied()
+            .filter(|&p| p != from && p != to)
+            .min_by_key(|&p| p.abs_diff(to) as u32 * 2 + p.abs_diff(from) as u32);
+        if let Some(p) = pickup {
+            let s = next - 2;
+            part.holds[at] = part.holds[at].min((s - at) as u8);
+            part.notes[s] = p;
+            part.holds[s] = 2;
+            part.vels[s] = (part.vels[at] as u32 * 85 / 100) as u8;
+        }
+    }
+    let top = pitches.last().copied().unwrap_or(0);
+    if statement >= 2 && loud && top <= 81 {
+        let from = part.notes.len() * 3 / 4;
+        for n in part.notes[from..].iter_mut().filter(|n| **n != 0) {
+            *n += 12;
+        }
+    }
+}
+
+/// Instruments of a composed piece: (track name, sounds to try, level, pan).
+type Desk = (&'static str, &'static [&'static str], f32, f32);
+
+const SOLO_PIANO: &[Desk] = &[
+    ("Right Hand", &["Grand Piano", "Acoustic Grand Piano"], 0.96, 0.10),
+    ("Left Hand", &["Grand Piano", "Acoustic Grand Piano"], 0.76, -0.10),
+    ("Left Hand Low", &["Grand Piano", "Acoustic Grand Piano"], 0.84, -0.15),
+];
+const CHAMBER: &[Desk] = &[
+    ("Solo Violin", &["Solo Violin", "Violin"], 0.76, 0.18),
+    ("Piano", &["Grand Piano", "Acoustic Grand Piano"], 0.70, -0.20),
+    ("Cellos", &["Solo Cello", "Contrabass"], 0.80, 0.0),
+    ("Strings", &["String Section", "String Ensemble 1"], 0.60, 0.30),
+    ("Timpani Perc", &["Timpani Orch", "Timpani"], 0.72, 0.0),
+];
+const CHAMBER_WINDS: &[Desk] = &[
+    ("Flute", &["Concert Flute", "Flute"], 0.78, 0.18),
+    ("Harpsichord", &["Harpsichord", "Grand Piano"], 0.66, -0.20),
+    ("Cellos", &["Solo Cello", "Contrabass"], 0.80, 0.0),
+    ("Strings", &["String Section", "String Ensemble 1"], 0.60, 0.30),
+    ("Timpani Perc", &["Timpani Orch", "Timpani"], 0.72, 0.0),
+];
+
+fn voice_clip(name: String, inst: Option<InstrumentId>, voice: &Voice, beats: f32, color: [u8; 3]) -> Clip {
+    let mut clip = Clip::midi_poly(
+        name,
+        inst.unwrap_or_else(InstrumentId::new),
+        voice.steps.clone(),
+        color,
+    );
+    clip.velocities = voice.vels.clone();
+    clip.holds = voice.holds.clone();
+    clip.length_beats = beats;
+    clip
+}
+
+/// Write a composed classical piece into the project: one scene per section,
+/// laid out in order on the arrangement.
+fn write_piece(
+    project: &mut Project,
+    state: &SongState,
+    kind: PieceKind,
+    chamber: bool,
+    key: u8,
+    minor: bool,
+    rng: &mut Rng,
+) -> String {
+    let style = state.style;
+    let piece = compose_piece(kind, style.bpm(), key, minor, rng);
+    project.set_tempo(piece.bpm);
+    project.beats_per_bar = piece.beats_per_bar;
+
+    let desks = match (chamber, kind) {
+        (false, _) => SOLO_PIANO,
+        (true, PieceKind::Minuet) => CHAMBER_WINDS,
+        (true, _) if rng.chance(0.5) => CHAMBER,
+        (true, _) => CHAMBER_WINDS,
+    };
+    let is_band = |t: &nsr_core::Track| t.kind == TrackKind::Midi && t.name != "Play Along";
+    let band = |p: &Project| -> Vec<usize> { (0..p.tracks.len()).filter(|&i| is_band(&p.tracks[i])).collect() };
+    while band(project).len() < desks.len() {
+        project.add_midi_track("Piano");
+    }
+    while band(project).len() > desks.len() {
+        let extra = band(project)[desks.len()];
+        if project.remove_track(extra).is_err() {
+            break;
+        }
+    }
+    let tracks = band(project);
+    project.master_volume = GENERATE_MASTER_LEVEL;
+    for (&t, &(name, sounds, level, pan)) in tracks.iter().zip(desks) {
+        if let Some(inst) = find_instrument(project, sounds, None) {
+            let _ = project.assign_instrument(t, inst);
+        }
+        let track = &mut project.tracks[t];
+        track.name = name.into();
+        track.volume = level;
+        track.muted = false;
+        track.solo = false;
+        track.controls = Default::default();
+        track.controls.pan = pan;
+    }
+
+    while project.scenes.len() < piece.sections.len() {
+        let i = project.scenes.len();
+        project.scenes.push(nsr_core::Scene::new(format!("Scene {}", i + 1), i));
+        for t in &mut project.tracks {
+            t.clips.push(Clip::empty(format!("Slot {}", t.clips.len() + 1)));
+        }
+    }
+    for t in &tracks {
+        for (i, clip) in project.tracks[*t].clips.iter_mut().enumerate() {
+            *clip = Clip::empty(format!("Slot {}", i + 1));
+        }
+    }
+
+    project.arrangement.clear();
+    let mut cursor = 0.0f32;
+    let mut keys: Vec<&str> = Vec::new();
+    for (si, s) in piece.sections.iter().enumerate() {
+        let color = match s.role {
+            SectionRole::Theme => [0xb9, 0x67, 0xff],
+            SectionRole::Contrast => [0xff, 0x2b, 0xd6],
+            SectionRole::Develop => [0x00, 0xf0, 0xff],
+            SectionRole::Frame => [0x4d, 0x7c, 0xff],
+        };
+        if !keys.contains(&s.key.as_str()) {
+            keys.push(&s.key);
+        }
+        let names: Vec<String> = s.chords.iter().take(12).map(|c| c.name(s.tonic)).collect();
+        project.scenes[si].name = format!(
+            "{} · {} · {} · {}",
+            s.label,
+            s.key,
+            dynamics_label(s.dynamics.0, s.dynamics.1),
+            names.join(" ")
+        );
+        let voices = [&s.melody, &s.inner, &s.bass, &s.strings, &s.timpani];
+        let parts = ["Melody", "Accompaniment", "Bass", "Strings", "Timpani"];
+        for ((&t, voice), part) in tracks.iter().zip(voices).zip(parts) {
+            if voice.is_empty() {
+                continue;
+            }
+            let inst = project.tracks[t].instrument;
+            let mut clip = voice_clip(format!("{} {part}", s.label), inst, voice, s.beats, color);
+            apply_dynamics(&mut clip.velocities, s.dynamics.0, s.dynamics.1);
+            // A real pianissimo vanishes next to the other songs, so pull the
+            // quiet end up and keep the contrast between sections.
+            for v in clip.velocities.iter_mut().filter(|v| **v > 0) {
+                *v = (104.0 + (*v as f32 - 104.0) * 0.58).round() as u8;
+            }
+            project.tracks[t].clips[si] = clip;
+            project
+                .arrangement
+                .add_region(ArrangementRegion::new(t, si, cursor, s.beats, s.label.clone(), color));
+        }
+        cursor += s.beats;
+    }
+    project.arrangement.length_beats = cursor;
+    project.arrangement_play = true;
+
+    ensure_play_along_track(project, style, state.seed);
+    let play_voice = play_along_instrument_name(project).unwrap_or_else(|| "Piano".into());
+    let labels: Vec<&str> = piece.sections.iter().map(|s| s.label.as_str()).collect();
+    let mut learn = vec![piece.form.clone()];
+    learn.extend(piece.learn.iter().map(|t| t.to_string()));
+    if keys.len() > 1 {
+        learn.push(format!("keys visited: {}", keys.join(", ")));
+    }
+    format!(
+        "Random song · {} tracks + Play Along ({}) · {} · {} {} · {:.0} BPM · {:.0} bars · {} · Learn: {}",
+        tracks.len(),
+        play_voice,
+        style.label(),
+        NOTE_NAMES[key as usize],
+        if minor { "minor" } else { "major" },
+        piece.bpm,
+        cursor / piece.beats_per_bar,
+        labels.join(" - "),
+        learn.join(", ")
+    )
+}
+
 fn role_label(role: TrackRole, orchestral: bool) -> &'static str {
     match (role, orchestral) {
         (TrackRole::Melody, true) => "Theme",
@@ -1831,7 +2049,74 @@ mod tests {
                     })
                     .unwrap_or(false)
             });
-            assert!(has_drums, "{msg}");
+            let solo_piano = matches!(piece_for(state.style), Some((_, false)));
+            assert_eq!(has_drums, !solo_piano, "{msg}");
+        }
+    }
+
+    #[test]
+    fn composed_pieces_fill_the_project() {
+        for style in GenerateStyle::all().filter(|s| piece_for(*s).is_some()) {
+            for seed in [5u32, 6, 7] {
+                let mut project = Project::blank();
+                let mut state = SongState { seed, style, ..SongState::default() };
+                let msg = apply_generate_song(&mut project, &mut state, false).expect("piece");
+                let a = &project.arrangement;
+                assert!(!a.regions.is_empty(), "{msg}");
+                // The mobile timeline is laid out in blocks of four beats.
+                assert!(a.regions.iter().all(|r| r.length_beats % 4.0 == 0.0), "{msg}");
+                let mut starts: Vec<u32> = a.regions.iter().map(|r| r.start_beats as u32).collect();
+                starts.dedup();
+                assert!(starts.len() >= 4, "{msg}: too few sections");
+                let secs = a.length_beats * 60.0 / project.tempo_bpm;
+                assert!((40.0..=420.0).contains(&secs), "{msg}: {secs:.0} s");
+                for t in project.tracks.iter().filter(|t| t.name != "Play Along") {
+                    assert!(t.clips.iter().any(|c| !c.is_empty()), "{msg}: {} is silent", t.name);
+                }
+            }
+        }
+        // The next song in another style is back in 4/4.
+        let mut project = Project::blank();
+        let waltz = GenerateStyle::all().find(|s| s.label() == "Chopin Waltz").unwrap();
+        let mut state = SongState { seed: 3, style: waltz, ..SongState::default() };
+        apply_generate_song(&mut project, &mut state, false).unwrap();
+        assert_eq!(project.beats_per_bar, 3.0);
+        state.style = GenerateStyle::all().find(|s| genre_for(*s) == Genre::Pop).unwrap();
+        apply_generate_song(&mut project, &mut state, false).unwrap();
+        assert_eq!(project.beats_per_bar, 4.0);
+    }
+
+    #[test]
+    fn later_choruses_change_the_tune() {
+        let style = GenerateStyle::all().find(|s| genre_for(*s) == Genre::Pop).unwrap();
+        let (mut returns, mut varied) = (0, 0);
+        for seed in 1..=30u32 {
+            let mut project = Project::blank();
+            let mut state = SongState { seed, style, ..SongState::default() };
+            apply_generate_song(&mut project, &mut state, false).unwrap();
+            let at = |label: &str| project.scenes.iter().position(|s| s.name.starts_with(label));
+            let (Some(first), Some(second)) = (at("Chorus ·"), at("Chorus 2")) else { continue };
+            returns += 1;
+            varied += project
+                .tracks
+                .iter()
+                .any(|t| t.clips[first].name.contains("Lead") && t.clips[first].notes != t.clips[second].notes)
+                as usize;
+        }
+        assert!(returns >= 5 && varied * 10 >= returns * 8, "{varied} of {returns} returns differ");
+    }
+
+    #[test]
+    fn no_band_track_stays_silent_all_song() {
+        for style in GenerateStyle::all().step_by(5) {
+            let mut project = Project::blank();
+            let mut state = SongState { seed: 77, style, ..SongState::default() };
+            let msg = apply_generate_song(&mut project, &mut state, false).unwrap();
+            for t in project.tracks.iter().filter(|t| t.kind == TrackKind::Midi && t.name != "Play Along") {
+                // Minimalist and Impressionist scores leave the timpani out on purpose.
+                let heard = t.clips.iter().any(|c| !c.is_empty()) || t.name.contains("Timpani");
+                assert!(heard, "{msg}: {} is silent", t.name);
+            }
         }
     }
 

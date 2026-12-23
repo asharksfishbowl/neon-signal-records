@@ -589,6 +589,13 @@ pub static STYLES: &[StyleInfo] = &[
     StyleInfo { label: "Choir Hymn", region: "Classical & Orchestral", bpm: 70.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
     StyleInfo { label: "Fanfare", region: "Classical & Orchestral", bpm: 120.0, family: GrooveFamily::March, kit: "Orchestra Kit" },
     StyleInfo { label: "Cinematic Ostinato", region: "Classical & Orchestral", bpm: 84.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
+    StyleInfo { label: "Classical Bagatelle", region: "Classical & Orchestral", bpm: 70.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
+    StyleInfo { label: "Moonlight Adagio", region: "Classical & Orchestral", bpm: 43.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
+    StyleInfo { label: "Chopin Nocturne", region: "Classical & Orchestral", bpm: 66.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
+    StyleInfo { label: "Chopin Waltz", region: "Classical & Orchestral", bpm: 156.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
+    StyleInfo { label: "Chopin Prelude", region: "Classical & Orchestral", bpm: 62.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
+    StyleInfo { label: "Romantic Impromptu", region: "Classical & Orchestral", bpm: 132.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
+    StyleInfo { label: "Piano Sonata", region: "Classical & Orchestral", bpm: 120.0, family: GrooveFamily::Ambient, kit: "Orchestra Kit" },
     // ——— Sparse grids (4st / 8st) ———
     StyleInfo { label: "Quarter Pulse 4st", region: "Sparse Grids", bpm: 120.0, family: GrooveFamily::FourOnFloor, kit: "Electronic Kit" },
     StyleInfo { label: "Whole-Note Pads 4st", region: "Sparse Grids", bpm: 80.0, family: GrooveFamily::Ambient, kit: "Room Kit" },

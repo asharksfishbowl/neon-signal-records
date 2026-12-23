@@ -7,6 +7,7 @@
 //! and per-style swing. See `research/notes/music-generation-theory.md`.
 
 use crate::grooves::{groove_bar, CLAP, CRASH, HAT_C, HAT_O, KICK, SNARE, TOM_H, TOM_L, TOM_M};
+use crate::progressions::{answer_phrase, is_vamp_genre, wide_progression};
 use crate::styles::{GenerateStyle, GrooveFamily};
 
 pub const STEPS_PER_BAR: usize = 16;
@@ -437,7 +438,7 @@ pub fn genre_for(style: GenerateStyle) -> Genre {
     if has("Opera") {
         return Genre::Romantic;
     }
-    if has("Nocturne") || has("Romantic") {
+    if has("Nocturne") || has("Romantic") || has("Chopin") || has("Moonlight") {
         return Genre::Romantic;
     }
     if has("Impressionist") {
@@ -1169,6 +1170,10 @@ fn bridge_bank(genre: Genre, minor: bool) -> &'static [&'static str] {
 }
 
 /// Pick verse (A), chorus (B) and bridge (C) progressions for a song.
+///
+/// Most songs get at least one section on five to seven different roots, and
+/// short loops grow into an eight-chord phrase with its own answer. Styles
+/// built on a vamp keep it.
 pub fn pick_song_progressions(genre: Genre, minor: bool, rng: &mut Rng) -> [Vec<Chord>; 3] {
     let (maj, min) = banks(genre);
     let bank = if minor { min } else { maj };
@@ -1179,10 +1184,31 @@ pub fn pick_song_progressions(genre: Genre, minor: bool, rng: &mut Rng) -> [Vec<
             b_idx = rng.range(bank.len());
         }
     }
-    let a = parse_progression(bank[a_idx]);
-    let b = parse_progression(bank[b_idx]);
-    let c = parse_progression(rng.pick(bridge_bank(genre, minor)));
-    [a, b, c]
+    let mut out = [
+        parse_progression(bank[a_idx]),
+        parse_progression(bank[b_idx]),
+        parse_progression(rng.pick(bridge_bank(genre, minor))),
+    ];
+    // Blues keeps its twelve bars, concert music its written phrases.
+    if genre == Genre::Blues || genre.is_orchestral() {
+        return out;
+    }
+    if is_vamp_genre(genre) {
+        if rng.chance(0.3) {
+            out[1] = wide_progression(genre, minor, 5, rng);
+        }
+        return out;
+    }
+    let lead = if rng.chance(0.92) { rng.range(3) } else { 3 };
+    for (i, prog) in out.iter_mut().enumerate() {
+        if i == lead || rng.chance(0.35) {
+            let roots = *rng.pick(&[5, 5, 6, 6, 7]);
+            *prog = wide_progression(genre, minor, roots, rng);
+        } else if rng.chance(0.7) {
+            *prog = answer_phrase(prog, minor, genre, rng);
+        }
+    }
+    out
 }
 
 pub fn tonic_chord(genre: Genre, minor: bool) -> Chord {
@@ -2453,6 +2479,21 @@ mod tests {
             for text in maj.iter().chain(min.iter()) {
                 assert!(!axis.contains(text), "{g:?} still uses {text}");
             }
+        }
+    }
+
+    #[test]
+    fn songs_use_more_than_four_roots() {
+        for g in [Genre::Pop, Genre::Rock, Genre::Edm, Genre::HipHop, Genre::Country, Genre::World] {
+            let (mut wide, mut seven) = (0, 0);
+            for seed in 1..=100u32 {
+                let progs = pick_song_progressions(g, seed % 2 == 0, &mut Rng::new(seed * 31));
+                let most = progs.iter().map(|p| crate::progressions::distinct_roots(p)).max().unwrap();
+                wide += (most >= 5) as usize;
+                seven += (most >= 7) as usize;
+            }
+            assert!(wide >= 85, "{g:?}: only {wide} of 100 songs leave the four-chord loop");
+            assert!(seven >= 15, "{g:?}: only {seven} of 100 songs reach seven roots");
         }
     }
 

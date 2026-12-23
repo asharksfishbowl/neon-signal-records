@@ -5,8 +5,10 @@
 
 #![allow(clippy::too_many_arguments)]
 
+pub mod classical;
 pub mod ensemble;
 pub mod grooves;
+pub mod progressions;
 pub mod roles;
 pub mod song;
 pub mod styles;
