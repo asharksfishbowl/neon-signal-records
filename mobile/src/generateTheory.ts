@@ -427,9 +427,82 @@ export function isOrchestral(genre: Genre): boolean {
   );
 }
 
+/** Styles that live on a short vamp. Wide progressions would break the groove. */
+function isVampGenre(genre: Genre): boolean {
+  return genre === "trap" || genre === "reggae" || genre === "funk" || genre === "ambient" || genre === "minimalist";
+}
+
+type Moves = Record<string, [string, number][]>;
+
+const MAJOR_MOVES: Moves = {
+  I: [["V", 5], ["vi", 5], ["IV", 5], ["iii", 4], ["ii", 3], ["bVII", 1]],
+  ii: [["V", 6], ["IV", 2], ["iii", 2], ["viio", 1]],
+  iii: [["vi", 5], ["IV", 5], ["ii", 2]],
+  IV: [["V", 4], ["I", 3], ["ii", 3], ["iii", 2], ["viio", 1], ["bVII", 1]],
+  V: [["vi", 4], ["I", 4], ["IV", 3], ["iii", 2]],
+  vi: [["IV", 5], ["ii", 4], ["iii", 3], ["V", 3]],
+  viio: [["iii", 3], ["I", 3]],
+  bVII: [["IV", 4], ["I", 2], ["V", 1]],
+};
+
+const MINOR_MOVES: Moves = {
+  i: [["bVI", 5], ["iv", 5], ["bVII", 4], ["bIII", 4], ["v", 3]],
+  iio: [["V", 6]],
+  bII: [["V", 5], ["bVII", 1]],
+  bIII: [["bVII", 5], ["bVI", 4], ["iv", 4], ["iio", 1]],
+  iv: [["V", 4], ["bVII", 4], ["i", 2], ["bVI", 2], ["bII", 1]],
+  v: [["bVI", 5], ["iv", 3], ["bIII", 1]],
+  V: [["i", 5], ["bVI", 4]],
+  bVI: [["bIII", 5], ["bVII", 4], ["iv", 4], ["iio", 2], ["bII", 1], ["V", 2]],
+  bVII: [["bIII", 5], ["i", 3], ["bVI", 3], ["v", 1]],
+};
+
+/** Walk a table of likely chord moves until the phrase visits `roots` roots (desktop progressions.rs). */
+export function wideProgression(genre: Genre, minor: boolean, length: number, roots: number, rng: Rng): TheoryChord[] | null {
+  const table = minor ? MINOR_MOVES : MAJOR_MOVES;
+  const starts = minor ? ["i", "i", "i", "i", "bVI", "iv"] : ["I", "I", "I", "I", "vi", "IV"];
+  const dominant = (c: string) => c === "V" || c === "bVII" || c === "viio";
+  for (let tries = 0; tries < 200; tries++) {
+    const path = [rng.pick(starts)];
+    while (path.length < length) {
+      const options = table[path[path.length - 1]!]!;
+      let roll = rng.range(options.reduce((sum, o) => sum + o[1], 0));
+      for (const [to, weight] of options) {
+        if (roll < weight) {
+          path.push(to);
+          break;
+        }
+        roll -= weight;
+      }
+    }
+    const last = path[length - 1]!;
+    if (!dominant(last) && !(last.toLowerCase() === "i" && dominant(path[length - 2]!))) continue;
+    const chords = parseProgression(path.join(" "));
+    if (new Set(chords.map((c) => c.offset)).size !== roots) continue;
+    return chords.map((c) => dressChord(c, genre, rng));
+  }
+  return null;
+}
+
+/** Give plain triads the chord colour of the genre. */
+function dressChord(c: TheoryChord, genre: Genre, rng: Rng): TheoryChord {
+  const sevenths = ["jazz", "rnb", "bossa", "hiphop", "impressionist", "ambient", "funk"].includes(genre);
+  if (c.q === "maj" && c.offset === 7 && (sevenths || rng.chance(0.2))) return { ...c, q: "dom7" };
+  if (!sevenths) return c;
+  if (c.q === "maj") return { ...c, q: "maj7" };
+  if (c.q === "min") return { ...c, q: "min7" };
+  return c.q === "dim" ? { ...c, q: "halfDim" } : c;
+}
+
 export function pickProgression(genre: Genre, minor: boolean, rng: Rng, maxChords?: number): TheoryChord[] {
   const { maj, min } = banks(genre);
   let bank = minor ? min : maj;
+  // Room for more than a four-chord loop: usually five to seven roots.
+  if (maxChords && maxChords >= 6 && genre !== "blues" && !isOrchestral(genre) && !isVampGenre(genre) && rng.chance(0.75)) {
+    const length = Math.min(8, maxChords);
+    const wide = wideProgression(genre, minor, length, length >= 8 ? 5 + rng.range(3) : 5, rng);
+    if (wide) return wide;
+  }
   if (maxChords) {
     const fit = bank.filter((text) => text.trim().split(/\s+/).length <= maxChords);
     if (fit.length) bank = fit;
@@ -488,7 +561,7 @@ export function genreForStyle(label: string, family: string): Genre {
     label === "Waltz"
   )
     return "classical";
-  if (has("Opera") || has("Nocturne") || has("Romantic")) return "romantic";
+  if (has("Opera") || has("Nocturne") || has("Romantic") || has("Chopin") || has("Moonlight")) return "romantic";
   if (has("Impressionist")) return "impressionist";
   if (has("Minimalist")) return "minimalist";
   if (has("Orchestral") || has("Film Score") || has("Cinematic") || has("Epic")) return "cinematic";

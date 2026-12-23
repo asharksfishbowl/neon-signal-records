@@ -512,6 +512,13 @@ export const STYLES: StyleInfo[] = (
     ["Choir Hymn", "Classical & Orchestral", 70, "ambient"],
     ["Fanfare", "Classical & Orchestral", 120, "march"],
     ["Cinematic Ostinato", "Classical & Orchestral", 84, "ambient"],
+    ["Classical Bagatelle", "Classical & Orchestral", 70, "ambient"],
+    ["Moonlight Adagio", "Classical & Orchestral", 43, "ambient"],
+    ["Chopin Nocturne", "Classical & Orchestral", 66, "ambient"],
+    ["Chopin Waltz", "Classical & Orchestral", 156, "ambient"],
+    ["Chopin Prelude", "Classical & Orchestral", 62, "ambient"],
+    ["Romantic Impromptu", "Classical & Orchestral", 132, "ambient"],
+    ["Piano Sonata", "Classical & Orchestral", 120, "ambient"],
     ["Quarter Pulse 4st", "Sparse Grids", 120, "fourOnFloor"],
     ["Whole-Note Pads 4st", "Sparse Grids", 80, "ambient"],
     ["Pad Drone 4st", "Sparse Grids", 70, "ambient"],
@@ -589,7 +596,7 @@ export function defaultGenerateState(): GenerateState {
     preset: "amfcg",
     root: 9,
     scale: "naturalMinor",
-    chordCount: 4,
+    chordCount: 8,
     stepsPerChord: 8,
     lengthBeats: 4,
     pattern: "mix",
@@ -1804,7 +1811,7 @@ export function randomizePhraseTiming(state: GenerateState, seed: number, genre:
                   ? [4, 8, 8]
                   : genre === "cinematic"
                     ? [4, 8, 8]
-                    : [4, 4, 6, 8];
+                    : [4, 6, 8, 8, 8];
   state.chordCount = counts[Math.floor(r() * counts.length)]!;
 
   const barsPer =
