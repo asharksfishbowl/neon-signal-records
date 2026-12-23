@@ -1,8 +1,8 @@
 use egui::{Color32, RichText, Sense, Stroke, Ui, Vec2};
-use nsr_core::{ClipKind, Project};
+use nsr_core::{Clip, ClipKind, Project};
 
 use super::icons::{paint_icon, IconKind};
-use crate::theme::{rgb, BRAND_PURPLE_EGUI, NEON_CYAN, NEON_MAGENTA};
+use crate::theme::{dimmed, rgb, BRAND_PURPLE_EGUI, NEON_CYAN, NEON_MAGENTA};
 
 /// What the user launched or selected from Session View.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,265 +31,169 @@ pub enum SessionAction {
 /// Session grid: scenes (rows) × tracks (columns) with launchable clips.
 pub fn draw_session_view(
     ui: &mut Ui,
-    project: &mut Project,
+    project: &Project,
     selected_clip: Option<(usize, usize)>,
     selected_track: usize,
 ) -> Option<SessionAction> {
     let mut action: Option<SessionAction> = None;
-    let mut track_action: Option<SessionAction> = None;
-
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new("Session View")
-                .strong()
-                .color(BRAND_PURPLE_EGUI),
-        );
-        ui.label(
-            RichText::new(
-                "Click launch · Right-click select · Empty: double-click create",
-            )
-            .small()
-            .weak(),
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .small_button(RichText::new("− Track").color(NEON_MAGENTA))
-                .on_hover_text("Remove selected track")
-                .clicked()
-            {
-                track_action = Some(SessionAction::RemoveTrack);
-            }
-            if ui
-                .small_button("+ Return")
-                .on_hover_text("Add a Return track for sends")
-                .clicked()
-            {
-                track_action = Some(SessionAction::AddReturn);
-            }
-            if ui
-                .button(RichText::new("+ Track").strong().color(NEON_CYAN))
-                .on_hover_text("Add a MIDI track")
-                .clicked()
-            {
-                track_action = Some(SessionAction::AddTrack);
-            }
-        });
-    });
-    ui.add_space(4.0);
+    let tracks = project.tracks.len();
+    let gap = 4.0;
+    // Columns share the window; when they would get too thin the grid scrolls.
+    let scene_w = if ui.available_width() < 620.0 { 92.0 } else { 132.0 };
+    let room = ui.available_width() - scene_w - 14.0;
+    let col_w = (room / tracks.max(1) as f32 - gap).clamp(76.0, 170.0);
+    let row_h = 30.0;
 
     egui::ScrollArea::both()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            egui::Grid::new("session_grid")
-                .spacing([6.0, 6.0])
-                .min_col_width(96.0)
-                .show(ui, |ui| {
-                    ui.label("");
-                    for (track_idx, track) in project.tracks.iter().enumerate() {
-                        let focused = selected_track == track_idx;
-                        let fill = if focused {
-                            Color32::from_rgb(0x2e, 0x22, 0x48)
-                        } else {
-                            Color32::from_rgb(0x22, 0x18, 0x30)
-                        };
-                        let mut btn = egui::Button::new(
-                            RichText::new(&track.name)
-                                .strong()
-                                .color(if focused { NEON_CYAN } else { Color32::WHITE }),
-                        )
-                        .fill(fill)
-                        .min_size(Vec2::new(110.0, 28.0));
-                        if focused {
-                            btn = btn.stroke(Stroke::new(1.5_f32, NEON_CYAN));
-                        }
-                        if ui
-                            .add(btn)
-                            .on_hover_text("Select track → Device Rack")
-                            .clicked()
-                        {
-                            action = Some(SessionAction::SelectTrack { track: track_idx });
-                        }
-                    }
-                    ui.label(RichText::new("Scene").weak());
-                    ui.end_row();
-
-                    let scene_count = project.scenes.len();
-                    let track_count = project.tracks.len();
-
-                    for scene_idx in 0..scene_count {
-                        let scene_name = project.scenes[scene_idx].name.clone();
-                        let row_playing = (0..track_count).any(|t| {
-                            project.tracks[t]
-                                .clips
-                                .get(scene_idx)
-                                .map(|c| c.is_playing)
-                                .unwrap_or(false)
+            ui.spacing_mut().item_spacing = Vec2::splat(gap);
+            ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(
+                    Vec2::new(scene_w, row_h),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_min_width(scene_w);
+                        ui.menu_button("Tracks", |ui| {
+                            for (label, a) in [
+                                ("Add track", SessionAction::AddTrack),
+                                ("Add return track", SessionAction::AddReturn),
+                                ("Remove selected track", SessionAction::RemoveTrack),
+                            ] {
+                                if ui.button(label).clicked() {
+                                    action = Some(a);
+                                    ui.close_menu();
+                                }
+                            }
                         });
-                        let row_selected = selected_clip.map(|(_, s)| s) == Some(scene_idx);
+                    },
+                );
+                for (t, track) in project.tracks.iter().enumerate() {
+                    let focused = selected_track == t;
+                    let text = RichText::new(&track.name)
+                        .strong()
+                        .color(if focused { NEON_CYAN } else { Color32::WHITE });
+                    let fill = if focused {
+                        Color32::from_rgb(0x2e, 0x22, 0x48)
+                    } else {
+                        Color32::from_rgb(0x22, 0x18, 0x30)
+                    };
+                    let head = egui::Button::new(text).fill(fill).truncate();
+                    if ui
+                        .add_sized(Vec2::new(col_w, row_h), head)
+                        .on_hover_text(&track.name)
+                        .clicked()
+                    {
+                        action = Some(SessionAction::SelectTrack { track: t });
+                    }
+                }
+            });
 
-                        {
-                            let (rect, resp) =
-                                ui.allocate_exact_size(Vec2::new(28.0, 48.0), Sense::click());
-                            let bg = if row_playing {
-                                Color32::from_rgb(0x3a, 0x28, 0x50)
-                            } else {
-                                Color32::from_rgb(0x2a, 0x1c, 0x38)
-                            };
-                            ui.painter().rect_filled(rect, 4.0, bg);
-                            let icon_color = if row_playing {
-                                NEON_MAGENTA
-                            } else if row_selected {
-                                NEON_CYAN
-                            } else {
-                                BRAND_PURPLE_EGUI
-                            };
-                            paint_icon(
-                                ui.painter(),
-                                rect.shrink2(Vec2::new(6.0, 14.0)),
-                                IconKind::Play,
-                                icon_color,
-                            );
-                            if row_selected || row_playing {
-                                ui.painter().rect_stroke(
-                                    rect,
-                                    4.0,
-                                    Stroke::new(
-                                        1.6_f32,
-                                        if row_playing {
-                                            NEON_MAGENTA
-                                        } else {
-                                            NEON_CYAN
-                                        },
-                                    ),
-                                );
-                            }
-                            if resp
-                                .on_hover_text(format!("Launch scene: {scene_name}"))
-                                .clicked()
-                            {
-                                action = Some(SessionAction::Launch(SessionLaunch::Scene {
-                                    scene: scene_idx,
-                                }));
-                            }
+            for s in 0..project.scenes.len() {
+                ui.horizontal(|ui| {
+                    let playing = project
+                        .tracks
+                        .iter()
+                        .any(|t| t.clips.get(s).is_some_and(|c| c.is_playing));
+                    let selected = selected_clip.map(|(_, s)| s) == Some(s);
+                    if scene_button(ui, &project.scenes[s].name, Vec2::new(scene_w, row_h), playing, selected)
+                        .clicked()
+                    {
+                        action = Some(SessionAction::Launch(SessionLaunch::Scene { scene: s }));
+                    }
+                    for (t, track) in project.tracks.iter().enumerate() {
+                        let Some(clip) = track.clips.get(s) else {
+                            continue;
+                        };
+                        let picked = selected_clip == Some((t, s));
+                        let resp = clip_cell(ui, clip, Vec2::new(col_w, row_h), picked);
+                        let empty = clip.kind == ClipKind::Empty;
+                        if empty && resp.double_clicked() {
+                            action = Some(SessionAction::CreateAndSelect { track: t, scene: s });
+                        } else if resp.secondary_clicked() || (empty && resp.clicked()) {
+                            action = Some(SessionAction::Select { track: t, scene: s });
+                        } else if resp.clicked() {
+                            action = Some(SessionAction::Launch(SessionLaunch::Clip {
+                                track: t,
+                                scene: s,
+                            }));
                         }
-
-                        for track_idx in 0..track_count {
-                            let (name, color, playing, empty) = {
-                                let clip = &project.tracks[track_idx].clips[scene_idx];
-                                (
-                                    clip.name.clone(),
-                                    clip.color,
-                                    clip.is_playing,
-                                    clip.kind == ClipKind::Empty,
-                                )
-                            };
-                            let selected =
-                                selected_clip == Some((track_idx, scene_idx));
-
-                            let base = if empty {
-                                Color32::from_rgb(0x1a, 0x14, 0x22)
-                            } else {
-                                rgb(color).linear_multiply(if playing { 0.95 } else { 0.72 })
-                            };
-
-                            // Selected = neon glow outline (not opaque purple fill).
-                            // Playing = brighter clip color + magenta edge.
-                            let fill = if empty {
-                                base
-                            } else if playing {
-                                Color32::from_rgb(
-                                    base.r().saturating_add(28),
-                                    base.g().saturating_add(18),
-                                    base.b().saturating_add(32),
-                                )
-                            } else {
-                                base
-                            };
-
-                            let label = if empty {
-                                RichText::new("·").color(Color32::DARK_GRAY)
-                            } else {
-                                RichText::new(&name).color(Color32::WHITE)
-                            };
-
-                            let mut button = egui::Button::new(label)
-                                .fill(fill)
-                                .sense(Sense::click());
-                            if selected {
-                                button = button.stroke(Stroke::new(2.0_f32, NEON_CYAN));
-                            } else if playing {
-                                button = button.stroke(Stroke::new(1.5_f32, NEON_MAGENTA));
-                            }
-
-                            let response = ui.add_sized(Vec2::new(110.0, 48.0), button);
-
-                            // Soft outer glow for selection / playing.
-                            if selected || playing {
-                                let glow = if selected {
-                                    Color32::from_rgba_unmultiplied(0x00, 0xf0, 0xff, 90)
-                                } else {
-                                    Color32::from_rgba_unmultiplied(0xff, 0x2b, 0xd6, 70)
-                                };
-                                ui.painter().rect_stroke(
-                                    response.rect.expand(2.0),
-                                    6.0,
-                                    Stroke::new(2.5_f32, glow),
-                                );
-                            }
-
-                            if response.clicked() && !empty {
-                                action = Some(SessionAction::Launch(SessionLaunch::Clip {
-                                    track: track_idx,
-                                    scene: scene_idx,
-                                }));
-                            }
-                            if response.secondary_clicked() {
-                                action = Some(SessionAction::Select {
-                                    track: track_idx,
-                                    scene: scene_idx,
-                                });
-                            }
-                            if empty && response.double_clicked() {
-                                action = Some(SessionAction::CreateAndSelect {
-                                    track: track_idx,
-                                    scene: scene_idx,
-                                });
-                            }
-                            if !empty {
-                                response.on_hover_text("Launch · right-click to select / edit");
-                            } else {
-                                response.on_hover_text("Double-click to create MIDI clip");
-                            }
-                        }
-
-                        ui.label(RichText::new(&scene_name).small());
-                        ui.end_row();
+                        resp.on_hover_text(if empty {
+                            "Double-click to create a clip".to_string()
+                        } else {
+                            format!("{}\nClick to play, right-click to edit", clip.name)
+                        });
                     }
                 });
+            }
         });
+    action
+}
 
-    ui.add_space(8.0);
-    ui.collapsing("Arrangement capture", |ui| {
-        ui.label(
-            RichText::new(
-                "Enable Arr on the transport to append Session launches to the timeline. Switch to Arrangement view for the ruler.",
-            )
-            .small()
-            .weak(),
+fn scene_button(ui: &mut Ui, name: &str, size: Vec2, playing: bool, selected: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let bg = if playing || resp.hovered() {
+        Color32::from_rgb(0x3a, 0x28, 0x50)
+    } else {
+        Color32::from_rgb(0x2a, 0x1c, 0x38)
+    };
+    let accent = if playing {
+        NEON_MAGENTA
+    } else if selected {
+        NEON_CYAN
+    } else {
+        BRAND_PURPLE_EGUI
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 4.0, bg);
+    if playing || selected {
+        painter.rect_stroke(rect, 4.0, Stroke::new(1.0_f32, accent));
+    }
+    let icon = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 14.0, rect.center().y),
+        Vec2::splat(14.0),
+    );
+    paint_icon(painter, icon, IconKind::Play, accent);
+    painter
+        .with_clip_rect(rect.shrink(3.0).intersect(ui.clip_rect()))
+        .text(
+            egui::pos2(rect.left() + 27.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            name,
+            egui::FontId::proportional(12.0),
+            Color32::from_rgb(0xe8, 0xe0, 0xf0),
         );
-        ui.checkbox(&mut project.record_to_arrangement, "Record launches to Arrangement");
-        ui.label(
-            RichText::new(format!(
-                "{} timeline regions · {} markers",
-                project.arrangement.regions.len(),
-                project.arrangement_markers.len()
-            ))
-            .small(),
-        );
-        for m in &project.arrangement_markers {
-            ui.label(RichText::new(format!("- {m}")).small());
-        }
-    });
+    resp.on_hover_text(format!("Play every clip in {name}"))
+}
 
-    track_action.or(action)
+fn clip_cell(ui: &mut Ui, clip: &Clip, size: Vec2, selected: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let painter = ui.painter();
+    let empty = clip.kind == ClipKind::Empty;
+    let fill = if empty {
+        Color32::from_rgb(0x1a, 0x14, 0x22)
+    } else {
+        let strength = match (clip.is_playing, resp.hovered()) {
+            (true, _) => 1.0,
+            (_, true) => 0.85,
+            _ => 0.68,
+        };
+        dimmed(rgb(clip.color), strength)
+    };
+    painter.rect_filled(rect, 4.0, fill);
+    if !empty {
+        painter.with_clip_rect(rect.shrink(3.0).intersect(ui.clip_rect())).text(
+            egui::pos2(rect.left() + 7.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            &clip.name,
+            egui::FontId::proportional(12.0),
+            Color32::from_rgb(0x12, 0x08, 0x1a),
+        );
+    }
+    if selected {
+        painter.rect_stroke(rect, 4.0, Stroke::new(2.0_f32, NEON_CYAN));
+    } else if clip.is_playing {
+        painter.rect_stroke(rect, 4.0, Stroke::new(2.0_f32, Color32::WHITE));
+    }
+    resp
 }

@@ -2217,8 +2217,8 @@ impl Dynamic {
 pub fn dynamics_label(start: Dynamic, end: Dynamic) -> String {
     match start.cmp(&end) {
         std::cmp::Ordering::Equal => start.label().to_string(),
-        std::cmp::Ordering::Less => format!("{} cresc. → {}", start.label(), end.label()),
-        std::cmp::Ordering::Greater => format!("{} dim. → {}", start.label(), end.label()),
+        std::cmp::Ordering::Less => format!("{} cresc. to {}", start.label(), end.label()),
+        std::cmp::Ordering::Greater => format!("{} dim. to {}", start.label(), end.label()),
     }
 }
 

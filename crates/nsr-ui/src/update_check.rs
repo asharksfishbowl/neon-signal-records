@@ -5,8 +5,10 @@
 //! Finder never hits “item is in use.”
 
 use std::cmp::Ordering;
+#[cfg(target_os = "macos")]
 use std::io::Write;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -20,6 +22,7 @@ const REPO: &str = "asharksfishbowl/neon-signal-records";
 const API_LATEST: &str =
     "https://api.github.com/repos/asharksfishbowl/neon-signal-records/releases/latest";
 const USER_AGENT: &str = concat!("neon-signal-records/", env!("CARGO_PKG_VERSION"));
+#[cfg(target_os = "macos")]
 const APP_NAME: &str = "Neon Signal Records";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +97,7 @@ pub enum UpdateDownloadResult {
     #[allow(dead_code)]
     Saved { path: PathBuf, bytes: u64 },
     /// macOS: staged + helper launched; app should quit so replace can finish.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     InstalledAndRelaunching { dest: PathBuf },
     Failed(String),
 }
@@ -210,6 +214,7 @@ fn download_asset(info: &UpdateInfo) -> Result<PathBuf, String> {
 }
 
 /// Running `.app` bundle, if we were launched from one.
+#[cfg(target_os = "macos")]
 pub fn current_app_bundle() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let macos = exe.parent()?;
@@ -222,6 +227,7 @@ pub fn current_app_bundle() -> Option<PathBuf> {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn install_destination() -> PathBuf {
     current_app_bundle().unwrap_or_else(|| {
         PathBuf::from(format!("/Applications/{APP_NAME}.app"))

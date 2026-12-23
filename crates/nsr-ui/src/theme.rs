@@ -30,3 +30,15 @@ pub fn neon_visuals() -> Visuals {
 pub fn rgb(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
 }
+
+/// Opaque mix of `color` over the dark panel background; `amount` 1 is the
+/// plain color.
+pub fn dimmed(color: Color32, amount: f32) -> Color32 {
+    const BACKDROP: [f32; 3] = [18.0, 13.0, 26.0];
+    let mix = |c: u8, b: f32| (b + (c as f32 - b) * amount.clamp(0.0, 1.0)).round() as u8;
+    Color32::from_rgb(
+        mix(color.r(), BACKDROP[0]),
+        mix(color.g(), BACKDROP[1]),
+        mix(color.b(), BACKDROP[2]),
+    )
+}

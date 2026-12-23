@@ -21,7 +21,7 @@ pub enum FileAction {
 /// Draw a macOS-style File menu. Returns the chosen action.
 pub fn draw_file_menu(ui: &mut Ui, project_path: Option<&Path>, dirty: bool) -> FileAction {
     let mut action = FileAction::None;
-    ui.menu_button(RichText::new("File").strong().color(NEON_CYAN), |ui| {
+    ui.menu_button(RichText::new(if dirty { "File *" } else { "File" }).strong().color(NEON_CYAN), |ui| {
         ui.set_min_width(200.0);
         if ui
             .add(egui::Button::new("New Project").shortcut_text(shortcut_label("N")))
@@ -59,7 +59,7 @@ pub fn draw_file_menu(ui: &mut Ui, project_path: Option<&Path>, dirty: bool) -> 
         }
         ui.separator();
         if ui
-            .add(egui::Button::new("Export JSON…").shortcut_text(shortcut_label("E")))
+            .add(egui::Button::new("Export JSON…").shortcut_text(shortcut_label_shift("E")))
             .on_hover_text("Shareable project JSON bundle")
             .clicked()
         {
@@ -221,18 +221,4 @@ pub fn confirm_discard_unsaved() -> bool {
         .set_level(rfd::MessageLevel::Warning)
         .show()
         == rfd::MessageDialogResult::Ok
-}
-
-/// Compact Save button for the transport bar (same action as File → Save).
-pub fn draw_save_button(ui: &mut Ui, dirty: bool) -> FileAction {
-    let label = if dirty { "Save •" } else { "Save" };
-    if ui
-        .add(egui::Button::new(RichText::new(label).color(NEON_CYAN)))
-        .on_hover_text(format!("Save project ({})", shortcut_label("S")))
-        .clicked()
-    {
-        FileAction::Save
-    } else {
-        FileAction::None
-    }
 }

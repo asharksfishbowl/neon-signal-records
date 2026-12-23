@@ -35,9 +35,9 @@ pub enum GeneratePreset {
 impl GeneratePreset {
     fn label(self) -> &'static str {
         match self {
-            Self::AmFCG => "Am → F → C → G",
-            Self::DmBbFC => "Dm → Bb → F → C",
-            Self::EmCGD => "Em → C → G → D",
+            Self::AmFCG => "Am - F - C - G",
+            Self::DmBbFC => "Dm - Bb - F - C",
+            Self::EmCGD => "Em - C - G - D",
             Self::NeonDrive => "Neon Drive (Fm–Db–Ab–Eb)",
             Self::PopIVviIV => "Pop I–V–vi–IV",
             Self::JazzTurnaround => "Jazz ii–V–I–VI",
@@ -635,7 +635,7 @@ pub fn draw_generate_view(
         ui.label(RichText::new("Preview").small().weak());
         for (name, _) in &preview {
             ui.label(RichText::new(name).small().color(NEON_MAGENTA));
-            ui.label(RichText::new("→").small().weak());
+            ui.label(RichText::new("to").small().weak());
         }
     });
 

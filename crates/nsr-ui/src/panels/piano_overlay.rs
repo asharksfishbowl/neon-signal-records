@@ -200,7 +200,7 @@ pub fn draw_piano_overlay(
             );
         ui.label(
             RichText::new(format!(
-                "you play: {track_name} · computer A–K → C{focus_oct} · Z/X octave"
+                "you play: {track_name} · computer A–K: C{focus_oct} · Z/X octave"
             ))
             .small()
             .weak(),
@@ -214,14 +214,14 @@ pub fn draw_piano_overlay(
                 result.octave_delta = 1;
             }
             if ui
-                .small_button(RichText::new("Oct −").strong())
+                .small_button(RichText::new("Oct -").strong())
                 .on_hover_text("Shift computer keyboard down one octave (Z)")
                 .clicked()
             {
                 result.octave_delta = -1;
             }
             ui.label(
-                RichText::new(format!("▶ C{focus_oct}"))
+                RichText::new(format!("C{focus_oct}"))
                     .strong()
                     .color(NEON_CYAN),
             )

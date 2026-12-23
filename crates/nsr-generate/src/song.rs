@@ -1743,14 +1743,14 @@ pub fn apply_generate_song(
         for &(t, _) in &roles {
             let plays = project.tracks[t].clips.get(si).map(|c| !c.is_empty()).unwrap_or(false);
             if plays {
-                project.arrangement.add_region(ArrangementRegion {
-                    track: t,
-                    scene: si,
-                    start_beats: cursor,
-                    length_beats: len,
-                    name: statement_label(sec, statement),
-                    color: section_color(sec),
-                });
+                project.arrangement.add_region(ArrangementRegion::new(
+                    t,
+                    si,
+                    cursor,
+                    len,
+                    statement_label(sec, statement),
+                    section_color(sec),
+                ));
             }
         }
         cursor += len;
@@ -1773,7 +1773,7 @@ pub fn apply_generate_song(
         if minor { "minor" } else { "major" },
         bpm,
         total_bars,
-        form_text.join(" → ")
+        form_text.join(" - ")
     );
     if !terms.is_empty() {
         msg.push_str(" · Learn: ");

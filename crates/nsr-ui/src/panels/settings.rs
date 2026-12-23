@@ -92,11 +92,7 @@ pub struct SettingsView<'a> {
     pub map_pads_to_session: &'a mut bool,
     pub push_label: String,
     pub push_connected: bool,
-    pub show_midi_editor: &'a mut bool,
-    pub show_virtual_push: &'a mut bool,
-    pub show_piano_guide: &'a mut bool,
-    pub show_devices: &'a mut bool,
-    pub show_levels: &'a mut bool,
+    pub ui_scale: &'a mut f32,
     /// Last GitHub update-check result (for About).
     pub update_status: &'a str,
     pub update_available: bool,
@@ -127,11 +123,7 @@ pub fn draw_settings(
         map_pads_to_session,
         push_label,
         push_connected,
-        show_midi_editor,
-        show_virtual_push,
-        show_piano_guide,
-        show_devices,
-        show_levels,
+        ui_scale,
         update_status,
         update_available,
         update_downloading,
@@ -205,14 +197,7 @@ pub fn draw_settings(
                             draw_push_tab(ui, &push_label, push_connected, &mut action);
                         }
                         SettingsTab::Interface => {
-                            draw_interface_tab(
-                                ui,
-                                show_midi_editor,
-                                show_virtual_push,
-                                show_piano_guide,
-                                show_devices,
-                                show_levels,
-                            );
+                            draw_interface_tab(ui, ui_scale);
                         }
                         SettingsTab::About => {
                             let about = draw_about_tab(
@@ -428,37 +413,27 @@ fn draw_push_tab(
     );
 }
 
-fn draw_interface_tab(
-    ui: &mut Ui,
-    show_midi_editor: &mut bool,
-    show_virtual_push: &mut bool,
-    show_piano_guide: &mut bool,
-    show_devices: &mut bool,
-    show_levels: &mut bool,
-) {
+fn draw_interface_tab(ui: &mut Ui, ui_scale: &mut f32) {
     ui.label(
         RichText::new("Interface")
             .strong()
             .color(BRAND_PURPLE_EGUI),
     );
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.label("Size of text and controls");
+        egui::ComboBox::from_id_salt("ui_scale")
+            .selected_text(format!("{:.0}%", *ui_scale * 100.0))
+            .show_ui(ui, |ui| {
+                for s in [0.8_f32, 0.9, 1.0, 1.1, 1.25, 1.5] {
+                    ui.selectable_value(ui_scale, s, format!("{:.0}%", s * 100.0));
+                }
+            });
+    });
     ui.label(
-        RichText::new("Show, hide, or collapse panels — same toggles as the status bar.")
+        RichText::new("Panels open from the tabs along the bottom of the window.")
             .small()
             .weak(),
-    );
-    ui.add_space(8.0);
-
-    ui.checkbox(show_devices, "Device Rack (right)");
-    ui.checkbox(show_levels, "Levels");
-    ui.checkbox(show_piano_guide, "Play guide (88-key board + notes)");
-    ui.checkbox(show_virtual_push, "Virtual Push (beside keys)");
-    ui.checkbox(show_midi_editor, "MIDI clip editor");
-    ui.label(
-        RichText::new(
-            "Assign instruments from Device Rack. Add/remove tracks in Session or Arrangement.",
-        )
-        .small()
-        .weak(),
     );
 }
 

@@ -47,24 +47,11 @@ pub fn pad_glow_on(glow: &mut [f32], coord: PadCoord) {
 pub fn draw_virtual_push(ui: &mut Ui, glow: &[f32]) -> Option<PadCoord> {
     let mut pressed = None;
 
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new("Virtual Push")
-                .strong()
-                .color(BRAND_PURPLE_EGUI),
-        );
-        ui.label(
-            RichText::new("row → scene · col → track · lights with clip play")
-                .small()
-                .weak(),
-        );
-    });
-    ui.add_space(4.0);
-
     let cols = PUSH_GRID_SIZE as f32;
     let avail = ui.available_width().max(160.0);
     let gap = 3.0_f32;
-    let pad = ((avail - gap * (cols + 1.0)) / cols).clamp(16.0, 36.0);
+    let side = avail.min((ui.available_height() - 24.0).max(150.0));
+    let pad = ((side - gap * (cols + 1.0)) / cols).clamp(14.0, 44.0);
     let grid_w = cols * pad + gap * (cols + 1.0);
     let grid_h = cols * pad + gap * (cols + 1.0);
     let (full, _resp) = ui.allocate_exact_size(Vec2::new(avail, grid_h + 4.0), Sense::hover());
@@ -143,9 +130,9 @@ pub fn draw_virtual_push(ui: &mut Ui, glow: &[f32]) -> Option<PadCoord> {
     }
 
     ui.label(
-        RichText::new("▲ bottom row = scene 1")
+        RichText::new("Columns are tracks. The bottom row is the first scene.")
             .small()
-            .color(NEON_CYAN),
+            .weak(),
     );
 
     pressed

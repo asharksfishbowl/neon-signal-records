@@ -1,18 +1,15 @@
 //! Inline “what to play” guide — lives under Session / Arrangement, not a separate tab.
 
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 use nsr_core::Project;
 
 use super::piano_overlay::clip_step_at;
-use crate::theme::{BRAND_PURPLE_EGUI, NEON_CYAN, NEON_MAGENTA, NEON_SUNSET};
+use crate::theme::{BRAND_PURPLE_EGUI, NEON_CYAN, NEON_SUNSET};
 
 fn note_label(note: u8) -> String {
     const NAMES: [&str; 12] = [
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
     ];
-    if note == 0 {
-        return "·".into();
-    }
     let name = NAMES[(note % 12) as usize];
     let octave = (note as i32 / 12) - 1;
     format!("{name}{octave}")
@@ -68,100 +65,61 @@ pub fn guide_clip<'a>(
     ))
 }
 
-/// Draw the note-to-play strip above the neon piano.
+/// Notes shown at once; longer clips scroll along with the playhead.
+const WINDOW: usize = 16;
+
+/// Draw the note-to-play strip above the neon piano. `play_beat` is the position
+/// inside the clip while it sounds.
 pub fn draw_note_guide(
     ui: &mut Ui,
     project: &Project,
     selected_track: usize,
     selected_clip: Option<(usize, usize)>,
-    beat: f64,
+    play_beat: Option<f32>,
 ) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("PLAY").strong().color(NEON_MAGENTA));
-        ui.label(
-            RichText::new("clip sequence · keyboard lights only while notes play")
-                .small()
-                .weak(),
-        );
-    });
-
     let Some((t, s, notes, len, track_name, scene_name)) =
         guide_clip(project, selected_track, selected_clip)
     else {
         ui.label(
-            RichText::new("Select or launch a clip to see which notes to play.")
+            RichText::new("Select or play a clip to see which notes to play.")
                 .small()
                 .weak(),
         );
         return;
     };
+    let playhead = play_beat.and_then(|b| clip_step_at(b as f64, len, notes.len()));
+    let clip = &project.tracks[t].clips[s];
+    // Only steps with notes, from the one sounding now.
+    let starts: Vec<usize> = (0..notes.len())
+        .filter(|&i| !clip.hits_at(i).is_empty())
+        .collect();
+    let now = playhead.and_then(|p| starts.iter().rposition(|&i| i <= p));
 
-    let playing = project
-        .tracks
-        .get(t)
-        .and_then(|tr| tr.clips.get(s))
-        .map(|c| c.is_playing)
-        .unwrap_or(false);
-    let playhead = if playing {
-        clip_step_at(beat, len, notes.len())
-    } else {
-        None
-    };
-
-    ui.horizontal_wrapped(|ui| {
+    ui.horizontal(|ui| {
         ui.label(
             RichText::new(format!("{track_name} · {scene_name}"))
                 .small()
                 .color(NEON_CYAN),
         );
         ui.separator();
-        for (i, &n) in notes.iter().enumerate() {
-            let is_now = playhead == Some(i);
-            let label = note_label(n);
-            let text = if is_now {
-                RichText::new(format!("[{label}]"))
-                    .strong()
-                    .color(NEON_SUNSET)
-            } else if n == 0 {
-                RichText::new(label).weak()
+        let from = now.unwrap_or(0);
+        for k in 0..WINDOW.min(starts.len()) {
+            let i = (from + k) % starts.len();
+            let label = clip
+                .hits_at(starts[i])
+                .into_iter()
+                .map(note_label)
+                .collect::<Vec<_>>()
+                .join("+");
+            let text = if now == Some(i) {
+                RichText::new(label).strong().color(NEON_SUNSET)
             } else {
                 RichText::new(label).color(BRAND_PURPLE_EGUI)
             };
-            ui.label(text);
-            if i + 1 < notes.len() {
-                ui.label(RichText::new("–").weak());
+            if ui.available_width() < 60.0 {
+                break;
             }
+            ui.label(text);
         }
     });
-
-    let mut unique: Vec<u8> = notes.iter().copied().filter(|&n| n != 0).collect();
-    if let Some(clip) = project.tracks.get(t).and_then(|tr| tr.clips.get(s)) {
-        for extra in &clip.poly {
-            for &n in extra {
-                if n != 0 {
-                    unique.push(n);
-                }
-            }
-        }
-    }
-    unique.sort_unstable();
-    unique.dedup();
-    if !unique.is_empty() {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Hits:").small().weak());
-            for n in unique {
-                ui.colored_label(
-                    Color32::from_rgb(0x7a, 0xe0, 0xff),
-                    RichText::new(note_label(n)).small().strong(),
-                );
-            }
-            if playhead.is_none() {
-                ui.label(
-                    RichText::new("· launch clip to follow step-by-step")
-                        .small()
-                        .weak(),
-                );
-            }
-        });
-    }
 }

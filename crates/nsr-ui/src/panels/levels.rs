@@ -17,13 +17,6 @@ pub fn draw_levels(
 ) -> Option<usize> {
     let mut select = None;
 
-    ui.label(
-        RichText::new("Faders drive the mixer · gauges show live peaks")
-            .small()
-            .weak(),
-    );
-    ui.add_space(4.0);
-
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
 
@@ -34,7 +27,7 @@ pub fn draw_levels(
             ui.vertical(|ui| {
                 ui.set_min_width(96.0);
                 let header = if selected {
-                    RichText::new(&name).strong().color(BRAND_PURPLE_EGUI)
+                    RichText::new(&name).strong().color(egui::Color32::WHITE)
                 } else {
                     RichText::new(&name).small()
                 };
@@ -103,7 +96,7 @@ pub fn draw_levels(
                     for (si, name) in ret_names.iter().enumerate() {
                         if let Some(send) = track.sends.get_mut(si) {
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new(format!("→{name}")).small().weak());
+                                ui.label(RichText::new(format!("to {name}")).small().weak());
                                 ui.add(
                                     egui::DragValue::new(send)
                                         .speed(0.01)

@@ -1,9 +1,10 @@
 //! Neon Signal Records — egui desktop UI.
 //!
-//! Session View, Arrangement stub, Device rack, Browser, Teach mode.
+//! Session and Arrangement views, clip editor, mixer, device rack, keyboard.
 
 mod app;
 mod crash_report;
+mod history;
 mod panels;
 mod theme;
 mod update_check;

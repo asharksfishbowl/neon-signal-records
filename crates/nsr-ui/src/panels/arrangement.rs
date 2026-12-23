@@ -1,790 +1,969 @@
-//! Arrangement view — linear timeline + Ableton-style MIDI clip piano roll.
+//! Arrangement view — a zoomable timeline where clips are dragged, trimmed,
+//! stretched, split and duplicated in place.
 
-use egui::{Color32, Pos2, Rect, RichText, Sense, Ui, Vec2};
-use nsr_core::{ClipKind, FollowAction, Project};
+use egui::{Color32, CursorIcon, Mesh, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
+use nsr_core::{Arrangement, ArrangementRegion, Clip, ClipKind, Project, MIN_REGION_BEATS};
 
-use crate::theme::{BRAND_PURPLE_EGUI, NEON_CYAN, NEON_MAGENTA, NEON_PINK, NEON_SUNSET};
+use super::grid::{navigate, snap_to, zoom_at, Snap, TimeAxis};
+use crate::history::History;
+use crate::theme::{dimmed, rgb, BRAND_PURPLE_EGUI, NEON_CYAN, NEON_MAGENTA};
 
-const PITCH_LOW: u8 = 36; // C2
-const PITCH_HIGH: u8 = 84; // C6
-const CELL_H: f32 = 20.0;
-const LABEL_W: f32 = 52.0;
-const MIN_CELL_W: f32 = 28.0;
+const RULER_H: f32 = 20.0;
+const TITLE_H: f32 = 14.0;
+const EDGE_PX: f32 = 7.0;
+const ZOOM_RANGE: (f32, f32) = (0.4, 400.0);
+const INK: Color32 = Color32::from_rgb(0x12, 0x08, 0x1a);
 
-fn note_name(note: u8) -> String {
-    const NAMES: [&str; 12] = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    let name = NAMES[(note % 12) as usize];
-    let octave = (note as i32 / 12) - 1;
-    format!("{name}{octave}")
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DragKind {
+    Move,
+    TrimStart,
+    TrimEnd,
+    StretchStart,
+    StretchEnd,
 }
 
-fn is_black(note: u8) -> bool {
-    matches!(note % 12, 1 | 3 | 6 | 8 | 10)
+#[derive(Debug, Clone)]
+struct Drag {
+    kind: DragKind,
+    /// Arrangement as it was when the drag began; every frame starts from it,
+    /// so clips that were only passed over come back.
+    base: Arrangement,
+    index: usize,
+    /// Pointer beat minus the edge being dragged.
+    grab: f32,
 }
 
-/// Result of drawing Arrangement for one frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// View state of the timeline; kept by the app between frames.
+#[derive(Debug, Clone)]
+pub struct TimelineState {
+    px_per_beat: f32,
+    scroll_beat: f32,
+    scroll_y: f32,
+    snap: Snap,
+    pub selected: Option<usize>,
+    drag: Option<Drag>,
+    fit_pending: bool,
+    follow: bool,
+}
+
+impl Default for TimelineState {
+    fn default() -> Self {
+        Self {
+            px_per_beat: 12.0,
+            scroll_beat: 0.0,
+            scroll_y: 0.0,
+            snap: Snap::Auto,
+            selected: None,
+            drag: None,
+            fit_pending: true,
+            follow: true,
+        }
+    }
+}
+
+impl TimelineState {
+    /// Show the whole song the next time the timeline is drawn.
+    pub fn fit(&mut self) {
+        self.fit_pending = true;
+    }
+
+    /// Distance the arrow keys move a clip.
+    pub fn grid(&self, beats_per_bar: f32) -> f32 {
+        let grid = self.snap.beats(self.px_per_beat, beats_per_bar);
+        if grid > 0.0 { grid } else { 0.25 }
+    }
+
+    /// Scroll along with the playhead again (after the user scrolled away).
+    pub fn resume_follow(&mut self) {
+        self.follow = true;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ArrangementAction {
-    #[default]
-    None,
-    /// Notes / structure changed — caller may hot-reload audio.
-    Dirty,
     AddTrack,
     RemoveTrack,
     AddReturn,
+    SelectTrack(usize),
+    SelectClip { track: usize, scene: usize },
+    /// Select and show in the clip editor.
+    OpenClip { track: usize, scene: usize },
+    /// Move the playhead / start marker.
+    Seek(f64),
+    Generate,
 }
 
-/// Draw arrangement: scene strip + piano-roll editor for the selected clip.
+/// Edits that act on the selected region, from a button, menu or shortcut.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RegionEdit {
+    Delete,
+    Duplicate,
+    SplitAt(f32),
+    Nudge(f32),
+    MakeUnique,
+    /// Multiply the length and the content by this factor.
+    Stretch(f32),
+    ResetStretch,
+}
+
+/// Apply an edit to the selected region. Returns false if nothing changed.
+pub fn edit_region(
+    project: &mut Project,
+    history: &mut History,
+    state: &mut TimelineState,
+    edit: RegionEdit,
+) -> bool {
+    let Some(i) = state.selected.filter(|&i| i < project.arrangement.regions.len()) else {
+        return false;
+    };
+    let region = project.arrangement.regions[i].clone();
+    if let RegionEdit::SplitAt(beat) = edit {
+        if beat < region.start_beats + MIN_REGION_BEATS || beat > region.end_beats() - MIN_REGION_BEATS {
+            return false;
+        }
+    }
+    history.checkpoint(project);
+    let bpb = project.beats_per_bar;
+    let arr = &mut project.arrangement;
+    match edit {
+        RegionEdit::Delete => {
+            arr.remove_region(i);
+            state.selected = None;
+        }
+        RegionEdit::Duplicate => state.selected = arr.duplicate_region(i),
+        RegionEdit::SplitAt(beat) => state.selected = arr.split_region(i, beat).or(Some(i)),
+        RegionEdit::Nudge(by) => {
+            arr.move_region(i, region.start_beats + by);
+            state.selected = Some(arr.clear_under(i));
+        }
+        RegionEdit::Stretch(factor) => {
+            arr.stretch_region(i, region.length_beats * factor, false);
+            state.selected = Some(arr.clear_under(i));
+        }
+        RegionEdit::ResetStretch => {
+            arr.stretch_region(i, region.length_beats / region.stretch_factor(), false);
+            state.selected = Some(arr.clear_under(i));
+        }
+        RegionEdit::MakeUnique => {
+            project.make_region_unique(i);
+        }
+    }
+    project.arrangement.fit_length(bpb);
+    true
+}
+
+/// Where "Split" cuts: the playhead when it is inside the region, else the bar
+/// line nearest the middle.
+pub fn split_beat(region: &ArrangementRegion, playhead: f32, beats_per_bar: f32) -> f32 {
+    let inside = |b: f32| {
+        b > region.start_beats + MIN_REGION_BEATS && b < region.end_beats() - MIN_REGION_BEATS
+    };
+    let middle = region.start_beats + region.length_beats * 0.5;
+    [playhead, snap_to(middle, beats_per_bar), snap_to(middle, 0.25)]
+        .into_iter()
+        .find(|&b| inside(b))
+        .unwrap_or(middle)
+}
+
+/// Draw the arrangement. `playhead` is in song beats; `playing` lets the view
+/// follow it.
 pub fn draw_arrangement_view(
     ui: &mut Ui,
     project: &mut Project,
-    selected_track: &mut usize,
-    selected_clip: &mut Option<(usize, usize)>,
-    playhead_step: Option<usize>,
-    selected_region: &mut Option<usize>,
-) -> ArrangementAction {
-    let mut dirty = false;
-    let mut action = ArrangementAction::None;
-
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new("Arrangement")
-                .heading()
-                .color(BRAND_PURPLE_EGUI),
-        );
-        ui.label(
-            RichText::new(
-                "Enable Arr Play on transport to follow the timeline. Drag-edit regions below.",
-            )
-            .weak(),
-        );
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .small_button(RichText::new("− Track").color(NEON_MAGENTA))
-                .on_hover_text("Remove selected track")
-                .clicked()
-            {
-                action = ArrangementAction::RemoveTrack;
-            }
-            if ui
-                .small_button("+ Return")
-                .on_hover_text("Add a Return track for sends")
-                .clicked()
-            {
-                action = ArrangementAction::AddReturn;
-            }
-            if ui
-                .button(RichText::new("+ Track").strong().color(NEON_CYAN))
-                .on_hover_text("Add a MIDI track")
-                .clicked()
-            {
-                action = ArrangementAction::AddTrack;
-            }
-        });
-    });
-    ui.add_space(6.0);
-
-    dirty |= draw_timeline(ui, project, selected_region);
-    ui.add_space(10.0);
-    ui.separator();
-    ui.add_space(6.0);
-
-    if project.tracks.is_empty() || project.scenes.is_empty() {
-        ui.label(RichText::new("No tracks/scenes yet.").weak());
-        return action;
+    history: &mut History,
+    state: &mut TimelineState,
+    selected_track: usize,
+    playhead: f32,
+    playing: bool,
+) -> Vec<ArrangementAction> {
+    let mut actions = Vec::new();
+    if state
+        .selected
+        .is_some_and(|i| i >= project.arrangement.regions.len())
+    {
+        state.selected = None;
+        state.drag = None;
     }
 
-    // Keep selection inside the live project (Generate / − Track can shrink lists).
-    *selected_track = (*selected_track).min(project.tracks.len() - 1);
-    if let Some((t, s)) = *selected_clip {
-        let t = t.min(project.tracks.len() - 1);
-        let s = s.min(project.scenes.len() - 1);
-        *selected_clip = Some((t, s));
-        *selected_track = t;
+    draw_toolbar(ui, project, history, state, playhead, &mut actions);
+    ui.add_space(4.0);
+
+    let full = ui.available_rect_before_wrap();
+    if full.height() < RULER_H + 20.0 || full.width() < 120.0 {
+        return actions;
     }
+    ui.allocate_rect(full, Sense::hover());
 
-    // Scene strip — pick scene for the selected track
-    ui.label(RichText::new("Scenes").strong().color(NEON_CYAN));
-    ui.horizontal_wrapped(|ui| {
-        for (i, scene) in project.scenes.iter().enumerate() {
-            let selected = selected_clip.map(|(_, s)| s == i).unwrap_or(false);
-            let label = RichText::new(format!("{} · {}", i + 1, scene.name));
-            if ui.selectable_label(selected, label).clicked() {
-                *selected_clip = Some((*selected_track, i));
-            }
+    let head_w = if full.width() < 620.0 { 84.0 } else { 132.0 };
+    let tracks = project.tracks.len();
+    let view_h = full.height() - RULER_H;
+    let lane_h = (view_h / tracks.max(1) as f32).clamp(34.0, 64.0).floor();
+    let max_y = (lane_h * tracks as f32 - view_h).max(0.0);
+    let ruler = Rect::from_min_max(
+        Pos2::new(full.left() + head_w, full.top()),
+        Pos2::new(full.right(), full.top() + RULER_H),
+    );
+    let lanes = Rect::from_min_max(Pos2::new(ruler.left(), ruler.bottom()), full.max);
+
+    let song = project.arrangement.length_beats.max(project.beats_per_bar);
+    if std::mem::take(&mut state.fit_pending) {
+        state.px_per_beat = (lanes.width() / song).clamp(ZOOM_RANGE.0, 60.0);
+        state.scroll_beat = 0.0;
+        state.scroll_y = 0.0;
+    }
+    let mut axis = TimeAxis {
+        left: lanes.left(),
+        scroll_beat: state.scroll_beat,
+        px_per_beat: state.px_per_beat,
+        beats_per_bar: project.beats_per_bar,
+    };
+
+    // ── View movement ──
+    if navigate(ui, full, &mut axis, ZOOM_RANGE, &mut state.scroll_y, max_y) {
+        state.follow = false;
+    }
+    let ruler_resp = ui
+        .interact(ruler, ui.id().with("arr_ruler"), Sense::click_and_drag())
+        .on_hover_cursor(CursorIcon::ResizeVertical)
+        .on_hover_text("Click to move the playhead. Drag up or down to zoom, sideways to scroll.");
+    if ruler_resp.dragged() {
+        let d = ruler_resp.drag_delta();
+        let at = ruler_resp.interact_pointer_pos().map_or(ruler.center().x, |p| p.x);
+        zoom_at(&mut axis, at, (d.y * 0.012).exp(), ZOOM_RANGE);
+        axis.scroll_beat = (axis.scroll_beat - d.x / axis.px_per_beat).max(0.0);
+        state.follow = false;
+    }
+    let grid = state.snap.beats(axis.px_per_beat, axis.beats_per_bar);
+    if let Some(p) = ruler_resp.interact_pointer_pos().filter(|_| ruler_resp.clicked()) {
+        actions.push(ArrangementAction::Seek(snap_to(axis.beat(p.x), grid).max(0.0) as f64));
+    }
+    if playing && state.follow && state.drag.is_none() {
+        let x = axis.x(playhead);
+        if x > lanes.right() - 8.0 || x < lanes.left() {
+            axis.scroll_beat = (playhead - lanes.width() * 0.08 / axis.px_per_beat).max(0.0);
         }
-    });
+    }
+    // Leave half a screen after the end to drag clips into.
+    let last = (song - lanes.width() * 0.5 / axis.px_per_beat).max(0.0);
+    axis.scroll_beat = axis.scroll_beat.min(last);
+    state.scroll_beat = axis.scroll_beat;
+    state.px_per_beat = axis.px_per_beat;
 
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Track").strong());
-        for (i, track) in project.tracks.iter().enumerate() {
-            if ui
-                .selectable_label(*selected_track == i, &track.name)
-                .clicked()
-            {
-                *selected_track = i;
-                let scene = selected_clip
-                    .map(|(_, s)| s.min(project.scenes.len() - 1))
-                    .unwrap_or(0);
-                *selected_clip = Some((i, scene));
-            }
-        }
-    });
-
-    let (track, scene) = match *selected_clip {
-        Some((t, s)) if t < project.tracks.len() && s < project.scenes.len() => (t, s),
-        _ => {
-            let t = *selected_track;
-            *selected_clip = Some((t, 0));
-            (t, 0)
+    // ── Lanes ──
+    let scroll_y = state.scroll_y;
+    let lane_top = |t: usize| lanes.top() + t as f32 * lane_h - scroll_y;
+    let region_rect = |r: &ArrangementRegion| {
+        Rect::from_min_max(
+            Pos2::new(axis.x(r.start_beats), lane_top(r.track) + 1.0),
+            Pos2::new(
+                (axis.x(r.end_beats()) - 1.0).max(axis.x(r.start_beats) + 3.0),
+                lane_top(r.track) + lane_h - 1.0,
+            ),
+        )
+    };
+    let lane_resp = ui.interact(lanes, ui.id().with("arr_lanes"), Sense::click_and_drag());
+    let hit = |arr: &Arrangement, p: Pos2| {
+        arr.regions
+            .iter()
+            .rposition(|r| r.track < tracks && region_rect(r).contains(p))
+    };
+    // Shift or Alt on an edge stretches; without it the edge trims.
+    let modifiers = ui.input(|i| i.modifiers);
+    let stretch_key = modifiers.shift || modifiers.alt;
+    let edge_at = |r: &ArrangementRegion, p: Pos2| {
+        let rect = region_rect(r);
+        let edge = EDGE_PX.min(rect.width() * 0.25);
+        match (p.x < rect.left() + edge, p.x > rect.right() - edge, stretch_key) {
+            (true, _, false) => DragKind::TrimStart,
+            (true, _, true) => DragKind::StretchStart,
+            (_, true, false) => DragKind::TrimEnd,
+            (_, true, true) => DragKind::StretchEnd,
+            _ => DragKind::Move,
         }
     };
-    *selected_track = track;
-    *selected_clip = Some((track, scene));
 
-    // Scenes can outnumber a track's clip slots after Generate / load.
-    while project.tracks[track].clips.len() < project.scenes.len() {
-        let n = project.tracks[track].clips.len() + 1;
-        project.tracks[track]
-            .clips
-            .push(nsr_core::Clip::empty(format!("Slot {n}")));
-        dirty = true;
-    }
-    let scene = scene.min(project.tracks[track].clips.len().saturating_sub(1));
-    *selected_clip = Some((track, scene));
-
-    let track_name = project.tracks[track].name.clone();
-    let scene_name = project.scenes[scene].name.clone();
-    ui.label(
-        RichText::new(format!("Clip · {track_name} · {scene_name}"))
-            .small()
-            .color(NEON_MAGENTA),
-    );
-
-    let is_empty = project.tracks[track].clips[scene].kind == ClipKind::Empty;
-    if is_empty {
-        ui.horizontal(|ui| {
-            if ui.button("Create MIDI clip").clicked() {
-                let _ = project.ensure_midi_clip(track, scene, format!("{track_name} Clip"));
-                dirty = true;
-            }
-            if ui
-                .button("Create Audio clip…")
-                .on_hover_text("Paste a 16-bit WAV path into the clip after creating")
-                .clicked()
-            {
-                let clip = &mut project.tracks[track].clips[scene];
-                clip.become_audio(format!("{track_name} Audio"), "");
-                dirty = true;
-            }
-        });
-        ui.label(RichText::new("Empty slot — create a MIDI or Audio clip.").weak());
-        return if action != ArrangementAction::None {
-            action
-        } else if dirty {
-            ArrangementAction::Dirty
-        } else {
-            ArrangementAction::None
-        };
+    let hover = lane_resp.hover_pos();
+    let hovered = hover.and_then(|p| hit(&project.arrangement, p));
+    if let Some(drag) = &state.drag {
+        ui.ctx().set_cursor_icon(cursor_for(drag.kind, true));
+    } else if let (Some(i), Some(p)) = (hovered, hover) {
+        ui.ctx()
+            .set_cursor_icon(cursor_for(edge_at(&project.arrangement.regions[i], p), false));
     }
 
-    if project.tracks[track].clips[scene].kind == ClipKind::Audio {
-        let clip = &mut project.tracks[track].clips[scene];
-        ui.horizontal(|ui| {
-            ui.label("WAV path");
-            let mut path = clip.audio_path.clone().unwrap_or_default();
-            if ui.text_edit_singleline(&mut path).changed() {
-                clip.audio_path = Some(path);
-                dirty = true;
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut clip.warp_enabled, "Warp");
-            ui.label("Warp BPM");
-            if ui
-                .add(
-                    egui::DragValue::new(&mut clip.warp_bpm)
-                        .speed(0.5)
-                        .range(40.0..=300.0),
-                )
-                .changed()
-            {
-                dirty = true;
-            }
-            ui.label("Beats");
-            if ui
-                .add(
-                    egui::DragValue::new(&mut clip.length_beats)
-                        .speed(0.25)
-                        .range(0.25..=64.0),
-                )
-                .changed()
-            {
-                dirty = true;
-            }
-        });
-        ui.label(
-            RichText::new("Audio clips play via Arrangement/Session launch with tempo warp.")
-                .small()
-                .weak(),
-        );
-        return if action != ArrangementAction::None {
-            action
-        } else if dirty {
-            ArrangementAction::Dirty
-        } else {
-            ArrangementAction::None
-        };
-    }
-
-    // Name / length / follow action
-    {
-        let clip = &mut project.tracks[track].clips[scene];
-        ui.horizontal(|ui| {
-            ui.label("Name");
-            if ui.text_edit_singleline(&mut clip.name).changed() {
-                dirty = true;
-            }
-            ui.label("Beats");
-            if ui
-                .add(
-                    egui::DragValue::new(&mut clip.length_beats)
-                        .speed(0.25)
-                        .range(0.25..=64.0),
-                )
-                .changed()
-            {
-                dirty = true;
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Follow").small());
-            let label = match clip.follow_action {
-                FollowAction::None => "None",
-                FollowAction::Next => "Next",
-                FollowAction::Prev => "Prev",
-                FollowAction::Stop => "Stop",
-                FollowAction::Random => "Random",
+    let press = ui.input(|i| i.pointer.press_origin());
+    if lane_resp.drag_started_by(egui::PointerButton::Primary) {
+        if let Some((i, p)) = press.and_then(|p| Some((hit(&project.arrangement, p)?, p))) {
+            let r = &project.arrangement.regions[i];
+            let kind = edge_at(r, p);
+            let edge = match kind {
+                DragKind::TrimEnd | DragKind::StretchEnd => r.end_beats(),
+                _ => r.start_beats,
             };
-            egui::ComboBox::from_id_salt(("follow", track, scene))
-                .selected_text(label)
-                .width(80.0)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut clip.follow_action, FollowAction::None, "None");
-                    ui.selectable_value(&mut clip.follow_action, FollowAction::Next, "Next");
-                    ui.selectable_value(&mut clip.follow_action, FollowAction::Prev, "Prev");
-                    ui.selectable_value(&mut clip.follow_action, FollowAction::Stop, "Stop");
-                    ui.selectable_value(&mut clip.follow_action, FollowAction::Random, "Random");
-                });
-            ui.label(RichText::new("after").small().weak());
-            if ui
-                .add(
-                    egui::DragValue::new(&mut clip.follow_time_beats)
-                        .speed(0.25)
-                        .range(0.0..=64.0)
-                        .suffix(" beats"),
-                )
-                .on_hover_text("0 = one full clip length")
-                .changed()
-            {
-                dirty = true;
-            }
-        });
-    }
-
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        if ui.button("+ Step").clicked() {
-            project.tracks[track].clips[scene].push_step(0);
-            dirty = true;
-        }
-        if ui.button("+ Note C3").clicked() {
-            project.tracks[track].clips[scene].push_step(60);
-            dirty = true;
-        }
-        if ui.button("− Last step").clicked() {
-            let clip = &mut project.tracks[track].clips[scene];
-            if !clip.notes.is_empty() {
-                let last = clip.notes.len() - 1;
-                clip.remove_step(last);
-                dirty = true;
-            }
-        }
-        if ui.button("Clear notes").clicked() {
-            project.tracks[track].clips[scene].clear_notes();
-            dirty = true;
-        }
-        if ui.button("Init 8-step").clicked() {
-            project.tracks[track].clips[scene]
-                .set_notes(vec![60, 0, 64, 0, 67, 0, 64, 0]);
-            dirty = true;
-        }
-    });
-
-    ui.add_space(6.0);
-    dirty |= draw_piano_roll(ui, project, track, scene, playhead_step);
-
-    ui.add_space(8.0);
-    if project.arrangement_markers.is_empty() {
-        ui.label(RichText::new("No arrangement markers.").small().weak());
-    } else {
-        ui.label(RichText::new("Markers").small().strong().color(BRAND_PURPLE_EGUI));
-        for (i, m) in project.arrangement_markers.iter().enumerate() {
-            ui.label(RichText::new(format!("- {i:02}  {m}")).small());
-        }
-    }
-
-    if action != ArrangementAction::None {
-        action
-    } else if dirty {
-        ArrangementAction::Dirty
-    } else {
-        ArrangementAction::None
-    }
-}
-
-fn draw_timeline(
-    ui: &mut Ui,
-    project: &mut Project,
-    selected_region: &mut Option<usize>,
-) -> bool {
-    let mut dirty = false;
-    ui.label(
-        RichText::new("Timeline")
-            .strong()
-            .color(NEON_CYAN),
-    );
-
-    ui.horizontal(|ui| {
-        if ui
-            .button("Capture playing → timeline")
-            .on_hover_text("Drop currently playing Session clips onto the Arrangement")
-            .clicked()
-        {
-            let beat = project.arrangement.playhead_beats.max(0.0) as f32;
-            for (t, track) in project.tracks.iter().enumerate() {
-                if let Some((s, clip)) = track
-                    .clips
-                    .iter()
-                    .enumerate()
-                    .find(|(_, c)| c.is_playing)
-                {
-                    project.arrangement.add_region(nsr_core::ArrangementRegion {
-                        track: t,
-                        scene: s,
-                        start_beats: beat,
-                        length_beats: clip.length_beats.max(0.25),
-                        name: clip.name.clone(),
-                        color: clip.color,
-                    });
-                    dirty = true;
-                }
-            }
-            if dirty {
-                project.arrangement_markers.push(format!(
-                    "Capture @ {:.1} beats",
-                    project.arrangement.playhead_beats
-                ));
-            }
-        }
-        if ui.button("Clear timeline").clicked() {
-            project.arrangement.clear();
-            *selected_region = None;
-            dirty = true;
-        }
-        ui.checkbox(&mut project.arrangement_play, "Arr Play");
-        ui.label(
-            RichText::new(format!(
-                "{} regions · {:.0} beats",
-                project.arrangement.regions.len(),
-                project.arrangement.length_beats
-            ))
-            .small()
-            .weak(),
-        );
-    });
-
-    if let Some(idx) = *selected_region {
-        if idx < project.arrangement.regions.len() {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Region {idx}")).strong());
-                if ui.small_button("←1").clicked() {
-                    project.arrangement.nudge_region(idx, -1.0);
-                    dirty = true;
-                }
-                if ui.small_button("→1").clicked() {
-                    project.arrangement.nudge_region(idx, 1.0);
-                    dirty = true;
-                }
-                let mut len = project.arrangement.regions[idx].length_beats;
-                if ui
-                    .add(egui::DragValue::new(&mut len).speed(0.25).range(0.25..=64.0).prefix("len "))
-                    .changed()
-                {
-                    project.arrangement.set_region_length(idx, len);
-                    dirty = true;
-                }
-                if ui.small_button("Delete").clicked() {
-                    project.arrangement.remove_region(idx);
-                    *selected_region = None;
-                    dirty = true;
-                }
+            state.selected = Some(i);
+            actions.push(ArrangementAction::SelectClip { track: r.track, scene: r.scene });
+            state.drag = Some(Drag {
+                kind,
+                index: i,
+                grab: axis.beat(p.x) - edge,
+                base: project.arrangement.clone(),
             });
-        } else {
-            *selected_region = None;
         }
     }
-
-    let tracks = project.tracks.len().max(1);
-    let length = project.arrangement.length_beats.max(16.0);
-    let lane_h = 22.0;
-    let label_w = 88.0;
-    let avail_w = ui.available_width().max(280.0);
-    let ruler_h = 18.0;
-    let height = ruler_h + lane_h * tracks as f32 + 8.0;
-    let (full, resp) = ui.allocate_exact_size(Vec2::new(avail_w, height), Sense::click());
-    let painter = ui.painter_at(full);
-    let origin = Pos2::new(full.left() + label_w, full.top() + ruler_h);
-    let grid_w = (full.width() - label_w - 4.0).max(64.0);
-    let px_per_beat = grid_w / length;
-
-    painter.rect_filled(
-        Rect::from_min_size(
-            Pos2::new(origin.x, full.top()),
-            Vec2::new(grid_w, height - 4.0),
-        ),
-        3.0,
-        Color32::from_rgb(0x12, 0x0a, 0x18),
-    );
-
-    // Beat ruler
-    let step = if length > 64.0 { 4.0 } else { 1.0 };
-    let mut b = 0.0;
-    while b <= length {
-        let x = origin.x + b * px_per_beat;
-        let strong = (b as i32) % 4 == 0;
-        painter.line_segment(
-            [
-                Pos2::new(x, full.top() + 2.0),
-                Pos2::new(x, full.bottom() - 2.0),
-            ],
-            egui::Stroke::new(
-                if strong { 1.2_f32 } else { 0.6_f32 },
-                if strong {
-                    Color32::from_rgb(0x50, 0x38, 0x68)
-                } else {
-                    Color32::from_rgb(0x2a, 0x1c, 0x38)
-                },
-            ),
-        );
-        if strong {
-            painter.text(
-                Pos2::new(x + 3.0, full.top() + 8.0),
-                egui::Align2::LEFT_CENTER,
-                format!("{b:.0}"),
-                egui::FontId::proportional(10.0),
-                Color32::from_rgb(0x90, 0x80, 0xa8),
-            );
-        }
-        b += step;
-    }
-
-    // Playhead
-    let ph = project.arrangement.playhead_beats.clamp(0.0, length as f64) as f32;
-    let ph_x = origin.x + ph * px_per_beat;
-    painter.line_segment(
-        [
-            Pos2::new(ph_x, full.top()),
-            Pos2::new(ph_x, full.bottom()),
-        ],
-        egui::Stroke::new(1.5_f32, NEON_CYAN),
-    );
-
-    for (t, track) in project.tracks.iter().enumerate() {
-        let y = origin.y + t as f32 * lane_h;
-        painter.text(
-            Pos2::new(full.left() + 4.0, y + lane_h * 0.5),
-            egui::Align2::LEFT_CENTER,
-            &track.name,
-            egui::FontId::proportional(11.0),
-            Color32::from_rgb(0xc8, 0xb8, 0xd8),
-        );
-        painter.line_segment(
-            [
-                Pos2::new(origin.x, y + lane_h),
-                Pos2::new(origin.x + grid_w, y + lane_h),
-            ],
-            egui::Stroke::new(0.5_f32, Color32::from_rgb(0x28, 0x1c, 0x36)),
-        );
-    }
-
-    for (ri, region) in project.arrangement.regions.iter().enumerate() {
-        if region.track >= tracks {
-            continue;
-        }
-        let x = origin.x + region.start_beats * px_per_beat;
-        let w = (region.length_beats * px_per_beat).max(6.0);
-        let y = origin.y + region.track as f32 * lane_h + 2.0;
-        let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, lane_h - 4.0));
-        let [r, g, b] = region.color;
-        painter.rect_filled(rect, 3.0, Color32::from_rgb(r, g, b));
-        if *selected_region == Some(ri) {
-            painter.rect_stroke(
-                rect,
-                3.0,
-                egui::Stroke::new(1.5_f32, NEON_CYAN),
-            );
-        }
-        painter.text(
-            rect.left_center() + Vec2::new(4.0, 0.0),
-            egui::Align2::LEFT_CENTER,
-            &region.name,
-            egui::FontId::proportional(10.0),
-            Color32::from_rgb(0x12, 0x08, 0x1a),
-        );
-    }
-
-    if resp.clicked() {
-        if let Some(pos) = resp.interact_pointer_pos() {
-            let mut hit = None;
-            for (ri, region) in project.arrangement.regions.iter().enumerate() {
-                if region.track >= tracks {
-                    continue;
+    if let Some(drag) = &state.drag {
+        if lane_resp.dragged() {
+            if let Some(p) = lane_resp.interact_pointer_pos() {
+                let grid = if modifiers.command { 0.0 } else { grid };
+                let raw = axis.beat(p.x) - drag.grab;
+                let mut next = drag.base.clone();
+                apply_drag(&mut next, drag.kind, drag.index, raw, grid);
+                let index = next.clear_under(drag.index);
+                next.playhead_beats = project.arrangement.playhead_beats;
+                if next.regions != project.arrangement.regions {
+                    history.checkpoint(project);
+                    project.arrangement = next;
+                    state.selected = Some(index);
                 }
-                let x = origin.x + region.start_beats * px_per_beat;
-                let w = (region.length_beats * px_per_beat).max(6.0);
-                let y = origin.y + region.track as f32 * lane_h + 2.0;
-                let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, lane_h - 4.0));
-                if rect.contains(pos) {
-                    hit = Some(ri);
-                    break;
+                // Dragging past the edge of the view pulls it along.
+                let over = (p.x - lanes.right()).max(0.0) - (lanes.left() - p.x).max(0.0);
+                if over != 0.0 {
+                    state.scroll_beat =
+                        (state.scroll_beat + over.clamp(-20.0, 20.0) / axis.px_per_beat).max(0.0);
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(16));
                 }
             }
-            *selected_region = hit;
+        }
+        if lane_resp.drag_stopped() || !ui.input(|i| i.pointer.any_down()) {
+            state.drag = None;
+            project.arrangement.fit_length(axis.beats_per_bar);
         }
     }
 
-    dirty
-}
-
-fn draw_piano_roll(
-    ui: &mut Ui,
-    project: &mut Project,
-    track: usize,
-    scene: usize,
-    playhead_step: Option<usize>,
-) -> bool {
-    let mut dirty = false;
-    let notes = project.tracks[track].clips[scene].notes.clone();
-    let steps = notes.len().max(1);
-    let pitch_count = (PITCH_HIGH - PITCH_LOW + 1) as usize;
-    let header_h = 22.0;
-    let grid_h = CELL_H * pitch_count as f32;
-
-    ui.label(
-        RichText::new("Piano roll")
-            .strong()
-            .color(NEON_CYAN),
-    );
-    ui.label(
-        RichText::new("Left-click: set / toggle · Right-click: rest · Drag to paint")
-            .small()
-            .weak(),
-    );
-
-    let avail_w = ui.available_width().max(240.0);
-    let avail_h = ui.available_height().max(280.0).min(640.0);
-    // Stretch step columns across the full panel width.
-    let cell_w = ((avail_w - LABEL_W - 8.0) / steps as f32).max(MIN_CELL_W);
-    let grid_w = cell_w * steps as f32;
-
-    egui::ScrollArea::both()
-        .id_salt(("piano_roll", track, scene))
-        .auto_shrink([false, false])
-        .max_height(avail_h)
-        .show(ui, |ui| {
-            let (full, response) = ui.allocate_exact_size(
-                Vec2::new(LABEL_W + grid_w + 4.0, header_h + grid_h + 4.0),
-                Sense::click_and_drag(),
-            );
-            let painter = ui.painter_at(full);
-            let origin = Pos2::new(full.left() + LABEL_W, full.top() + header_h);
-
-            // Step number header
-            for s in 0..steps {
-                let x = origin.x + s as f32 * cell_w + cell_w * 0.5;
-                let strong = s % 4 == 0;
-                painter.text(
-                    Pos2::new(x, full.top() + 10.0),
-                    egui::Align2::CENTER_CENTER,
-                    format!("{}", s + 1),
-                    egui::FontId::proportional(if strong { 12.0 } else { 11.0 }),
-                    if strong {
-                        NEON_CYAN
-                    } else {
-                        Color32::from_rgb(0x90, 0x80, 0xa8)
-                    },
-                );
-            }
-
-            // Background
-            painter.rect_filled(
-                Rect::from_min_size(origin, Vec2::new(grid_w, grid_h)),
-                3.0,
-                Color32::from_rgb(0x14, 0x0c, 0x1c),
-            );
-
-            // Pitch rows (high → low, Ableton-style)
-            for row in 0..pitch_count {
-                let pitch = PITCH_HIGH - row as u8;
-                let y = origin.y + row as f32 * CELL_H;
-                let row_rect =
-                    Rect::from_min_size(Pos2::new(origin.x, y), Vec2::new(grid_w, CELL_H));
-
-                let row_bg = if is_black(pitch) {
-                    Color32::from_rgb(0x1a, 0x12, 0x24)
-                } else if pitch % 12 == 0 {
-                    Color32::from_rgb(0x28, 0x18, 0x38)
-                } else {
-                    Color32::from_rgb(0x18, 0x10, 0x22)
-                };
-                painter.rect_filled(row_rect, 0.0, row_bg);
-
-                // Keyboard lane + label
-                let key_rect = Rect::from_min_size(
-                    Pos2::new(full.left() + 2.0, y + 1.0),
-                    Vec2::new(LABEL_W - 6.0, CELL_H - 2.0),
-                );
-                let key_fill = if is_black(pitch) {
-                    Color32::from_rgb(0x1c, 0x14, 0x28)
-                } else {
-                    Color32::from_rgb(0xe4, 0xdc, 0xf0)
-                };
-                painter.rect_filled(key_rect, 2.0, key_fill);
-                let label_color = if is_black(pitch) {
-                    Color32::from_rgb(0xc8, 0xb8, 0xd8)
-                } else if pitch % 12 == 0 {
-                    Color32::from_rgb(0x60, 0x20, 0x80)
-                } else {
-                    Color32::from_rgb(0x40, 0x30, 0x55)
-                };
-                painter.text(
-                    key_rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    note_name(pitch),
-                    egui::FontId::proportional(11.0),
-                    label_color,
-                );
-            }
-
-            // Vertical step lines + playhead
-            for s in 0..=steps {
-                let x = origin.x + s as f32 * cell_w;
-                let strong = s % 4 == 0;
-                painter.line_segment(
-                    [Pos2::new(x, origin.y), Pos2::new(x, origin.y + grid_h)],
-                    egui::Stroke::new(
-                        if strong { 1.6_f32 } else { 0.8_f32 },
-                        if strong {
-                            Color32::from_rgb(0x60, 0x44, 0x78)
-                        } else {
-                            Color32::from_rgb(0x34, 0x26, 0x44)
-                        },
-                    ),
-                );
-            }
-            if let Some(ph) = playhead_step {
-                if ph < steps {
-                    let x = origin.x + ph as f32 * cell_w;
-                    painter.rect_filled(
-                        Rect::from_min_size(
-                            Pos2::new(x, origin.y),
-                            Vec2::new(cell_w, grid_h),
-                        ),
-                        0.0,
-                        Color32::from_rgba_unmultiplied(0x00, 0xf0, 0xff, 36),
-                    );
+    if lane_resp.clicked() || lane_resp.secondary_clicked() {
+        if let Some(p) = lane_resp.interact_pointer_pos() {
+            let i = hit(&project.arrangement, p);
+            state.selected = i;
+            match i.map(|i| &project.arrangement.regions[i]) {
+                Some(r) => {
+                    let (track, scene) = (r.track, r.scene);
+                    actions.push(ArrangementAction::SelectClip { track, scene });
                 }
-            }
-
-            // Note blocks with readable labels
-            for (s, &n) in notes.iter().enumerate() {
-                if n == 0 || n < PITCH_LOW || n > PITCH_HIGH {
-                    continue;
-                }
-                let row = (PITCH_HIGH - n) as usize;
-                let rect = Rect::from_min_size(
-                    Pos2::new(
-                        origin.x + s as f32 * cell_w + 2.0,
-                        origin.y + row as f32 * CELL_H + 2.0,
-                    ),
-                    Vec2::new(cell_w - 4.0, CELL_H - 4.0),
-                );
-                let color = match n % 5 {
-                    0 => NEON_MAGENTA,
-                    1 => NEON_CYAN,
-                    2 => BRAND_PURPLE_EGUI,
-                    3 => NEON_SUNSET,
-                    _ => NEON_PINK,
-                };
-                painter.rect_filled(rect, 4.0, color);
-                painter.rect_stroke(
-                    rect,
-                    4.0,
-                    egui::Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 90)),
-                );
-                painter.text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    note_name(n),
-                    egui::FontId::proportional(11.0),
-                    Color32::from_rgb(0x12, 0x08, 0x1a),
-                );
-            }
-
-            // Interaction
-            let pointer = response.interact_pointer_pos();
-            let primary =
-                response.clicked() || (response.dragged() && ui.input(|i| i.pointer.primary_down()));
-            let secondary = response.secondary_clicked();
-
-            if let Some(pos) = pointer {
-                if pos.x >= origin.x
-                    && pos.y >= origin.y
-                    && pos.x < origin.x + grid_w
-                    && pos.y < origin.y + grid_h
-                {
-                    let step = ((pos.x - origin.x) / cell_w).floor() as usize;
-                    let row = ((pos.y - origin.y) / CELL_H).floor() as usize;
-                    if step < steps && row < pitch_count {
-                        let pitch = PITCH_HIGH - row as u8;
-                        let clip = &mut project.tracks[track].clips[scene];
-                        if secondary {
-                            if clip.notes.get(step).copied().unwrap_or(0) != 0 {
-                                let _ = clip.set_note_at(step, 0);
-                                dirty = true;
-                            }
-                        } else if primary {
-                            let cur = clip.notes.get(step).copied().unwrap_or(0);
-                            let next = if response.clicked() && cur == pitch {
-                                0
-                            } else {
-                                pitch
-                            };
-                            if cur != next {
-                                if step < clip.notes.len() {
-                                    let _ = clip.set_note_at(step, next);
-                                }
-                                dirty = true;
-                            }
-                        }
+                None => {
+                    let t = ((p.y - lanes.top() + state.scroll_y) / lane_h) as usize;
+                    if t < tracks {
+                        actions.push(ArrangementAction::SelectTrack(t));
                     }
                 }
             }
-        });
+            // While stopped, a click also marks where to play from or split.
+            if !playing && lane_resp.clicked() {
+                actions.push(ArrangementAction::Seek(snap_to(axis.beat(p.x), grid).max(0.0) as f64));
+            }
+        }
+    }
+    if lane_resp.double_clicked() {
+        if let Some(p) = lane_resp.interact_pointer_pos() {
+            if let Some(i) = hit(&project.arrangement, p) {
+                let r = &project.arrangement.regions[i];
+                actions.push(ArrangementAction::OpenClip { track: r.track, scene: r.scene });
+            } else {
+                let t = ((p.y - lanes.top() + state.scroll_y) / lane_h) as usize;
+                let bar = axis.beats_per_bar;
+                let at = (axis.beat(p.x) / bar).floor().max(0.0) * bar;
+                if let Some((track, scene)) = insert_clip(project, history, state, t, at) {
+                    actions.push(ArrangementAction::OpenClip { track, scene });
+                }
+            }
+        }
+    }
+    region_menu(&lane_resp, project, history, state, playhead, &mut actions);
 
-    dirty
+    // ── Painting ──
+    let painter = ui.painter_at(full);
+    painter.rect_filled(lanes, 0.0, Color32::from_rgb(0x10, 0x0a, 0x17));
+    let lane_painter = painter.with_clip_rect(lanes);
+    for t in 0..tracks {
+        let row = Rect::from_min_size(
+            Pos2::new(lanes.left(), lane_top(t)),
+            Vec2::new(lanes.width(), lane_h),
+        );
+        if t == selected_track {
+            lane_painter.rect_filled(row, 0.0, Color32::from_rgb(0x1a, 0x12, 0x26));
+        }
+        lane_painter.hline(
+            row.x_range(),
+            row.bottom(),
+            Stroke::new(1.0_f32, Color32::from_rgb(0x26, 0x1c, 0x34)),
+        );
+    }
+    axis.paint_grid(&lane_painter, lanes, grid);
+
+    for (i, r) in project.arrangement.regions.iter().enumerate() {
+        let Some(track) = project.tracks.get(r.track) else {
+            continue;
+        };
+        let rect = region_rect(r);
+        if !rect.intersects(lanes) {
+            continue;
+        }
+        let muted = project.effective_mute(r.track);
+        let selected = state.selected == Some(i);
+        let clip = track.clips.get(r.scene);
+        paint_region(&lane_painter, rect, lanes, r, clip, &axis, selected, muted);
+    }
+
+    // Everything past the end of the song is dimmed.
+    let end_x = axis.x(project.arrangement.length_beats);
+    if end_x < lanes.right() && !project.arrangement.regions.is_empty() {
+        let past = Rect::from_min_max(Pos2::new(end_x.max(lanes.left()), lanes.top()), lanes.max);
+        lane_painter.rect_filled(past, 0.0, Color32::from_black_alpha(90));
+        lane_painter.vline(end_x, lanes.y_range(), Stroke::new(1.0_f32, NEON_MAGENTA));
+    }
+
+    axis.paint_ruler(&painter, ruler);
+    let x = axis.x(playhead);
+    if x >= lanes.left() && x <= lanes.right() {
+        painter.vline(x, full.y_range(), Stroke::new(1.5_f32, NEON_CYAN));
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                Pos2::new(x - 5.0, ruler.top()),
+                Pos2::new(x + 5.0, ruler.top()),
+                Pos2::new(x, ruler.top() + 8.0),
+            ],
+            NEON_CYAN,
+            Stroke::NONE,
+        ));
+    }
+
+    draw_track_heads(ui, project, full, head_w, lane_h, state.scroll_y, selected_track, &mut actions);
+
+    if project.arrangement.regions.is_empty() {
+        let card = Rect::from_center_size(lanes.center(), Vec2::new(lanes.width().min(340.0), 96.0));
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(card), |ui| {
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new("The timeline is empty").strong().size(15.0));
+                ui.label(
+                    RichText::new("Double-click a lane to add a clip, or start from a generated song.")
+                        .weak(),
+                );
+                ui.add_space(4.0);
+                if ui.button("Generate a song").clicked() {
+                    actions.push(ArrangementAction::Generate);
+                }
+            });
+        });
+    }
+    actions
+}
+
+fn cursor_for(kind: DragKind, active: bool) -> CursorIcon {
+    match kind {
+        DragKind::Move if active => CursorIcon::Grabbing,
+        DragKind::Move => CursorIcon::Grab,
+        DragKind::TrimStart | DragKind::TrimEnd => CursorIcon::ResizeHorizontal,
+        DragKind::StretchStart | DragKind::StretchEnd => CursorIcon::ResizeColumn,
+    }
+}
+
+/// Move the dragged edge (or the whole region) to `raw`, snapped to `grid`.
+fn apply_drag(arr: &mut Arrangement, kind: DragKind, index: usize, raw: f32, grid: f32) {
+    let Some(r) = arr.regions.get(index).cloned() else {
+        return;
+    };
+    let at = snap_to(raw, grid);
+    let shortest = if grid > 0.0 { grid.min(r.length_beats) } else { MIN_REGION_BEATS };
+    match kind {
+        DragKind::Move => arr.move_region(index, at),
+        DragKind::TrimStart => arr.trim_start(index, at.min(r.end_beats() - shortest)),
+        DragKind::TrimEnd => arr.trim_end(index, at.max(r.start_beats + shortest)),
+        DragKind::StretchStart => {
+            arr.stretch_region(index, r.end_beats() - at.min(r.end_beats() - shortest), true)
+        }
+        DragKind::StretchEnd => arr.stretch_region(index, at.max(r.start_beats + shortest) - r.start_beats, false),
+    }
+}
+
+/// Add an empty one-bar MIDI clip at `start` on a track.
+fn insert_clip(
+    project: &mut Project,
+    history: &mut History,
+    state: &mut TimelineState,
+    track: usize,
+    start: f32,
+) -> Option<(usize, usize)> {
+    let t = project.tracks.get(track)?;
+    let instrument = t
+        .instrument
+        .or_else(|| project.instruments.first().map(|i| i.id))?;
+    let name = t.name.clone();
+    let color = t.clips.iter().find(|c| !c.is_empty()).map_or(nsr_core::BRAND_PURPLE, |c| c.color);
+    history.checkpoint(project);
+    let scene = project.free_clip_slot(track)?;
+    let bar = project.beats_per_bar;
+    let clip = &mut project.tracks[track].clips[scene];
+    clip.become_midi(name.clone(), instrument, vec![0; ((bar * 4.0).round() as usize).max(1)], color);
+    clip.length_beats = bar;
+    let arr = &mut project.arrangement;
+    arr.regions
+        .push(ArrangementRegion::new(track, scene, start, bar, name, color));
+    state.selected = Some(arr.clear_under(arr.regions.len() - 1));
+    arr.fit_length(bar);
+    Some((track, scene))
+}
+
+fn draw_toolbar(
+    ui: &mut Ui,
+    project: &mut Project,
+    history: &mut History,
+    state: &mut TimelineState,
+    playhead: f32,
+    actions: &mut Vec<ArrangementAction>,
+) {
+    let wide = ui.available_width() >= 620.0;
+    ui.horizontal(|ui| {
+        let region = state
+            .selected
+            .and_then(|i| project.arrangement.regions.get(i).cloned());
+        let split = region
+            .as_ref()
+            .map(|r| RegionEdit::SplitAt(split_beat(r, playhead, project.beats_per_bar)));
+        let mut edit = None;
+        for (label, tip, op) in [
+            ("Split", "Cut the clip at the playhead (Cmd/Ctrl+E)", split),
+            ("Duplicate", "Repeat the clip right after itself (Cmd/Ctrl+D)", Some(RegionEdit::Duplicate)),
+            ("Delete", "Remove the clip from the timeline (Delete)", Some(RegionEdit::Delete)),
+        ] {
+            let button = ui
+                .add_enabled(region.is_some(), egui::Button::new(label))
+                .on_hover_text(tip)
+                .on_disabled_hover_text("Select a clip first");
+            if button.clicked() {
+                edit = op;
+            }
+        }
+        if let Some(op) = edit {
+            edit_region(project, history, state, op);
+        }
+        if let Some(r) = region.filter(|_| wide) {
+            let speed = 1.0 / r.stretch_factor();
+            let mut text = format!(
+                "{} · {} bars",
+                r.name,
+                (r.length_beats / project.beats_per_bar * 100.0).round() / 100.0
+            );
+            if (speed - 1.0).abs() > 0.01 {
+                text += &format!(" · {speed:.2}x speed");
+            }
+            ui.add(egui::Label::new(RichText::new(text).small().color(NEON_MAGENTA)).truncate());
+        }
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.menu_button("More", |ui| {
+                ui.set_min_width(190.0);
+                if ui.button("Add track").clicked() {
+                    actions.push(ArrangementAction::AddTrack);
+                    ui.close_menu();
+                }
+                if ui.button("Add return track").clicked() {
+                    actions.push(ArrangementAction::AddReturn);
+                    ui.close_menu();
+                }
+                if ui.button("Remove selected track").clicked() {
+                    actions.push(ArrangementAction::RemoveTrack);
+                    ui.close_menu();
+                }
+                ui.separator();
+                if ui
+                    .button("Place playing clips here")
+                    .on_hover_text("Put the clips now playing in Session view on the timeline, at the playhead")
+                    .clicked()
+                {
+                    place_playing_clips(project, history, playhead);
+                    ui.close_menu();
+                }
+                if ui.button("Clear timeline").clicked() {
+                    history.checkpoint(project);
+                    project.arrangement.clear();
+                    state.selected = None;
+                    ui.close_menu();
+                }
+            });
+            if ui.button("Fit").on_hover_text("Show the whole song").clicked() {
+                state.fit_pending = true;
+            }
+            if wide {
+                let mut zoom = state.px_per_beat.ln();
+                let slider = egui::Slider::new(&mut zoom, 0.7_f32.ln()..=200.0_f32.ln()).show_value(false);
+                ui.spacing_mut().slider_width = 84.0;
+                if ui
+                    .add(slider)
+                    .on_hover_text("Zoom. Also Cmd/Ctrl + scroll, pinch, or drag up and down on the ruler.")
+                    .changed()
+                {
+                    // Keep the playhead in place while the slider moves.
+                    let mut axis = TimeAxis {
+                        left: 0.0,
+                        scroll_beat: state.scroll_beat,
+                        px_per_beat: state.px_per_beat,
+                        beats_per_bar: 4.0,
+                    };
+                    let x = axis.x(playhead).clamp(0.0, 600.0);
+                    let factor = zoom.exp() / state.px_per_beat;
+                    zoom_at(&mut axis, x, factor, ZOOM_RANGE);
+                    state.scroll_beat = axis.scroll_beat;
+                    state.px_per_beat = axis.px_per_beat;
+                }
+                ui.toggle_value(&mut state.follow, "Follow")
+                    .on_hover_text("Scroll along with the playhead");
+            }
+            state.snap.picker(ui, "arr_snap", &Snap::ALL);
+        });
+    });
+}
+
+fn place_playing_clips(project: &mut Project, history: &mut History, at: f32) {
+    let playing: Vec<ArrangementRegion> = project
+        .tracks
+        .iter()
+        .enumerate()
+        .filter_map(|(t, track)| {
+            let (s, clip) = track.clips.iter().enumerate().find(|(_, c)| c.is_playing)?;
+            let len = clip.length_beats.max(MIN_REGION_BEATS);
+            Some(ArrangementRegion::new(t, s, at, len, clip.name.clone(), clip.color))
+        })
+        .collect();
+    if playing.is_empty() {
+        return;
+    }
+    history.checkpoint(project);
+    for r in playing {
+        project.arrangement.regions.push(r);
+        let last = project.arrangement.regions.len() - 1;
+        project.arrangement.clear_under(last);
+    }
+    project.arrangement.fit_length(project.beats_per_bar);
+}
+
+fn region_menu(
+    resp: &egui::Response,
+    project: &mut Project,
+    history: &mut History,
+    state: &mut TimelineState,
+    playhead: f32,
+    actions: &mut Vec<ArrangementAction>,
+) {
+    let Some(r) = state
+        .selected
+        .and_then(|i| project.arrangement.regions.get(i).cloned())
+    else {
+        return;
+    };
+    let mut edit = None;
+    resp.context_menu(|ui| {
+        ui.set_min_width(190.0);
+        let mut item = |ui: &mut Ui, enabled: bool, label: &str, op: RegionEdit| {
+            if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                edit = Some(op);
+                ui.close_menu();
+            }
+        };
+        if ui.button("Edit notes").clicked() {
+            actions.push(ArrangementAction::OpenClip { track: r.track, scene: r.scene });
+            ui.close_menu();
+        }
+        let shared = project.region_uses(r.track, r.scene);
+        item(ui, shared > 1, "Make unique", RegionEdit::MakeUnique);
+        ui.separator();
+        let at = split_beat(&r, playhead, project.beats_per_bar);
+        item(ui, true, "Split", RegionEdit::SplitAt(at));
+        item(ui, true, "Duplicate", RegionEdit::Duplicate);
+        item(ui, true, "Delete", RegionEdit::Delete);
+        ui.separator();
+        item(ui, true, "Stretch to double length", RegionEdit::Stretch(2.0));
+        item(ui, true, "Squeeze to half length", RegionEdit::Stretch(0.5));
+        let stretched = (r.stretch_factor() - 1.0).abs() > 0.001;
+        item(ui, stretched, "Back to original speed", RegionEdit::ResetStretch);
+    });
+    if let Some(op) = edit {
+        edit_region(project, history, state, op);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_region(
+    painter: &egui::Painter,
+    rect: Rect,
+    view: Rect,
+    r: &ArrangementRegion,
+    clip: Option<&Clip>,
+    axis: &TimeAxis,
+    selected: bool,
+    muted: bool,
+) {
+    let base = if muted { Color32::from_gray(0x60) } else { rgb(r.color) };
+    let title_h = TITLE_H.min(rect.height());
+    let title = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.top() + title_h));
+    let body = Rect::from_min_max(Pos2::new(rect.left(), title.bottom()), rect.max);
+    painter.rect_filled(rect, 3.0, dimmed(base, 0.2));
+    painter.rect_filled(title, 3.0, if selected { Color32::WHITE } else { dimmed(base, 0.8) });
+
+    if let Some(clip) = clip {
+        paint_notes(painter, body.shrink2(Vec2::new(0.0, 3.0)).intersect(view), body, r, clip, axis, base);
+    }
+    let outline = if selected { Color32::WHITE } else { dimmed(base, 0.6) };
+    painter.rect_stroke(rect, 3.0, Stroke::new(if selected { 1.6_f32 } else { 1.0_f32 }, outline));
+
+    if rect.width() > 18.0 {
+        let speed = 1.0 / r.stretch_factor();
+        let mut label = r.name.clone();
+        if (speed - 1.0).abs() > 0.01 {
+            label = format!("{speed:.2}x  {label}");
+        }
+        // The name stays readable while the clip's start is scrolled out of view.
+        let x = title.left().max(view.left()) + 4.0;
+        painter.with_clip_rect(title.intersect(view)).text(
+            Pos2::new(x, title.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(10.5),
+            INK,
+        );
+    }
+}
+
+/// The notes a region really plays: trimmed, looped and stretched.
+fn paint_notes(
+    painter: &egui::Painter,
+    visible: Rect,
+    body: Rect,
+    r: &ArrangementRegion,
+    clip: &Clip,
+    axis: &TimeAxis,
+    color: Color32,
+) {
+    if body.height() < 8.0 || visible.width() <= 0.0 {
+        return;
+    }
+    if clip.kind == ClipKind::Audio {
+        painter.hline(visible.x_range(), body.center().y, Stroke::new(3.0_f32, color));
+        return;
+    }
+    let pitches = clip
+        .notes
+        .iter()
+        .chain(clip.poly.iter().flatten())
+        .copied()
+        .filter(|&n| n != 0);
+    let (Some(lo), Some(hi)) = (pitches.clone().min(), pitches.max()) else {
+        return;
+    };
+    // At least an octave, so a one-note part doesn't fill the clip.
+    let span = ((hi - lo) as f32 + 1.0).max(12.0);
+    let mid = (hi as f32 + lo as f32) * 0.5;
+    let area = body.shrink2(Vec2::new(0.0, 3.0));
+    let row = (area.height() / span).max(1.5);
+    let step = clip.step_beats() * r.stretch_factor();
+    let steps = clip.notes.len() as i64;
+    let anchor = r.anchor_beats();
+    let from = axis.beat(visible.left()).max(r.start_beats);
+    let to = axis.beat(visible.right()).min(r.end_beats());
+
+    let mut mesh = Mesh::default();
+    let mut index = ((from - anchor) / step - 1e-3).floor() as i64;
+    loop {
+        let on = anchor + index as f32 * step;
+        if on >= to {
+            break;
+        }
+        let s = index.rem_euclid(steps) as usize;
+        index += 1;
+        let main = clip.notes[s];
+        let extra = clip.poly.get(s).map_or(&[][..], |p| p.as_slice());
+        if main == 0 && extra.is_empty() {
+            continue;
+        }
+        if on < r.start_beats - 1e-3 {
+            continue;
+        }
+        let off = (on + clip.hold_at(s) as f32 * step).min(r.end_beats());
+        let x0 = axis.x(on).max(visible.left());
+        let x1 = (axis.x(off) - 0.5).max(x0 + 1.0).min(visible.right());
+        for &n in std::iter::once(&main).chain(extra).filter(|&&n| n != 0) {
+            let y = area.center().y - (n as f32 - mid) * area.height() / span;
+            mesh.add_colored_rect(
+                Rect::from_min_max(Pos2::new(x0, y - row * 0.5), Pos2::new(x1, y + row * 0.5)),
+                color,
+            );
+        }
+    }
+    painter.with_clip_rect(body.intersect(painter.clip_rect())).add(mesh);
+
+    // Faint notch where the clip starts over inside a longer region.
+    let len = clip.length_beats * r.stretch_factor();
+    let mut k = ((from - anchor) / len).ceil() as i64;
+    loop {
+        let at = anchor + k as f32 * len;
+        if at >= to - 1e-3 || len * axis.px_per_beat < 8.0 {
+            break;
+        }
+        if at > r.start_beats + 1e-3 {
+            painter.vline(
+                axis.x(at),
+                body.top()..=(body.top() + 5.0),
+                Stroke::new(1.0_f32, Color32::from_white_alpha(120)),
+            );
+        }
+        k += 1;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_track_heads(
+    ui: &mut Ui,
+    project: &mut Project,
+    full: Rect,
+    width: f32,
+    lane_h: f32,
+    scroll_y: f32,
+    selected_track: usize,
+    actions: &mut Vec<ArrangementAction>,
+) {
+    let column = Rect::from_min_max(
+        Pos2::new(full.left(), full.top() + RULER_H),
+        Pos2::new(full.left() + width - 2.0, full.bottom()),
+    );
+    let painter = ui.painter_at(column);
+    painter.rect_filled(column, 0.0, Color32::from_rgb(0x17, 0x10, 0x20));
+    for t in 0..project.tracks.len() {
+        let row = Rect::from_min_size(
+            Pos2::new(column.left(), column.top() + t as f32 * lane_h - scroll_y),
+            Vec2::new(column.width(), lane_h - 1.0),
+        );
+        if !row.intersects(column) {
+            continue;
+        }
+        let selected = t == selected_track;
+        let resp = ui.interact(
+            row.intersect(column),
+            ui.id().with(("arr_head", t)),
+            Sense::click(),
+        );
+        if resp.clicked() {
+            actions.push(ArrangementAction::SelectTrack(t));
+        }
+        let fill = if selected {
+            Color32::from_rgb(0x2c, 0x20, 0x40)
+        } else if resp.hovered() {
+            Color32::from_rgb(0x22, 0x19, 0x30)
+        } else {
+            Color32::from_rgb(0x1b, 0x13, 0x26)
+        };
+        painter.rect_filled(row, 0.0, fill);
+        if selected {
+            let bar = Rect::from_min_size(row.min, Vec2::new(3.0, row.height()));
+            painter.rect_filled(bar, 0.0, BRAND_PURPLE_EGUI);
+        }
+        let track = &mut project.tracks[t];
+        painter
+            .with_clip_rect(row.intersect(column).shrink2(Vec2::new(4.0, 0.0)))
+            .text(
+                Pos2::new(row.left() + 8.0, row.top() + 10.0),
+                egui::Align2::LEFT_CENTER,
+                &track.name,
+                egui::FontId::proportional(12.0),
+                Color32::from_rgb(0xe8, 0xe0, 0xf0),
+            );
+        let mut x = row.left() + 8.0;
+        for (label, tip, on, color) in [
+            ("M", "Mute", &mut track.muted, Color32::from_rgb(0xff, 0x9a, 0x4a)),
+            ("S", "Solo", &mut track.solo, NEON_CYAN),
+        ] {
+            let b = Rect::from_min_size(Pos2::new(x, row.top() + 18.0), Vec2::new(18.0, 14.0));
+            x += 21.0;
+            if b.bottom() > column.bottom() || b.top() < column.top() {
+                continue;
+            }
+            let r = ui
+                .interact(b, ui.id().with(("arr_head", t, label)), Sense::click())
+                .on_hover_text(tip);
+            if r.clicked() {
+                *on = !*on;
+            }
+            let fill = if *on { color } else { Color32::from_rgb(0x30, 0x25, 0x42) };
+            painter.rect_filled(b, 3.0, fill);
+            painter.text(
+                b.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::proportional(10.0),
+                if *on { INK } else { Color32::from_rgb(0xb0, 0xa0, 0xc4) },
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project() -> Project {
+        let mut p = Project::blank();
+        let inst = p.tracks[0].instrument.unwrap();
+        p.tracks[0].clips[0] = Clip::midi("riff", inst, vec![60; 16], [0; 3]);
+        for i in 0..2 {
+            p.arrangement
+                .regions
+                .push(ArrangementRegion::new(0, 0, i as f32 * 8.0, 8.0, "riff", [0; 3]));
+        }
+        p
+    }
+
+    #[test]
+    fn edges_snap_and_never_cross() {
+        let mut a = project().arrangement;
+        apply_drag(&mut a, DragKind::TrimEnd, 0, 5.8, 1.0);
+        assert_eq!(a.regions[0].end_beats(), 6.0);
+        apply_drag(&mut a, DragKind::TrimStart, 0, 50.0, 1.0);
+        assert_eq!((a.regions[0].start_beats, a.regions[0].length_beats), (5.0, 1.0));
+        apply_drag(&mut a, DragKind::StretchEnd, 1, 12.2, 1.0);
+        assert_eq!((a.regions[1].length_beats, a.regions[1].stretch), (4.0, 0.5));
+        apply_drag(&mut a, DragKind::Move, 1, -3.0, 1.0);
+        assert_eq!(a.regions[1].start_beats, 0.0);
+    }
+
+    #[test]
+    fn edits_are_undoable_and_fit_the_song() {
+        let mut p = project();
+        let (mut h, mut s) = (History::default(), TimelineState::default());
+        s.selected = Some(1);
+        assert!(edit_region(&mut p, &mut h, &mut s, RegionEdit::Duplicate));
+        assert_eq!(p.arrangement.length_beats, 24.0);
+        h.settle(true);
+        assert!(edit_region(&mut p, &mut h, &mut s, RegionEdit::Delete));
+        assert_eq!(p.arrangement.length_beats, 16.0);
+        h.settle(true);
+        h.undo(&mut p);
+        assert_eq!(p.arrangement.regions.len(), 3);
+        s.selected = Some(0);
+        assert!(!edit_region(&mut p, &mut h, &mut s, RegionEdit::SplitAt(0.0)));
+    }
+
+    #[test]
+    fn split_prefers_the_playhead() {
+        let r = ArrangementRegion::new(0, 0, 8.0, 16.0, "r", [0; 3]);
+        assert_eq!(split_beat(&r, 10.0, 4.0), 10.0);
+        assert_eq!(split_beat(&r, 0.0, 4.0), 16.0);
+    }
+
+    #[test]
+    fn double_click_adds_a_clip_where_the_lane_was_empty() {
+        let mut p = project();
+        let (mut h, mut s) = (History::default(), TimelineState::default());
+        let (t, scene) = insert_clip(&mut p, &mut h, &mut s, 1, 16.0).unwrap();
+        assert_eq!(t, 1);
+        assert_eq!(p.tracks[1].clips[scene].length_beats, 4.0);
+        assert_eq!(p.arrangement.length_beats, 20.0);
+    }
 }
