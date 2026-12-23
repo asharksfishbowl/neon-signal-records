@@ -100,6 +100,8 @@ fn collect_note_events(project: &Project) -> Vec<Vec<MidiEv>> {
                 clip,
                 region.start_beats,
                 region.length_beats,
+                region.anchor_beats(),
+                region.stretch_factor(),
             );
         }
     } else {
@@ -117,7 +119,7 @@ fn collect_note_events(project: &Project) -> Vec<Vec<MidiEv>> {
                     continue;
                 }
                 scene_len = scene_len.max(clip.length_beats);
-                append_clip_events(&mut out[ti], clip, cursor, clip.length_beats);
+                append_clip_events(&mut out[ti], clip, cursor, clip.length_beats, cursor, 1.0);
             }
             cursor += scene_len;
         }
@@ -133,45 +135,41 @@ fn collect_note_events(project: &Project) -> Vec<Vec<MidiEv>> {
     out
 }
 
+/// Write the notes a clip plays between `start_beats` and its end, looping from
+/// `anchor_beats` (where step 0 falls) and stretched by `stretch`.
 fn append_clip_events(
     events: &mut Vec<MidiEv>,
     clip: &crate::Clip,
     start_beats: f32,
     length_beats: f32,
+    anchor_beats: f32,
+    stretch: f32,
 ) {
     let steps = clip.notes.len().max(1);
-    let step_beats = (length_beats.max(0.25) / steps as f32) as f64;
-    let start_tick = (start_beats as f64 * TPQN as f64).round() as u32;
+    let (start, anchor) = (start_beats as f64, anchor_beats as f64);
+    let end = start + length_beats.max(0.25) as f64;
+    let step_beats = clip.length_beats.max(0.25) as f64 * stretch as f64 / steps as f64;
+    let tick = |beat: f64| (beat.max(0.0) * TPQN as f64).round() as u32;
 
-    for (si, &note) in clip.notes.iter().enumerate() {
-        let mut hits = Vec::new();
-        if note != 0 {
-            hits.push(note);
+    let mut index = ((start - anchor) / step_beats - 1e-6).ceil() as i64;
+    loop {
+        let on = anchor + index as f64 * step_beats;
+        if on >= end - 1e-6 {
+            break;
         }
-        if let Some(extra) = clip.poly.get(si) {
-            hits.extend(extra.iter().copied().filter(|&n| n != 0));
-        }
+        let si = index.rem_euclid(steps as i64) as usize;
+        index += 1;
+        let hits = clip.hits_at(si);
         if hits.is_empty() {
             continue;
         }
         let vel = clip.velocity_at(si).clamp(1, 127);
-        let hold = clip.hold_at(si) as f64;
-        let on_tick = start_tick + (si as f64 * step_beats * TPQN as f64).round() as u32;
-        let off_tick = on_tick
-            + ((hold * step_beats * TPQN as f64).round() as u32).max(TPQN / 16);
+        let off = (on + clip.hold_at(si) as f64 * step_beats).min(end);
+        let on_tick = tick(on);
+        let off_tick = tick(off).max(on_tick + TPQN / 16);
         for n in hits {
-            events.push(MidiEv {
-                tick: on_tick,
-                status: 0x90,
-                note: n,
-                vel,
-            });
-            events.push(MidiEv {
-                tick: off_tick,
-                status: 0x80,
-                note: n,
-                vel: 0,
-            });
+            events.push(MidiEv { tick: on_tick, status: 0x90, note: n, vel });
+            events.push(MidiEv { tick: off_tick, status: 0x80, note: n, vel: 0 });
         }
     }
 }
@@ -265,5 +263,35 @@ mod tests {
         assert!(bytes.len() > 20);
         assert_eq!(&bytes[0..4], b"MThd");
         assert_eq!(&bytes[8..10], &[0x00, 0x01]); // format 1
+    }
+
+    fn note_ons(region: crate::ArrangementRegion) -> Vec<(u32, u8)> {
+        let mut project = Project::blank();
+        let inst = project.tracks[0].instrument.unwrap();
+        // Four quarter notes: C D E F.
+        project.tracks[0].clips[0] =
+            crate::Clip::midi("scale", inst, vec![60, 62, 64, 65], [0; 3]);
+        project.arrangement.add_region(region);
+        collect_note_events(&project)[0]
+            .iter()
+            .filter(|e| e.status == 0x90)
+            .map(|e| (e.tick / TPQN, e.note))
+            .collect()
+    }
+
+    #[test]
+    fn export_follows_trim_loop_and_stretch() {
+        let region = |start, len| crate::ArrangementRegion::new(0, 0, start, len, "r", [0; 3]);
+        assert_eq!(
+            note_ons(region(4.0, 6.0)),
+            vec![(4, 60), (5, 62), (6, 64), (7, 65), (8, 60), (9, 62)],
+            "a longer region loops the clip"
+        );
+        let mut trimmed = region(4.0, 2.0);
+        trimmed.offset_beats = 2.0;
+        assert_eq!(note_ons(trimmed), vec![(4, 64), (5, 65)]);
+        let mut slow = region(0.0, 8.0);
+        slow.stretch = 2.0;
+        assert_eq!(note_ons(slow), vec![(0, 60), (2, 62), (4, 64), (6, 65)]);
     }
 }

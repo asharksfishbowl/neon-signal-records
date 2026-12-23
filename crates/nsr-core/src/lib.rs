@@ -14,7 +14,7 @@ mod project;
 mod scene;
 mod track;
 
-pub use arrangement::{Arrangement, ArrangementRegion};
+pub use arrangement::{Arrangement, ArrangementRegion, MIN_REGION_BEATS};
 pub use automation::{AutomationLane, AutomationPoint, AutomationTarget, TrackAutomation};
 pub use clip::{Clip, ClipId, ClipKind, FollowAction};
 pub use instrument::{InstrumentId, InstrumentKind, InstrumentPreset};

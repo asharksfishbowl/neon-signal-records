@@ -87,6 +87,14 @@ pub struct Project {
     /// When true, Play follows Arrangement timeline regions instead of Session grid.
     #[serde(default)]
     pub arrangement_play: bool,
+    /// Length of a bar in quarter notes: 4 for 4/4, 3 for 3/4, 1.5 for 3/8.
+    /// Drives the ruler and grid; the audio engine works in beats.
+    #[serde(default = "default_beats_per_bar")]
+    pub beats_per_bar: f32,
+}
+
+fn default_beats_per_bar() -> f32 {
+    4.0
 }
 
 fn default_count_in() -> u8 {
@@ -153,6 +161,7 @@ impl Project {
             record_to_arrangement: false,
             count_in_bars: 1,
             arrangement_play: false,
+            beats_per_bar: 4.0,
         };
         out.sync_send_slots();
         out
@@ -384,6 +393,7 @@ impl Project {
             record_to_arrangement: false,
             count_in_bars: 1,
             arrangement_play: false,
+            beats_per_bar: 4.0,
         };
         out.sync_send_slots();
         out
