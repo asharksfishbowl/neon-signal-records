@@ -54,6 +54,46 @@ pub fn groove_bar(
     let family = style.family();
     let wild = wild.clamp(0.0, 1.0);
 
+    let label = style.label();
+    if label.contains("Nu Metal") || label.contains("Alt Metal") || label.contains("Rap Metal") {
+        // Syncopated kick, backbeat (or half-time snare), 8th hats — hip-hop pocket under down-tuned riffs.
+        hits(&mut g, KICK, &[0, 3, 6, 10]);
+        if label.contains("Rap") || rng(seed) < 0.35 {
+            push(&mut g[7], KICK);
+            push(&mut g[14], KICK);
+        }
+        if label.contains("Groove") || rng(seed) < 0.4 {
+            hits(&mut g, SNARE, &[8]);
+        } else {
+            hits(&mut g, SNARE, &[4, 12]);
+        }
+        hits(&mut g, HAT_C, &[0, 2, 4, 6, 8, 10, 12, 14]);
+        if wild > 0.25 {
+            push(&mut g[15], HAT_O);
+        }
+        if rng(seed) < 0.4 {
+            push(&mut g[0], CRASH);
+        }
+        return g;
+    }
+    if label.contains("Djent") || label == "Modern Metal" {
+        // Tight 16th hats, syncopated kick grouping (3+3+2), snare on 2 and 4.
+        hits(&mut g, KICK, &[0, 3, 6, 10, 13]);
+        if label.contains("Prog") {
+            hits(&mut g, KICK, &[1, 8]);
+        } else if label == "Modern Metal" && rng(seed) < 0.5 {
+            hits(&mut g, KICK, &[2, 8, 14]);
+        }
+        hits(&mut g, SNARE, &[4, 12]);
+        for i in 0..16 {
+            push(&mut g[i], HAT_C);
+        }
+        if rng(seed) < 0.35 {
+            push(&mut g[0], CRASH);
+        }
+        return g;
+    }
+
     match family {
         GrooveFamily::FourOnFloor | GrooveFamily::Disco | GrooveFamily::Trance => {
             // Kick every quarter; clap 2 & 4; open hats on offbeat 8ths.

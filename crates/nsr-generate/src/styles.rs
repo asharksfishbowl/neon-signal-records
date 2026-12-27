@@ -134,6 +134,18 @@ impl GenerateStyle {
         self.info().kit
     }
 
+    /// Rhythm feel for this style. Nu metal sits in half-time; djent stays syncopated.
+    pub fn rhythm_label(self) -> &'static str {
+        let label = self.label();
+        if label.contains("Nu Metal") || label.contains("Alt Metal") || label.contains("Rap Metal") {
+            "Half-time"
+        } else if label.contains("Djent") || label == "Modern Metal" {
+            "Syncopated"
+        } else {
+            self.family().default_rhythm_label()
+        }
+    }
+
     /// Default step-sequencer resolution (4 / 8 / 16) — not scaled up with clip length.
     pub fn default_steps(self) -> usize {
         let label = self.label();
@@ -443,8 +455,13 @@ pub static STYLES: &[StyleInfo] = &[
     StyleInfo { label: "Glam Rock", region: "Rock & Metal", bpm: 120.0, family: GrooveFamily::Rock, kit: "Power Kit" },
     StyleInfo { label: "Black Metal", region: "Rock & Metal", bpm: 180.0, family: GrooveFamily::Metal, kit: "Power Kit" },
     StyleInfo { label: "Death Metal", region: "Rock & Metal", bpm: 200.0, family: GrooveFamily::Metal, kit: "Power Kit" },
-    StyleInfo { label: "Djent", region: "Rock & Metal", bpm: 140.0, family: GrooveFamily::Metal, kit: "Power Kit" },
-    StyleInfo { label: "Nu Metal", region: "Rock & Metal", bpm: 100.0, family: GrooveFamily::Metal, kit: "Power Kit" },
+    StyleInfo { label: "Djent", region: "Rock & Metal", bpm: 140.0, family: GrooveFamily::Metal, kit: "Metal Kit" },
+    StyleInfo { label: "Prog Djent", region: "Rock & Metal", bpm: 125.0, family: GrooveFamily::Metal, kit: "Metal Kit" },
+    StyleInfo { label: "Modern Metal", region: "Rock & Metal", bpm: 150.0, family: GrooveFamily::Metal, kit: "Metal Kit" },
+    StyleInfo { label: "Nu Metal", region: "Rock & Metal", bpm: 100.0, family: GrooveFamily::Metal, kit: "Metal Kit" },
+    StyleInfo { label: "Alt Metal", region: "Rock & Metal", bpm: 96.0, family: GrooveFamily::Metal, kit: "Metal Kit" },
+    StyleInfo { label: "Rap Metal", region: "Rock & Metal", bpm: 92.0, family: GrooveFamily::Metal, kit: "Metal Kit" },
+    StyleInfo { label: "Nu Metal Groove", region: "Rock & Metal", bpm: 105.0, family: GrooveFamily::Metal, kit: "Metal Kit" },
     StyleInfo { label: "Doom Metal", region: "Rock & Metal", bpm: 60.0, family: GrooveFamily::Metal, kit: "Power Kit" },
     StyleInfo { label: "Ska Punk", region: "Rock & Metal", bpm: 170.0, family: GrooveFamily::Ska, kit: "Power Kit" },
     // ——— Jazz & Blues ———

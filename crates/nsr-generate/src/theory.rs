@@ -287,6 +287,8 @@ pub enum Genre {
     Funk,
     Rock,
     Metal,
+    NuMetal,
+    Djent,
     Jazz,
     Blues,
     Reggae,
@@ -316,6 +318,8 @@ impl Genre {
             Genre::Funk => "Funk",
             Genre::Rock => "Rock",
             Genre::Metal => "Metal",
+            Genre::NuMetal => "Nu Metal",
+            Genre::Djent => "Djent",
             Genre::Jazz => "Jazz",
             Genre::Blues => "Blues",
             Genre::Reggae => "Reggae",
@@ -337,7 +341,7 @@ impl Genre {
     /// How often this genre is written in a minor key (0..1).
     pub fn minor_bias(self) -> f32 {
         match self {
-            Genre::Trap | Genre::Metal | Genre::Synthwave => 0.9,
+            Genre::Trap | Genre::Metal | Genre::NuMetal | Genre::Djent | Genre::Synthwave => 0.9,
             Genre::Edm | Genre::World => 0.7,
             Genre::HipHop | Genre::RnB | Genre::Latin => 0.55,
             Genre::Ambient | Genre::Funk | Genre::Afro => 0.45,
@@ -374,7 +378,13 @@ impl Genre {
             }
             // Typical band / electronic stack
             Genre::Pop | Genre::Synthwave | Genre::Edm => (5, 8),
-            Genre::Rock | Genre::Metal | Genre::Latin | Genre::Afro | Genre::World => (5, 9),
+            Genre::Rock
+            | Genre::Metal
+            | Genre::NuMetal
+            | Genre::Djent
+            | Genre::Latin
+            | Genre::Afro
+            | Genre::World => (5, 9),
             // Concert chamber → mid orchestra
             Genre::Classical | Genre::Baroque | Genre::Impressionist => (6, 12),
             // Big score — only here do we climb toward the high teens
@@ -458,6 +468,12 @@ pub fn genre_for(style: GenerateStyle) -> Genre {
     }
     if has("G-Funk") {
         return Genre::Funk;
+    }
+    if has("Djent") || label == "Modern Metal" {
+        return Genre::Djent;
+    }
+    if has("Nu Metal") || has("Alt Metal") || has("Rap Metal") {
+        return Genre::NuMetal;
     }
     if has("Pop") {
         return Genre::Pop;
@@ -755,6 +771,50 @@ fn banks(genre: Genre) -> (&'static [&'static str], &'static [&'static str]) {
                 "i i bII bVI",
                 "i bII iv bVII",
                 "i V bVI iv bII i",
+                "i bIII bII i",
+            ],
+        ),
+        Genre::NuMetal => (
+            &[
+                "i i bVII i",
+                "i bVII i IV",
+                "i bVI i bII",
+                "i iv bVII i",
+                "i bII i i",
+                "i bVI bVII i",
+                "i i iv bVII",
+                "i bVII bVI i",
+            ],
+            &[
+                "i i bVII i",
+                "i bVII i IV",
+                "i bVI i bII",
+                "i iv bVII i",
+                "i bII i i",
+                "i bVI bVII i",
+                "i i iv bVII",
+                "i bVII bVI i",
+            ],
+        ),
+        Genre::Djent => (
+            &[
+                "i bII i i",
+                "i i bVI bII",
+                "i bII bIII bII",
+                "i iv bII i",
+                "i bVI i bVII",
+                "i i bVII bII",
+                "i bII iv i",
+                "i bIII bII i",
+            ],
+            &[
+                "i bII i i",
+                "i i bVI bII",
+                "i bII bIII bII",
+                "i iv bII i",
+                "i bVI i bVII",
+                "i i bVII bII",
+                "i bII iv i",
                 "i bIII bII i",
             ],
         ),
@@ -1146,6 +1206,8 @@ fn bridge_bank(genre: Genre, minor: bool) -> &'static [&'static str] {
         (Genre::Rock, false) => &["IV IV I I", "bVII IV I I", "V IV I I"],
         (Genre::Rock, true) => &["bVII bVI i i", "iv bVII i i", "bVI bVII i V"],
         (Genre::Metal, false) | (Genre::Metal, true) => &["bII bVII i i", "bVI iv i i", "bII bVI bVII i"],
+        (Genre::NuMetal, false) | (Genre::NuMetal, true) => &["i bVII i i", "bVI i bII i", "iv bVII i i"],
+        (Genre::Djent, false) | (Genre::Djent, true) => &["i bII i i", "bVI bII i i", "i bVII bII i"],
         (Genre::Reggae, false) => &["IV IV I I", "V IV I I", "ii V I I"],
         (Genre::Reggae, true) => &["iv iv i i", "bVII iv i i", "bVI V i i"],
         (Genre::Latin, false) => &["IV V7 I I", "ii7 V7 I I", "IV IV V7 I"],
@@ -1302,6 +1364,8 @@ fn is_legato(genre: Genre) -> bool {
             | Genre::Country
             | Genre::Rock
             | Genre::Metal
+            | Genre::NuMetal
+            | Genre::Djent
             | Genre::Bossa
             | Genre::Blues
     )
@@ -1628,6 +1692,20 @@ fn comp_pattern(genre: Genre, energy: u8, bar: usize, rng: &mut Rng) -> Vec<(usi
             }
         }
         Genre::Rock | Genre::Metal => (0..8).map(|i| (i * 2, 2)).collect(),
+        Genre::NuMetal => {
+            if energy >= 3 {
+                vec![(0, 3), (3, 2), (6, 2), (8, 4), (12, 3), (15, 1)]
+            } else {
+                vec![(0, 4), (6, 2), (8, 6), (14, 2)]
+            }
+        }
+        Genre::Djent => {
+            if bar % 2 == 0 {
+                vec![(0, 1), (3, 1), (6, 1), (10, 1), (13, 1)]
+            } else {
+                vec![(0, 1), (2, 1), (5, 1), (8, 1), (11, 1), (14, 1)]
+            }
+        }
         Genre::Reggae => vec![(2, 1), (6, 1), (10, 1), (14, 1)],
         Genre::Funk => vec![(0, 1), (3, 1), (6, 1), (10, 1), (12, 1), (14, 1)],
         Genre::Jazz => match (bar + rng.range(3)) % 3 {
@@ -1664,15 +1742,23 @@ pub fn render_harmony(
     let bars = prog.len().max(1);
     let mut part = PolyPart::silent(bars * STEPS_PER_BAR);
     let (lo, hi) = match genre {
-        Genre::Metal => (40, 64),
+        Genre::Metal | Genre::NuMetal => (40, 64),
+        Genre::Djent => (36, 60),
         Genre::Rock => (48, 72),
         _ => (50, 76),
     };
     let mut prev: Vec<u8> = Vec::new();
     for (bar, chord) in prog.iter().enumerate() {
-        let voicing = if genre == Genre::Metal {
-            let r = 40 + (chord.root_pc(key) + 8) % 12; // E2..D#3 power chords
-            vec![r, r + 7, r + 12]
+        let voicing = if matches!(genre, Genre::Metal | Genre::NuMetal | Genre::Djent) {
+            let floor = if genre == Genre::Djent { 36 } else { 40 };
+            let r = floor + (chord.root_pc(key) + 8) % 12;
+            if genre == Genre::Djent {
+                vec![r, r + 7] // tight drop-tuned fifths, no extra octave
+            } else if genre == Genre::NuMetal {
+                vec![r, r + 5, r + 12] // dropped fourth-ish colour
+            } else {
+                vec![r, r + 7, r + 12]
+            }
         } else {
             voice_lead(chord, key, &prev, lo, hi)
         };
@@ -1809,6 +1895,23 @@ pub fn render_bass(prog: &[Chord], key: u8, genre: Genre, energy: u8, rng: &mut 
             ],
             Genre::Rock => (0..8).map(|i| (i * 2, Root, 2)).collect(),
             Genre::Metal => (0..16).map(|i| (i, Root, 1)).collect(),
+            Genre::NuMetal => vec![
+                (0, Root, 3),
+                (3, Root, 2),
+                (6, Fifth, 2),
+                (8, Root, 3),
+                (11, Root, 2),
+                (14, Octave, 2),
+            ],
+            Genre::Djent => vec![
+                (0, Root, 1),
+                (3, Root, 1),
+                (6, Root, 1),
+                (8, Fifth, 1),
+                (10, Root, 1),
+                (13, Root, 1),
+                (15, Approach, 1),
+            ],
             Genre::Country => vec![(0, Root, 4), (8, FifthBelow, 4), (12, Approach, 4)],
             Genre::Reggae => vec![(2, Root, 2), (4, Third, 2), (6, Fifth, 4), (12, Sixth, 2), (14, Approach, 2)],
             Genre::Latin => vec![(0, Root, 3), (6, Fifth, 6), (12, Approach, 4)],
@@ -2399,6 +2502,8 @@ mod tests {
             Genre::Funk,
             Genre::Rock,
             Genre::Metal,
+            Genre::NuMetal,
+            Genre::Djent,
             Genre::Jazz,
             Genre::Blues,
             Genre::Reggae,
@@ -2433,7 +2538,7 @@ mod tests {
     fn each_genre_has_its_own_progressions() {
         let genres = [
             Genre::Pop, Genre::Edm, Genre::Synthwave, Genre::HipHop, Genre::Trap, Genre::RnB,
-            Genre::Funk, Genre::Rock, Genre::Metal, Genre::Jazz, Genre::Blues, Genre::Reggae,
+            Genre::Funk, Genre::Rock, Genre::Metal, Genre::NuMetal, Genre::Djent, Genre::Jazz, Genre::Blues, Genre::Reggae,
             Genre::Latin, Genre::Bossa, Genre::Afro, Genre::Ambient, Genre::Country, Genre::World,
             Genre::Classical, Genre::Baroque, Genre::Romantic, Genre::Impressionist,
             Genre::Minimalist, Genre::Cinematic,
@@ -2594,6 +2699,42 @@ mod tests {
         assert_eq!(g("Gregorian Chant"), Genre::Baroque);
         assert_eq!(g("Opera Aria"), Genre::Romantic);
         assert_ne!(g("Drone Hymn 4st"), Genre::Classical);
+    }
+
+    #[test]
+    fn nu_metal_and_djent_are_their_own_genres() {
+        let g = |label: &str| genre_for(GenerateStyle::named(label).unwrap());
+        assert_eq!(g("Nu Metal"), Genre::NuMetal);
+        assert_eq!(g("Alt Metal"), Genre::NuMetal);
+        assert_eq!(g("Rap Metal"), Genre::NuMetal);
+        assert_eq!(g("Nu Metal Groove"), Genre::NuMetal);
+        assert_eq!(g("Djent"), Genre::Djent);
+        assert_eq!(g("Prog Djent"), Genre::Djent);
+        assert_eq!(g("Modern Metal"), Genre::Djent);
+        assert_eq!(g("Metal"), Genre::Metal);
+        assert_eq!(GenerateStyle::named("Nu Metal").unwrap().kit(), "Metal Kit");
+        assert_eq!(GenerateStyle::named("Djent").unwrap().rhythm_label(), "Syncopated");
+        assert_eq!(GenerateStyle::named("Nu Metal").unwrap().rhythm_label(), "Half-time");
+    }
+
+    #[test]
+    fn nu_metal_and_djent_drums_differ_from_generic_metal() {
+        let metal = GenerateStyle::named("Metal").unwrap();
+        let nu = GenerateStyle::named("Nu Metal").unwrap();
+        let djent = GenerateStyle::named("Djent").unwrap();
+        let mut a = 1u32;
+        let mut b = 1u32;
+        let mut c = 1u32;
+        let metal_g = crate::grooves::groove_bar(metal, 0, &mut a, 0.3);
+        let nu_g = crate::grooves::groove_bar(nu, 0, &mut b, 0.3);
+        let dj_g = crate::grooves::groove_bar(djent, 0, &mut c, 0.3);
+        assert_ne!(metal_g, nu_g);
+        assert_ne!(metal_g, dj_g);
+        assert_ne!(nu_g, dj_g);
+        let nu_kicks = nu_g.iter().filter(|s| s.contains(&36)).count();
+        let dj_hats = dj_g.iter().filter(|s| s.contains(&42)).count();
+        assert!(nu_kicks >= 3, "nu metal kick pocket {nu_kicks}");
+        assert_eq!(dj_hats, 16, "djent hats stay on every 16th");
     }
 
     #[test]

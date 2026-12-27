@@ -77,9 +77,38 @@ function emptyBar(): number[][] {
 }
 
 /** Desktop groove_bar — family-authentic pockets on a 16th grid. */
-export function grooveBar(family: GrooveFamily, bar: number, rng: Rng, wild: number): number[][] {
+export function grooveBar(
+  family: GrooveFamily,
+  bar: number,
+  rng: Rng,
+  wild: number,
+  styleLabel = "",
+): number[][] {
   const g = emptyBar();
   const w = Math.max(0, Math.min(1, wild));
+
+  if (/Nu Metal|Alt Metal|Rap Metal/.test(styleLabel)) {
+    hits(g, KICK, [0, 3, 6, 10]);
+    if (styleLabel.includes("Rap") || rng.chance(0.35)) {
+      push(g[7]!, KICK);
+      push(g[14]!, KICK);
+    }
+    if (styleLabel.includes("Groove") || rng.chance(0.4)) hits(g, SNARE, [8]);
+    else hits(g, SNARE, [4, 12]);
+    hits(g, HAT_C, [0, 2, 4, 6, 8, 10, 12, 14]);
+    if (w > 0.25) push(g[15]!, HAT_O);
+    if (rng.chance(0.4)) push(g[0]!, CRASH);
+    return g;
+  }
+  if (styleLabel.includes("Djent") || styleLabel === "Modern Metal") {
+    hits(g, KICK, [0, 3, 6, 10, 13]);
+    if (styleLabel.includes("Prog")) hits(g, KICK, [1, 8]);
+    else if (styleLabel === "Modern Metal" && rng.chance(0.5)) hits(g, KICK, [2, 8, 14]);
+    hits(g, SNARE, [4, 12]);
+    for (let i = 0; i < 16; i++) push(g[i]!, HAT_C);
+    if (rng.chance(0.35)) push(g[0]!, CRASH);
+    return g;
+  }
 
   switch (family) {
     case "fourOnFloor":
@@ -353,6 +382,7 @@ export function renderDrums(
   fill: boolean,
   wild: number,
   rng: Rng,
+  styleLabel = "",
 ): PolyPart {
   const nBars = Math.max(1, bars);
   const part = silentPoly(nBars * STEPS_PER_BAR);
@@ -361,7 +391,7 @@ export function renderDrums(
   const seeds = [rng.next(), rng.next()];
   for (let bar = 0; bar < nBars; bar++) {
     const barRng = new Rng(seeds[bar % 2]! ^ (bar * 0x9e3779b9));
-    let groove = grooveBar(family, bar, barRng, wild);
+    let groove = grooveBar(family, bar, barRng, wild, styleLabel);
     const ghosts = Array(STEPS_PER_BAR).fill(false);
 
     if (level === "light") {

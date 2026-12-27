@@ -354,7 +354,7 @@ fn song_form(genre: Genre, style: GenerateStyle, rng: &mut Rng) -> (Vec<(Section
             &[(Intro, 8), (A, 16), (A, 16), (B, 16), (Outro, 8)],
             &[(A, 16), (B, 16), (A, 16), (B, 16), (Outro, 8)],
         ],
-        Genre::Rock | Genre::Metal => &[
+        Genre::Rock | Genre::Metal | Genre::NuMetal | Genre::Djent => &[
             &[(Intro, 4), (Verse, 8), (Chorus, 8), (Verse, 8), (Chorus, 8), (Solo, 8), (Chorus, 8), (Outro, 8)],
             &[(Intro, 8), (Verse, 8), (Pre, 4), (Chorus, 8), (Verse, 8), (Pre, 4), (Chorus, 8), (Solo, 8), (Chorus, 8), (Outro, 8)],
             &[(Intro, 4), (Chorus, 8), (Verse, 8), (Chorus, 8), (Solo, 8), (Chorus, 8), (Outro, 8)],
@@ -670,7 +670,7 @@ fn style_role_names(style: GenerateStyle, role: TrackRole) -> &'static [&'static
                 &["Slap Bass 1", "Slap Bass 2", "Synth Bass 1", "Neon Finger Bass"]
             } else if has("Reggae") || has("Dancehall") || has("Dub") {
                 &["Finger Bass", "Neon Finger Bass", "Fretless Bass", "Synth Bass 2"]
-            } else if has("Metal") || has("Punk") || has("Rock") {
+            } else if has("Metal") || has("Djent") || has("Punk") || has("Rock") {
                 &["Pick Bass", "Neon Finger Bass", "Slap Bass 1"]
             } else if has("Country") || has("Folk") || has("Bluegrass") {
                 &["Acoustic Bass", "Finger Bass", "Neon Finger Bass"]
@@ -703,6 +703,10 @@ fn style_role_names(style: GenerateStyle, role: TrackRole) -> &'static [&'static
                 &["Acoustic Grand Piano", "Nylon Guitar", "Marimba", "Steel Guitar"]
             } else if has("Country") || has("Folk") || has("Americana") {
                 &["Steel Guitar", "Folk Acoustic", "Acoustic Grand Piano", "Harmonica"]
+            } else if has("Djent") || has("Modern Metal") {
+                &["Metal Guitar", "Distortion Guitar", "Crunch Guitar", "Overdriven Guitar"]
+            } else if has("Nu Metal") || has("Alt Metal") || has("Rap Metal") {
+                &["Distortion Guitar", "Metal Guitar", "Crunch Guitar", "Overdriven Guitar"]
             } else if has("Metal") {
                 &["Distortion Guitar", "Overdriven Guitar", "Metal Guitar", "Crunch Guitar"]
             } else if has("Indie") || has("Punk") || has("Rock") {
@@ -732,6 +736,10 @@ fn style_role_names(style: GenerateStyle, role: TrackRole) -> &'static [&'static
                 &["Tenor Sax", "Jazz Tenor Sax", "Alto Sax", "Trumpet", "Vibraphone", "Clarinet"]
             } else if has("Blues") {
                 &["Harmonica", "Tenor Sax", "Muted Trumpet", "Overdriven Guitar"]
+            } else if has("Djent") || has("Modern Metal") {
+                &["Metal Guitar", "Distortion Guitar", "Crunch Guitar"]
+            } else if has("Nu Metal") || has("Alt Metal") || has("Rap Metal") {
+                &["Distortion Guitar", "Overdriven Guitar", "Metal Guitar", "Crunch Guitar"]
             } else if has("Metal") || has("Punk") {
                 &["Distortion Guitar", "Overdriven Guitar", "Metal Guitar", "Crunch Guitar"]
             } else if has("Rock") || has("Indie") {
@@ -933,7 +941,7 @@ fn instrument_for(
                 ],
                 Funk => &["Slap Bass 1", "Slap Bass 2", "Neon Finger Bass", "Pick Bass"],
                 Ambient => &["Fretless Glow", "Fretless Bass", "Neon Finger Bass", "Warm Pad"],
-                Rock | Metal => &["Pick Bass", "Neon Finger Bass", "Slap Bass 1"],
+                Rock | Metal | NuMetal | Djent => &["Pick Bass", "Neon Finger Bass", "Slap Bass 1"],
                 Country => &["Acoustic Bass", "Finger Bass", "Neon Finger Bass"],
                 _ => &[
                     "Neon Finger Bass",
@@ -987,7 +995,9 @@ fn instrument_for(
                     "Electric Piano 1",
                     "Hammond Rock",
                 ],
-                Metal => &["Distortion Guitar", "Overdriven Guitar", "Metal Guitar", "Crunch Guitar"],
+                Metal | NuMetal | Djent => {
+                    &["Distortion Guitar", "Overdriven Guitar", "Metal Guitar", "Crunch Guitar"]
+                }
                 Reggae => &["Drawbar Organ", "Clean Electric", "Clean Electric Guitar", "Nylon Guitar"],
                 Latin | Bossa => &[
                     "Nylon Guitar",
@@ -1047,7 +1057,7 @@ fn instrument_for(
                     "Alto Sax",
                     "Voice Oohs",
                 ],
-                Rock | Metal => &[
+                Rock | Metal | NuMetal | Djent => &[
                     "Overdriven Guitar",
                     "Distortion Guitar",
                     "Charang Lead",
@@ -2543,6 +2553,41 @@ mod tests {
                 "{msg}: chorus should bring in more of the band than the verse ({} vs {})",
                 playing(chorus),
                 playing(verse)
+            );
+        }
+    }
+
+    #[test]
+    fn nu_metal_and_djent_songs_generate() {
+        for label in [
+            "Nu Metal",
+            "Alt Metal",
+            "Rap Metal",
+            "Nu Metal Groove",
+            "Djent",
+            "Prog Djent",
+            "Modern Metal",
+        ] {
+            let mut project = Project::blank();
+            let mut state = SongState {
+                seed: 11,
+                style: GenerateStyle::named(label).unwrap(),
+                ..SongState::default()
+            };
+            apply_generate_song(&mut project, &mut state, false).unwrap_or_else(|e| panic!("{label}: {e}"));
+            assert!(!project.scenes.is_empty(), "{label} wrote no scenes");
+            let drum = project.tracks.iter().find(|t| t.name == "Drums").expect("drums");
+            let kit = drum
+                .instrument
+                .and_then(|id| project.instrument(id))
+                .map(|i| i.name.as_str())
+                .unwrap_or("");
+            assert_eq!(kit, "Metal Kit", "{label} drums used {kit}");
+            let bpm = project.tempo_bpm;
+            let home = state.style.bpm();
+            assert!(
+                (bpm - home).abs() <= 4.0,
+                "{label} tempo {bpm} drifted from {home}"
             );
         }
     }

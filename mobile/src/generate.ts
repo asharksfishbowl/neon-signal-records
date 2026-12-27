@@ -378,7 +378,12 @@ export const STYLES: StyleInfo[] = (
     ["Black Metal", "Rock & Metal", 180, "metal"],
     ["Death Metal", "Rock & Metal", 200, "metal"],
     ["Djent", "Rock & Metal", 140, "metal"],
+    ["Prog Djent", "Rock & Metal", 125, "metal"],
+    ["Modern Metal", "Rock & Metal", 150, "metal"],
     ["Nu Metal", "Rock & Metal", 100, "metal"],
+    ["Alt Metal", "Rock & Metal", 96, "metal"],
+    ["Rap Metal", "Rock & Metal", 92, "metal"],
+    ["Nu Metal Groove", "Rock & Metal", 105, "metal"],
     ["Doom Metal", "Rock & Metal", 60, "metal"],
     ["Ska Punk", "Rock & Metal", 170, "ska"],
     ["Cool Jazz", "Jazz & Blues", 110, "jazz"],
@@ -692,7 +697,8 @@ export function applyStyleDefaults(state: GenerateState) {
   } else if (style.family === "metal") {
     state.stepsPerChord = 16;
     state.lengthBeats = 4;
-    state.rhythm = "gallop";
+    state.rhythm =
+      /Nu Metal|Alt Metal|Rap Metal/.test(label) ? "halfTime" : /Djent|Modern Metal/.test(label) ? "syncopated" : "gallop";
   } else if (style.family === "ska") {
     state.stepsPerChord = 16;
     state.lengthBeats = 4;
@@ -731,7 +737,7 @@ export function applyStyleDefaults(state: GenerateState) {
   // Suggest mode from genre bias when switching styles (keep user root).
   if (state.mode === "random") {
     const bias = minorBias(genre);
-    if (bias >= 0.55) state.scale = genre === "metal" || genre === "world" ? "phrygian" : "naturalMinor";
+    if (bias >= 0.55) state.scale = genre === "metal" || genre === "nuMetal" || genre === "djent" || genre === "world" ? "phrygian" : "naturalMinor";
     else if (bias <= 0.2) state.scale = "major";
     else if (genre === "jazz" || genre === "funk" || genre === "rnb") state.scale = "dorian";
     else if (genre === "blues") state.scale = "mixolydian";
@@ -1050,7 +1056,7 @@ function styleRolePool(role: TrackRole, styleLabel: string): InstrumentKind[] {
     if (hasStyle(l, "G-Funk", "Funk", "Phonk")) {
       return ["gm-036-slap-bass-1", "gm-037-slap-bass-2", "gm-038-synth-bass-1", "bass"];
     }
-    if (hasStyle(l, "Metal", "Punk", "Rock")) return ["gm-034-pick-bass", "bass", "gm-036-slap-bass-1"];
+    if (hasStyle(l, "Metal", "Djent", "Punk", "Rock")) return ["gm-034-pick-bass", "bass", "gm-036-slap-bass-1"];
     if (hasStyle(l, "Country", "Folk")) return ["gm-032-acoustic-bass", "bass", "gm-033-finger-bass"];
     if (hasStyle(l, "Drum & Bass", "Jungle", "Neurofunk")) {
       return ["gm-039-synth-bass-2", "gm-038-synth-bass-1", "bass"];
@@ -1072,7 +1078,7 @@ function styleRolePool(role: TrackRole, styleLabel: string): InstrumentKind[] {
       return ["piano", "gm-024-nylon-guitar", "gm-012-marimba"];
     }
     if (hasStyle(l, "Country", "Folk")) return ["gm-025-steel-guitar", "guitar", "piano"];
-    if (hasStyle(l, "Metal")) return ["guitar", "gm-030-distortion-guitar", "gm-029-overdrive-guitar"];
+    if (hasStyle(l, "Metal", "Djent")) return ["guitar", "gm-030-distortion-guitar", "gm-029-overdrive-guitar"];
     if (hasStyle(l, "Indie", "Punk", "Rock")) {
       return ["gm-027-clean-electric", "gm-029-overdrive-guitar", "organ", "epiano"];
     }
@@ -1096,7 +1102,7 @@ function styleRolePool(role: TrackRole, styleLabel: string): InstrumentKind[] {
     if (hasStyle(l, "Jazz", "Bebop", "Swing")) {
       return ["gm-066-tenor-sax", "reed", "gm-065-alto-sax", "gm-056-trumpet"];
     }
-    if (hasStyle(l, "Metal", "Punk")) {
+    if (hasStyle(l, "Metal", "Djent", "Punk")) {
       return ["gm-030-distortion-guitar", "gm-029-overdrive-guitar", "guitar"];
     }
     if (hasStyle(l, "Rock", "Indie")) {
@@ -1127,7 +1133,8 @@ function kitIdForStyle(styleLabel: string, kitName?: string): InstrumentKind {
   if (n.includes("electronic") || n.includes("house") || n.includes("techno") || n.includes("dnb")) {
     return "kit-house";
   }
-  if (n.includes("power") || n.includes("rock") || n.includes("metal")) return "kit-rock";
+  if (n.includes("metal")) return "kit-metal";
+  if (n.includes("power") || n.includes("rock")) return "kit-rock";
   if (n.includes("jazz") || n.includes("brush")) return "kit-jazz";
   if (n.includes("latin") || n.includes("reggae")) return "kit-latin";
   if (n.includes("orch") || n.includes("concert") || n.includes("cinema")) return "kit-orch";
@@ -1141,6 +1148,14 @@ function kitIdForStyle(styleLabel: string, kitName?: string): InstrumentKind {
     return "kit-house";
   }
   if (l.includes("jazz") || l.includes("blues") || l.includes("swing") || l.includes("bebop")) return "kit-jazz";
+  if (
+    l.includes("djent") ||
+    l.includes("nu metal") ||
+    l.includes("alt metal") ||
+    l.includes("rap metal") ||
+    l.includes("modern metal")
+  )
+    return "kit-metal";
   if (l.includes("metal") || l.includes("punk") || l.includes("rock")) return "kit-rock";
   if (l.includes("reggae") || l.includes("dancehall") || l.includes("latin") || l.includes("salsa")) {
     return "kit-latin";
@@ -1200,6 +1215,8 @@ export function roleInstrument(
         case "rock":
           return pick(["organ", "gm-029-overdrive-guitar", "gm-027-clean-electric", "epiano"]);
         case "metal":
+        case "nuMetal":
+        case "djent":
           return pick(["guitar", "gm-030-distortion-guitar", "gm-029-overdrive-guitar"]);
         case "reggae":
           return pick(["organ", "gm-027-clean-electric", "gm-024-nylon-guitar"]);
@@ -1235,6 +1252,8 @@ export function roleInstrument(
           return pick(["epiano", "gm-005-ep-2", "flute", "gm-065-alto-sax"]);
         case "rock":
         case "metal":
+        case "nuMetal":
+        case "djent":
           return pick(["guitar", "gm-029-overdrive-guitar", "gm-030-distortion-guitar", "gm-084-charang"]);
         case "reggae":
           return pick(["gm-022-harmonica", "gm-059-muted-trumpet", "brass", "gm-025-steel-guitar"]);
@@ -1323,6 +1342,7 @@ function fillRoleFromTheory(
       energy >= 3,
       state.wildness,
       theoryRng,
+      style.label,
     );
     // Kits stay nearer to straight — heavy swing on 16th hats reads “off-beat / video game”.
     // Blues/jazz/boom-bap still get pocket swing; four-on-floor stays almost straight.
@@ -1566,6 +1586,8 @@ export function ensembleRange(genre: Genre): [number, number] {
       return [5, 8];
     case "rock":
     case "metal":
+    case "nuMetal":
+    case "djent":
     case "latin":
     case "afro":
     case "world":

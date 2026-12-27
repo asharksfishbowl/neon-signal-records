@@ -705,7 +705,7 @@ fn draw_role_style_row(ui: &mut Ui, state: &mut GenerateState) {
 fn apply_style_timing_defaults(state: &mut GenerateState) {
     state.steps_per_chord = state.style.default_steps();
     state.length_beats = state.style.default_length_beats();
-    state.rhythm = match state.style.family().default_rhythm_label() {
+    state.rhythm = match state.style.rhythm_label() {
         "Swing" => RhythmFeel::Swing,
         "Shuffle" => RhythmFeel::Shuffle,
         "Straight" => RhythmFeel::Straight,

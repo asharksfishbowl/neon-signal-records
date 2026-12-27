@@ -10,6 +10,8 @@ export type Genre =
   | "funk"
   | "rock"
   | "metal"
+  | "nuMetal"
+  | "djent"
   | "jazz"
   | "blues"
   | "reggae"
@@ -265,6 +267,16 @@ function banks(genre: Genre): { maj: string[]; min: string[] } {
         maj: ["i bVI bVII i", "i bII i bVII", "i bVI bIII bVII", "i i bII bVI", "i bII bIII bII", "i V bVI bVII", "i bII bVI bII i i bVII i", "i i bVI bII"],
         min: ["i bVI bVII i", "i bII i bVII", "i bVI bIII bVII", "i iv bVI V", "i i bII bVI", "i bII iv bVII", "i V bVI iv bII i", "i bIII bII i"],
       };
+    case "nuMetal":
+      return {
+        maj: ["i i bVII i", "i bVII i IV", "i bVI i bII", "i iv bVII i", "i bII i i", "i bVI bVII i", "i i iv bVII", "i bVII bVI i"],
+        min: ["i i bVII i", "i bVII i IV", "i bVI i bII", "i iv bVII i", "i bII i i", "i bVI bVII i", "i i iv bVII", "i bVII bVI i"],
+      };
+    case "djent":
+      return {
+        maj: ["i bII i i", "i i bVI bII", "i bII bIII bII", "i iv bII i", "i bVI i bVII", "i i bVII bII", "i bII iv i", "i bIII bII i"],
+        min: ["i bII i i", "i i bVI bII", "i bII bIII bII", "i iv bII i", "i bVI i bVII", "i i bVII bII", "i bII iv i", "i bIII bII i"],
+      };
     case "jazz":
       return {
         maj: ["Imaj7 VI7 ii7 V7 iii7 VI7 ii7 V7", "iii7 VI7 ii7 V7 Imaj7 VI7 ii7 V7", "ii7 V7 Imaj7 VI7 ii7 V7 Imaj7 Imaj7", "Imaj7 Imaj7 ii7 V7 iii7 VI7 ii7 V7", "Imaj7 VI7 ii7 V7 iii7 VI7 ii7 V7 Imaj7 Imaj7 IV7 IV7", "ii7 V7 iii7 VI7 ii7 V7 Imaj7 VI7", "Imaj7 IV7 iii7 VI7 ii7 V7 Imaj7 Imaj7", "Imaj7 vi7 ii7 V7 iii7 VI7 ii7 V7", "iii7 VI7 ii7 V7 Imaj7 IVmaj7 V7 Imaj7"],
@@ -361,6 +373,8 @@ function bridgeBank(genre: Genre, minor: boolean): string[] {
     funk: { maj: ["IV9 IV9 I9 I9", "I7 IV7 bVII7 I7", "V7 IV7 I7 I7"], min: ["IV7 IV7 i7 i7", "i7 bVII7 IV7 i7", "iv7 V7 i7 i7"] },
     rock: { maj: ["IV IV I I", "bVII IV I I", "V IV I I"], min: ["bVII bVI i i", "iv bVII i i", "bVI bVII i V"] },
     metal: { maj: ["bII bVII i i", "bVI iv i i", "bII bVI bVII i"], min: ["bII bVII i i", "bVI iv i i", "bII bVI bVII i"] },
+    nuMetal: { maj: ["i bVII i i", "bVI i bII i", "iv bVII i i"], min: ["i bVII i i", "bVI i bII i", "iv bVII i i"] },
+    djent: { maj: ["i bII i i", "bVI bII i i", "i bVII bII i"], min: ["i bII i i", "bVI bII i i", "i bVII bII i"] },
     reggae: { maj: ["IV IV I I", "V IV I I", "ii V I I"], min: ["iv iv i i", "bVII iv i i", "bVI V i i"] },
     latin: { maj: ["IV V7 I I", "ii7 V7 I I", "IV IV V7 I"], min: ["iv V7 i i", "bVI V7 i i", "iiø V7 i i"] },
     bossa: { maj: ["II7 V7 Imaj7 Imaj7", "iii7 VI7 ii7 V7", "IVmaj7 V7 Imaj7 Imaj7"], min: ["iv7 V7b9 i7 i7", "iiø V7b9 i7 i7", "VI7 iiø V7b9 i7"] },
@@ -381,6 +395,8 @@ export function minorBias(genre: Genre): number {
   switch (genre) {
     case "trap":
     case "metal":
+    case "nuMetal":
+    case "djent":
     case "synthwave":
       return 0.9;
     case "edm":
@@ -568,6 +584,8 @@ export function genreForStyle(label: string, family: string): Genre {
   if (has("Bachata") || has("Merengue") || has("Tango") || has("Reggaeton") || has("Soca")) return "latin";
   if (has("Second Line")) return "jazz";
   if (has("G-Funk")) return "funk";
+  if (has("Djent") || label === "Modern Metal") return "djent";
+  if (has("Nu Metal") || has("Alt Metal") || has("Rap Metal")) return "nuMetal";
   if (has("Pop") && !has("City")) return "pop";
   switch (family) {
     case "fourOnFloor":
