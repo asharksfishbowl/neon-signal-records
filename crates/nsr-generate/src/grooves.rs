@@ -20,6 +20,7 @@ pub(crate) const HAT_C: u8 = 42;
 pub(crate) const HAT_O: u8 = 46;
 pub(crate) const CRASH: u8 = 49;
 pub(crate) const RIDE: u8 = 51;
+const CHINA: u8 = 52;
 const RIDE_BELL: u8 = 53;
 const CONGA_H: u8 = 62;
 const CONGA_L: u8 = 64;
@@ -55,6 +56,47 @@ pub fn groove_bar(
     let wild = wild.clamp(0.0, 1.0);
 
     let label = style.label();
+    if label.contains("Percussive Metal") {
+        // Double-kick chatter, china accents, toms and extra percussion under drop-tuned chugs.
+        hits(&mut g, KICK, &[0, 1, 2, 4, 5, 8, 9, 10, 12, 13]);
+        if label.contains("Drive") {
+            hits(&mut g, KICK, &[3, 6, 7, 11, 14, 15]);
+        }
+        hits(&mut g, SNARE, &[4, 12]);
+        hits(&mut g, HAT_C, &[0, 2, 6, 8, 10, 14]);
+        push(&mut g[0], CHINA);
+        hits(&mut g, TOM_H, &[6]);
+        hits(&mut g, TOM_L, &[14]);
+        hits(&mut g, CONGA_H, &[3, 11]);
+        hits(&mut g, TIMBALE, &[7, 15]);
+        if bar % 2 == 1 {
+            hits(&mut g, TOM_M, &[13, 15]);
+        }
+        if wild > 0.3 {
+            push(&mut g[11], SNARE);
+        }
+        return g;
+    }
+    if label.contains("Modal Alt Metal") {
+        // Punk-metal drive with a stop on the last two sixteenths of odd bars.
+        hits(&mut g, KICK, &[0, 6, 8, 10]);
+        if label.contains("Drive") {
+            hits(&mut g, KICK, &[3, 11, 14]);
+        }
+        hits(&mut g, SNARE, &[4, 12]);
+        hits(&mut g, HAT_C, &[0, 2, 4, 6, 8, 10, 12]);
+        if bar % 2 == 0 {
+            push(&mut g[14], HAT_O);
+        } else {
+            // Stop-start: leave the turnaround empty so the next downbeat hits harder.
+            g[14].clear();
+            g[15].clear();
+        }
+        if rng(seed) < 0.45 {
+            push(&mut g[0], CRASH);
+        }
+        return g;
+    }
     if label.contains("Nu Metal") || label.contains("Alt Metal") || label.contains("Rap Metal") {
         // Syncopated kick, backbeat (or half-time snare), 8th hats — hip-hop pocket under down-tuned riffs.
         hits(&mut g, KICK, &[0, 3, 6, 10]);

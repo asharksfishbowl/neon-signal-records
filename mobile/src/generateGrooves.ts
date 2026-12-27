@@ -59,6 +59,7 @@ const AGOGO = 67;
 const MARACAS = 70;
 const CLAVE = 75;
 const WOOD = 76;
+const CHINA = 52;
 
 export type DrumLevel = "none" | "light" | "full" | "build";
 
@@ -87,6 +88,33 @@ export function grooveBar(
   const g = emptyBar();
   const w = Math.max(0, Math.min(1, wild));
 
+  if (styleLabel.includes("Percussive Metal")) {
+    hits(g, KICK, [0, 1, 2, 4, 5, 8, 9, 10, 12, 13]);
+    if (styleLabel.includes("Drive")) hits(g, KICK, [3, 6, 7, 11, 14, 15]);
+    hits(g, SNARE, [4, 12]);
+    hits(g, HAT_C, [0, 2, 6, 8, 10, 14]);
+    push(g[0]!, CHINA);
+    hits(g, TOM_H, [6]);
+    hits(g, TOM_L, [14]);
+    hits(g, CONGA_H, [3, 11]);
+    hits(g, TIMBALE, [7, 15]);
+    if (bar % 2 === 1) hits(g, TOM_M, [13, 15]);
+    if (w > 0.3) push(g[11]!, SNARE);
+    return g;
+  }
+  if (styleLabel.includes("Modal Alt Metal")) {
+    hits(g, KICK, [0, 6, 8, 10]);
+    if (styleLabel.includes("Drive")) hits(g, KICK, [3, 11, 14]);
+    hits(g, SNARE, [4, 12]);
+    hits(g, HAT_C, [0, 2, 4, 6, 8, 10, 12]);
+    if (bar % 2 === 0) push(g[14]!, HAT_O);
+    else {
+      g[14] = [];
+      g[15] = [];
+    }
+    if (rng.chance(0.45)) push(g[0]!, CRASH);
+    return g;
+  }
   if (/Nu Metal|Alt Metal|Rap Metal/.test(styleLabel)) {
     hits(g, KICK, [0, 3, 6, 10]);
     if (styleLabel.includes("Rap") || rng.chance(0.35)) {

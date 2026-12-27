@@ -137,7 +137,11 @@ impl GenerateStyle {
     /// Rhythm feel for this style. Nu metal sits in half-time; djent stays syncopated.
     pub fn rhythm_label(self) -> &'static str {
         let label = self.label();
-        if label.contains("Nu Metal") || label.contains("Alt Metal") || label.contains("Rap Metal") {
+        if label.contains("Modal Alt Metal") {
+            "Gallop"
+        } else if label.contains("Percussive Metal") {
+            "Dense"
+        } else if label.contains("Nu Metal") || label.contains("Alt Metal") || label.contains("Rap Metal") {
             "Half-time"
         } else if label.contains("Djent") || label == "Modern Metal" {
             "Syncopated"
@@ -462,6 +466,10 @@ pub static STYLES: &[StyleInfo] = &[
     StyleInfo { label: "Alt Metal", region: "Rock & Metal", bpm: 96.0, family: GrooveFamily::Metal, kit: "Metal Kit" },
     StyleInfo { label: "Rap Metal", region: "Rock & Metal", bpm: 92.0, family: GrooveFamily::Metal, kit: "Metal Kit" },
     StyleInfo { label: "Nu Metal Groove", region: "Rock & Metal", bpm: 105.0, family: GrooveFamily::Metal, kit: "Metal Kit" },
+    StyleInfo { label: "Percussive Metal", region: "Rock & Metal", bpm: 128.0, family: GrooveFamily::Metal, kit: "Metal Kit" },
+    StyleInfo { label: "Percussive Metal Drive", region: "Rock & Metal", bpm: 144.0, family: GrooveFamily::Metal, kit: "Metal Kit" },
+    StyleInfo { label: "Modal Alt Metal", region: "Rock & Metal", bpm: 122.0, family: GrooveFamily::Metal, kit: "Metal Kit" },
+    StyleInfo { label: "Modal Alt Metal Drive", region: "Rock & Metal", bpm: 138.0, family: GrooveFamily::Metal, kit: "Metal Kit" },
     StyleInfo { label: "Doom Metal", region: "Rock & Metal", bpm: 60.0, family: GrooveFamily::Metal, kit: "Power Kit" },
     StyleInfo { label: "Ska Punk", region: "Rock & Metal", bpm: 170.0, family: GrooveFamily::Ska, kit: "Power Kit" },
     // ——— Jazz & Blues ———

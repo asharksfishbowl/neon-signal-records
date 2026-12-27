@@ -71,6 +71,8 @@ function isLegato(genre: Genre): boolean {
     genre === "metal" ||
     genre === "nuMetal" ||
     genre === "djent" ||
+    genre === "percMetal" ||
+    genre === "modalMetal" ||
     genre === "bossa" ||
     genre === "blues"
   );
@@ -383,6 +385,25 @@ function compPattern(genre: Genre, energy: number, bar: number, rng: Rng): [numb
             [11, 1],
             [14, 1],
           ];
+    case "percMetal":
+      return energy >= 3
+        ? Array.from({ length: 16 }, (_, i) => [i, 1] as [number, number])
+        : Array.from({ length: 8 }, (_, i) => [i * 2, 2] as [number, number]);
+    case "modalMetal":
+      return bar % 2 === 0
+        ? [
+            [0, 2],
+            [3, 1],
+            [6, 2],
+            [10, 2],
+            [13, 1],
+          ]
+        : [
+            [0, 2],
+            [3, 1],
+            [6, 2],
+            [10, 3],
+          ];
     case "reggae":
       return [
         [2, 1],
@@ -469,18 +490,26 @@ function compPattern(genre: Genre, energy: number, bar: number, rng: Rng): [numb
 export function renderHarmony(prog: TheoryChord[], key: number, genre: Genre, energy: number, rng: Rng): PolyPart {
   const bars = Math.max(1, prog.length);
   const part = silentPoly(bars * STEPS_PER_BAR);
-  const heavy = genre === "metal" || genre === "nuMetal" || genre === "djent";
-  const lo = genre === "djent" ? 36 : heavy ? 40 : genre === "rock" ? 48 : 50;
-  const hi = genre === "djent" ? 60 : heavy ? 64 : genre === "rock" ? 72 : 76;
+  const heavy =
+    genre === "metal" || genre === "nuMetal" || genre === "djent" || genre === "percMetal" || genre === "modalMetal";
+  const lo = genre === "djent" || genre === "percMetal" ? 36 : heavy ? 40 : genre === "rock" ? 48 : 50;
+  const hi = genre === "djent" || genre === "percMetal" ? 60 : heavy ? 64 : genre === "rock" ? 72 : 76;
   let prev: number[] = [];
 
   for (let bar = 0; bar < bars; bar++) {
     const chord = prog[bar]!;
     let voicing: number[];
-    if (genre === "metal" || genre === "nuMetal" || genre === "djent") {
-      const floor = genre === "djent" ? 36 : 40;
+    if (genre === "metal" || genre === "nuMetal" || genre === "djent" || genre === "percMetal" || genre === "modalMetal") {
+      const floor = genre === "djent" || genre === "percMetal" ? 36 : 40;
       const r = floor + ((rootPc(chord, key) + 8) % 12);
-      voicing = genre === "djent" ? [r, r + 7] : genre === "nuMetal" ? [r, r + 5, r + 12] : [r, r + 7, r + 12];
+      voicing =
+        genre === "djent"
+          ? [r, r + 7]
+          : genre === "nuMetal"
+            ? [r, r + 5, r + 12]
+            : genre === "percMetal"
+              ? [r, r + 6, r + 12]
+              : [r, r + 7, r + 12];
     } else {
       voicing = voiceLead(chord, key, prev, lo, hi);
     }
@@ -683,6 +712,20 @@ export function renderBass(prog: TheoryChord[], key: number, genre: Genre, energ
           [10, "root", 1],
           [13, "root", 1],
           [15, "approach", 1],
+        ];
+        break;
+      case "percMetal":
+        pat = Array.from({ length: 16 }, (_, i) => [i, i % 8 === 6 ? "octave" : "root", 1]);
+        break;
+      case "modalMetal":
+        pat = [
+          [0, "root", 2],
+          [2, "octave", 2],
+          [4, "root", 2],
+          [6, "fifth", 2],
+          [8, "root", 2],
+          [10, "octave", 2],
+          [12, "root", 2],
         ];
         break;
       case "country":

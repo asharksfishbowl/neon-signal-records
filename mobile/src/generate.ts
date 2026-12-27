@@ -384,6 +384,10 @@ export const STYLES: StyleInfo[] = (
     ["Alt Metal", "Rock & Metal", 96, "metal"],
     ["Rap Metal", "Rock & Metal", 92, "metal"],
     ["Nu Metal Groove", "Rock & Metal", 105, "metal"],
+    ["Percussive Metal", "Rock & Metal", 128, "metal"],
+    ["Percussive Metal Drive", "Rock & Metal", 144, "metal"],
+    ["Modal Alt Metal", "Rock & Metal", 122, "metal"],
+    ["Modal Alt Metal Drive", "Rock & Metal", 138, "metal"],
     ["Doom Metal", "Rock & Metal", 60, "metal"],
     ["Ska Punk", "Rock & Metal", 170, "ska"],
     ["Cool Jazz", "Jazz & Blues", 110, "jazz"],
@@ -697,8 +701,15 @@ export function applyStyleDefaults(state: GenerateState) {
   } else if (style.family === "metal") {
     state.stepsPerChord = 16;
     state.lengthBeats = 4;
-    state.rhythm =
-      /Nu Metal|Alt Metal|Rap Metal/.test(label) ? "halfTime" : /Djent|Modern Metal/.test(label) ? "syncopated" : "gallop";
+    state.rhythm = /Modal Alt Metal/.test(label)
+      ? "gallop"
+      : /Percussive Metal/.test(label)
+        ? "dense"
+        : /Nu Metal|Alt Metal|Rap Metal/.test(label)
+          ? "halfTime"
+          : /Djent|Modern Metal/.test(label)
+            ? "syncopated"
+            : "gallop";
   } else if (style.family === "ska") {
     state.stepsPerChord = 16;
     state.lengthBeats = 4;
@@ -737,7 +748,7 @@ export function applyStyleDefaults(state: GenerateState) {
   // Suggest mode from genre bias when switching styles (keep user root).
   if (state.mode === "random") {
     const bias = minorBias(genre);
-    if (bias >= 0.55) state.scale = genre === "metal" || genre === "nuMetal" || genre === "djent" || genre === "world" ? "phrygian" : "naturalMinor";
+    if (bias >= 0.55) state.scale = genre === "metal" || genre === "nuMetal" || genre === "djent" || genre === "percMetal" || genre === "modalMetal" || genre === "world" ? "phrygian" : "naturalMinor";
     else if (bias <= 0.2) state.scale = "major";
     else if (genre === "jazz" || genre === "funk" || genre === "rnb") state.scale = "dorian";
     else if (genre === "blues") state.scale = "mixolydian";
@@ -1153,7 +1164,8 @@ function kitIdForStyle(styleLabel: string, kitName?: string): InstrumentKind {
     l.includes("nu metal") ||
     l.includes("alt metal") ||
     l.includes("rap metal") ||
-    l.includes("modern metal")
+    l.includes("modern metal") ||
+    l.includes("percussive metal")
   )
     return "kit-metal";
   if (l.includes("metal") || l.includes("punk") || l.includes("rock")) return "kit-rock";
@@ -1217,6 +1229,8 @@ export function roleInstrument(
         case "metal":
         case "nuMetal":
         case "djent":
+        case "percMetal":
+        case "modalMetal":
           return pick(["guitar", "gm-030-distortion-guitar", "gm-029-overdrive-guitar"]);
         case "reggae":
           return pick(["organ", "gm-027-clean-electric", "gm-024-nylon-guitar"]);
@@ -1254,6 +1268,8 @@ export function roleInstrument(
         case "metal":
         case "nuMetal":
         case "djent":
+        case "percMetal":
+        case "modalMetal":
           return pick(["guitar", "gm-029-overdrive-guitar", "gm-030-distortion-guitar", "gm-084-charang"]);
         case "reggae":
           return pick(["gm-022-harmonica", "gm-059-muted-trumpet", "brass", "gm-025-steel-guitar"]);
@@ -1588,6 +1604,8 @@ export function ensembleRange(genre: Genre): [number, number] {
     case "metal":
     case "nuMetal":
     case "djent":
+    case "percMetal":
+    case "modalMetal":
     case "latin":
     case "afro":
     case "world":

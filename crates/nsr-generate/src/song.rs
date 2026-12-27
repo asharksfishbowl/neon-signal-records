@@ -354,7 +354,7 @@ fn song_form(genre: Genre, style: GenerateStyle, rng: &mut Rng) -> (Vec<(Section
             &[(Intro, 8), (A, 16), (A, 16), (B, 16), (Outro, 8)],
             &[(A, 16), (B, 16), (A, 16), (B, 16), (Outro, 8)],
         ],
-        Genre::Rock | Genre::Metal | Genre::NuMetal | Genre::Djent => &[
+        Genre::Rock | Genre::Metal | Genre::NuMetal | Genre::Djent | Genre::PercMetal | Genre::ModalMetal => &[
             &[(Intro, 4), (Verse, 8), (Chorus, 8), (Verse, 8), (Chorus, 8), (Solo, 8), (Chorus, 8), (Outro, 8)],
             &[(Intro, 8), (Verse, 8), (Pre, 4), (Chorus, 8), (Verse, 8), (Pre, 4), (Chorus, 8), (Solo, 8), (Chorus, 8), (Outro, 8)],
             &[(Intro, 4), (Chorus, 8), (Verse, 8), (Chorus, 8), (Solo, 8), (Chorus, 8), (Outro, 8)],
@@ -705,6 +705,8 @@ fn style_role_names(style: GenerateStyle, role: TrackRole) -> &'static [&'static
                 &["Steel Guitar", "Folk Acoustic", "Acoustic Grand Piano", "Harmonica"]
             } else if has("Djent") || has("Modern Metal") {
                 &["Metal Guitar", "Distortion Guitar", "Crunch Guitar", "Overdriven Guitar"]
+            } else if has("Percussive Metal") || has("Modal Alt Metal") {
+                &["Distortion Guitar", "Metal Guitar", "Crunch Guitar", "Overdriven Guitar"]
             } else if has("Nu Metal") || has("Alt Metal") || has("Rap Metal") {
                 &["Distortion Guitar", "Metal Guitar", "Crunch Guitar", "Overdriven Guitar"]
             } else if has("Metal") {
@@ -738,6 +740,8 @@ fn style_role_names(style: GenerateStyle, role: TrackRole) -> &'static [&'static
                 &["Harmonica", "Tenor Sax", "Muted Trumpet", "Overdriven Guitar"]
             } else if has("Djent") || has("Modern Metal") {
                 &["Metal Guitar", "Distortion Guitar", "Crunch Guitar"]
+            } else if has("Percussive Metal") || has("Modal Alt Metal") {
+                &["Distortion Guitar", "Overdriven Guitar", "Metal Guitar", "Crunch Guitar"]
             } else if has("Nu Metal") || has("Alt Metal") || has("Rap Metal") {
                 &["Distortion Guitar", "Overdriven Guitar", "Metal Guitar", "Crunch Guitar"]
             } else if has("Metal") || has("Punk") {
@@ -941,7 +945,9 @@ fn instrument_for(
                 ],
                 Funk => &["Slap Bass 1", "Slap Bass 2", "Neon Finger Bass", "Pick Bass"],
                 Ambient => &["Fretless Glow", "Fretless Bass", "Neon Finger Bass", "Warm Pad"],
-                Rock | Metal | NuMetal | Djent => &["Pick Bass", "Neon Finger Bass", "Slap Bass 1"],
+                Rock | Metal | NuMetal | Djent | PercMetal | ModalMetal => {
+                    &["Pick Bass", "Neon Finger Bass", "Slap Bass 1"]
+                }
                 Country => &["Acoustic Bass", "Finger Bass", "Neon Finger Bass"],
                 _ => &[
                     "Neon Finger Bass",
@@ -995,7 +1001,7 @@ fn instrument_for(
                     "Electric Piano 1",
                     "Hammond Rock",
                 ],
-                Metal | NuMetal | Djent => {
+                Metal | NuMetal | Djent | PercMetal | ModalMetal => {
                     &["Distortion Guitar", "Overdriven Guitar", "Metal Guitar", "Crunch Guitar"]
                 }
                 Reggae => &["Drawbar Organ", "Clean Electric", "Clean Electric Guitar", "Nylon Guitar"],
@@ -1057,7 +1063,7 @@ fn instrument_for(
                     "Alto Sax",
                     "Voice Oohs",
                 ],
-                Rock | Metal | NuMetal | Djent => &[
+                Rock | Metal | NuMetal | Djent | PercMetal | ModalMetal => &[
                     "Overdriven Guitar",
                     "Distortion Guitar",
                     "Charang Lead",
@@ -1497,7 +1503,11 @@ pub fn apply_generate_song(
     };
     if surprise {
         state.scale = if minor {
-            ScaleKind::Minor
+            if genre == Genre::ModalMetal {
+                ScaleKind::Phrygian
+            } else {
+                ScaleKind::Minor
+            }
         } else {
             ScaleKind::Major
         };
@@ -2567,6 +2577,10 @@ mod tests {
             "Djent",
             "Prog Djent",
             "Modern Metal",
+            "Percussive Metal",
+            "Percussive Metal Drive",
+            "Modal Alt Metal",
+            "Modal Alt Metal Drive",
         ] {
             let mut project = Project::blank();
             let mut state = SongState {
