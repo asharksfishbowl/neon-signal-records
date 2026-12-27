@@ -386,6 +386,7 @@ impl InstrumentPreset {
         out.push(Self::melodic_sf("Muted Guitar", "Guitars", 28, 0.58));
         out.push(Self::melodic_sf("Overdriven Guitar", "Guitars", 29, 0.58));
         out.push(Self::melodic_sf("Distortion Guitar", "Guitars", 30, 0.58));
+        out.push(Self::melodic_sf("High-Gain Guitar", "Guitars", 30, 0.58));
         out.push(Self::melodic_sf("Guitar Harmonics", "Guitars", 31, 0.58));
         out.push(Self::melodic_sf("Acoustic Bass", "Bass", 32, 0.64));
         out.push(Self::melodic_sf("Finger Bass", "Bass", 33, 0.64));
@@ -579,6 +580,14 @@ impl InstrumentPreset {
         out.push(Self::melodic_sf("Synth Perc", "Drums", 118, 0.58));
         out.push(Self::melodic_sf("Agogo Bells", "Drums", 113, 0.58));
         out.push(Self::melodic_sf("Woodblock Hits", "Drums", 115, 0.58));
+        // Metal Kit shares Power-kit samples; a named gain bump makes generated metal hit harder.
+        for preset in &mut out {
+            if preset.name == "Metal Kit" {
+                preset.gain = (preset.gain * 1.42).min(0.40);
+            } else if preset.name == "High-Gain Guitar" {
+                preset.gain = (preset.gain * 1.10).min(0.46);
+            }
+        }
         out
     }
 }

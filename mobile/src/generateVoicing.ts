@@ -85,7 +85,8 @@ function syncopation(genre: Genre): number {
   return 0.7;
 }
 
-function keyScale(genre: Genre, minor: boolean): number[] {
+function keyScale(genre: Genre, minor: boolean, scale?: number[]): number[] {
+  if (scale && scale.length) return scale;
   if (genre === "blues") return [0, 3, 4, 5, 7, 10];
   if (!minor && (genre === "pop" || genre === "afro" || genre === "country" || genre === "trap" || genre === "reggae"))
     return [0, 2, 4, 7, 9];
@@ -99,10 +100,10 @@ function keyScale(genre: Genre, minor: boolean): number[] {
   return [0, 2, 3, 5, 7, 8, 10];
 }
 
-function melodyPcs(chord: TheoryChord, key: number, genre: Genre, minor: boolean): number[] {
+function melodyPcs(chord: TheoryChord, key: number, genre: Genre, minor: boolean, scale?: number[]): number[] {
   const chordPcs = corePcs(chord, key);
   const out = [...chordPcs];
-  for (const iv of keyScale(genre, minor)) {
+  for (const iv of keyScale(genre, minor, scale)) {
     const pc = (key + iv) % 12;
     const avoid = chordPcs.some((c) => (c + 1) % 12 === pc);
     if (!avoid && !out.includes(pc)) out.push(pc);
@@ -159,6 +160,7 @@ export function renderMelody(
   minor: boolean,
   shape: MelodyShape,
   rng: Rng,
+  scale?: number[],
 ): MonoPart {
   const bars = Math.max(1, prog.length);
   const part = silentMono(bars * STEPS_PER_BAR);
@@ -195,7 +197,7 @@ export function renderMelody(
   for (let bar = 0; bar < bars; bar++) {
     const chord = prog[bar]!;
     const chordPitches = pitchesIn(corePcs(chord, key), lo, hi);
-    const scalePitches = pitchesIn(melodyPcs(chord, key, genre, minor), lo, hi);
+    const scalePitches = pitchesIn(melodyPcs(chord, key, genre, minor, scale), lo, hi);
     const lastBar = bar + 1 === bars;
     const slot = bar % 4;
     const cadence = lastBar || (slot === 3 && bars > 4 && bar % 8 === 7);

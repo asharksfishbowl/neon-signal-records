@@ -32,7 +32,13 @@ export type ScaleKind =
   | "mixolydian"
   | "phrygian"
   | "lydian"
-  | "harmonicMinor";
+  | "harmonicMinor"
+  | "melodicMinor"
+  | "locrian"
+  | "phrygianDominant"
+  | "blues"
+  | "minorPentatonic"
+  | "majorPentatonic";
 
 export type TrackRole = "melody" | "harmony" | "bass" | "drums";
 export type GenerateMode = "random" | "preset";
@@ -125,6 +131,12 @@ export const SCALES: { id: ScaleKind; label: string }[] = [
   { id: "phrygian", label: "Phrygian" },
   { id: "lydian", label: "Lydian" },
   { id: "harmonicMinor", label: "Harmonic minor" },
+  { id: "melodicMinor", label: "Melodic minor" },
+  { id: "locrian", label: "Locrian" },
+  { id: "phrygianDominant", label: "Phrygian dominant" },
+  { id: "blues", label: "Blues" },
+  { id: "minorPentatonic", label: "Minor pentatonic" },
+  { id: "majorPentatonic", label: "Major pentatonic" },
 ];
 
 export const ROLES: { id: TrackRole; label: string }[] = [
@@ -570,6 +582,12 @@ const SCALE_INTERVALS: Record<ScaleKind, number[]> = {
   dorian: [0, 2, 3, 5, 7, 9, 10],
   phrygian: [0, 1, 3, 5, 7, 8, 10],
   harmonicMinor: [0, 2, 3, 5, 7, 8, 11],
+  melodicMinor: [0, 2, 3, 5, 7, 9, 11],
+  locrian: [0, 1, 3, 5, 6, 8, 10],
+  phrygianDominant: [0, 1, 4, 5, 7, 8, 10],
+  blues: [0, 3, 5, 6, 7, 10],
+  minorPentatonic: [0, 3, 5, 7, 10],
+  majorPentatonic: [0, 2, 4, 7, 9],
 };
 
 const COLORS = ["#b967ff", "#9a4de8", "#ff8ad8", "#2de2e6", "#ffaa55", "#67b9ff", "#05ffa1", "#ff6b8a"];
@@ -771,7 +789,17 @@ function pick<T>(rand: () => number, arr: T[]): T {
 }
 
 function isMinorScale(scale: ScaleKind): boolean {
-  return scale === "naturalMinor" || scale === "dorian" || scale === "phrygian" || scale === "harmonicMinor";
+  return (
+    scale === "naturalMinor" ||
+    scale === "dorian" ||
+    scale === "phrygian" ||
+    scale === "harmonicMinor" ||
+    scale === "melodicMinor" ||
+    scale === "locrian" ||
+    scale === "phrygianDominant" ||
+    scale === "blues" ||
+    scale === "minorPentatonic"
+  );
 }
 
 function chordIntervals(maj: boolean, seventh: boolean, dim = false): number[] {
@@ -782,7 +810,7 @@ function chordIntervals(maj: boolean, seventh: boolean, dim = false): number[] {
 
 function degreeRoot(keyRootPc: number, scale: ScaleKind, degree: number, octaveMidi: number): number {
   const iv = SCALE_INTERVALS[scale];
-  return octaveMidi + keyRootPc + (iv[degree % 7] ?? 0);
+  return octaveMidi + keyRootPc + (iv[degree % iv.length] ?? 0);
 }
 
 function chordNameSimple(rootMidi: number, maj: boolean, seventh: boolean): string {
@@ -1411,7 +1439,9 @@ function fillRoleFromTheory(
     };
   }
 
-  const part = renderMelody(prog, state.root, genre, minor, shape, theoryRng);
+  const chosenScale =
+    state.scale === "major" || state.scale === "naturalMinor" ? undefined : SCALE_INTERVALS[state.scale];
+  const part = renderMelody(prog, state.root, genre, minor, shape, theoryRng, chosenScale);
   return {
     name: `${label} Mel`,
     notes: part.notes,
@@ -1911,6 +1941,18 @@ function scaleForMac(scale: ScaleKind): string {
       return "lydian";
     case "harmonicMinor":
       return "harmonicMinor";
+    case "melodicMinor":
+      return "melodicMinor";
+    case "locrian":
+      return "locrian";
+    case "phrygianDominant":
+      return "phrygianDominant";
+    case "blues":
+      return "blues";
+    case "minorPentatonic":
+      return "minorPentatonic";
+    case "majorPentatonic":
+      return "majorPentatonic";
     default:
       return "minor";
   }
@@ -1944,7 +1986,13 @@ export async function applyGenerateSong(project: Project, state: GenerateState):
   const matched = STYLES.find((s) => s.label === result.styleLabel);
   if (matched) state.styleId = matched.id;
   const scaleKey = result.scale.toLowerCase();
-  if (scaleKey.includes("harmonic")) state.scale = "harmonicMinor";
+  if (scaleKey.includes("dominant")) state.scale = "phrygianDominant";
+  else if (scaleKey.includes("harmonic")) state.scale = "harmonicMinor";
+  else if (scaleKey.includes("melodic")) state.scale = "melodicMinor";
+  else if (scaleKey.includes("locrian")) state.scale = "locrian";
+  else if (scaleKey.includes("blues")) state.scale = "blues";
+  else if (scaleKey.includes("pentatonic") && scaleKey.includes("minor")) state.scale = "minorPentatonic";
+  else if (scaleKey.includes("pentatonic")) state.scale = "majorPentatonic";
   else if (scaleKey.includes("dorian")) state.scale = "dorian";
   else if (scaleKey.includes("mixo")) state.scale = "mixolydian";
   else if (scaleKey.includes("phryg")) state.scale = "phrygian";

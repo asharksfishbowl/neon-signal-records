@@ -8,6 +8,7 @@
 
 use crate::grooves::{groove_bar, CLAP, CRASH, HAT_C, HAT_O, KICK, SNARE, TOM_H, TOM_L, TOM_M};
 use crate::progressions::{answer_phrase, is_vamp_genre, wide_progression};
+use crate::roles::ScaleKind;
 use crate::styles::{GenerateStyle, GrooveFamily};
 
 pub const STEPS_PER_BAR: usize = 16;
@@ -1446,37 +1447,45 @@ fn syncopation(genre: Genre) -> f32 {
 }
 
 /// Scale the melody draws passing tones from.
-fn key_scale(genre: Genre, minor: bool) -> &'static [u8] {
-    match (genre, minor) {
-        (Genre::Blues, _) => &[0, 3, 4, 5, 7, 10],
-        (Genre::Pop | Genre::Afro | Genre::Country | Genre::Trap | Genre::Reggae, false) => {
-            &[0, 2, 4, 7, 9]
-        }
-        (Genre::Pop | Genre::Afro | Genre::Trap | Genre::Reggae | Genre::HipHop, true) => {
-            &[0, 3, 5, 7, 10]
-        }
-        (Genre::World, true) => &[0, 1, 4, 5, 7, 8, 10],
-        // Phrygian: the b2 is the hook.
-        (Genre::ModalMetal, _) => &[0, 1, 3, 5, 7, 8, 10],
-        // Locrian-ish colour for tritones and chromatic chugs.
-        (Genre::PercMetal, _) => &[0, 1, 3, 5, 6, 7, 10],
-        // Lydian (raised 4th) and Dorian colour.
-        (Genre::Impressionist, false) => &[0, 2, 4, 6, 7, 9, 11],
-        (Genre::Impressionist, true) => &[0, 2, 3, 5, 7, 9, 10],
-        // Harmonic minor: the raised 7th is the leading tone.
-        (Genre::Baroque | Genre::Classical | Genre::Romantic, true) => &[0, 2, 3, 5, 7, 8, 11],
-        (_, false) => &[0, 2, 4, 5, 7, 9, 11],
-        (Genre::Funk | Genre::RnB | Genre::Jazz, true) => &[0, 2, 3, 5, 7, 9, 10],
-        (_, true) => &[0, 2, 3, 5, 7, 8, 10],
+///
+/// A specific mode or pentatonic is honored as chosen. Natural minor and major
+/// keep the genre's home colour (blues scale, Phrygian metal, Dorian jazz).
+fn key_scale(genre: Genre, scale: ScaleKind) -> &'static [u8] {
+    match scale {
+        ScaleKind::Major | ScaleKind::Minor => match (genre, scale.is_minor()) {
+            (Genre::Blues, _) => ScaleKind::Blues.intervals(),
+            (Genre::Pop | Genre::Afro | Genre::Country | Genre::Trap | Genre::Reggae, false) => {
+                ScaleKind::MajorPentatonic.intervals()
+            }
+            (Genre::Pop | Genre::Afro | Genre::Trap | Genre::Reggae | Genre::HipHop, true) => {
+                ScaleKind::MinorPentatonic.intervals()
+            }
+            (Genre::World, true) => ScaleKind::PhrygianDominant.intervals(),
+            // Phrygian: the b2 is the hook.
+            (Genre::ModalMetal, _) => ScaleKind::Phrygian.intervals(),
+            // Locrian-ish colour for tritones and chromatic chugs.
+            (Genre::PercMetal, _) => &[0, 1, 3, 5, 6, 7, 10],
+            // Lydian (raised 4th) and Dorian colour.
+            (Genre::Impressionist, false) => ScaleKind::Lydian.intervals(),
+            (Genre::Impressionist, true) => ScaleKind::Dorian.intervals(),
+            // Harmonic minor: the raised 7th is the leading tone.
+            (Genre::Baroque | Genre::Classical | Genre::Romantic, true) => {
+                ScaleKind::HarmonicMinor.intervals()
+            }
+            (_, false) => ScaleKind::Major.intervals(),
+            (Genre::Funk | Genre::RnB | Genre::Jazz, true) => ScaleKind::Dorian.intervals(),
+            (_, true) => ScaleKind::Minor.intervals(),
+        },
+        other => other.intervals(),
     }
 }
 
 /// Melody pitch classes over a chord: chord tones plus scale tones that aren't
 /// "avoid notes" (a half step above a chord tone).
-fn melody_pcs(chord: &Chord, key: u8, genre: Genre, minor: bool) -> Vec<u8> {
+fn melody_pcs(chord: &Chord, key: u8, genre: Genre, scale: ScaleKind) -> Vec<u8> {
     let chord_pcs = chord.core_pcs(key);
     let mut out = chord_pcs.clone();
-    for &iv in key_scale(genre, minor) {
+    for &iv in key_scale(genre, scale) {
         let pc = (key + iv) % 12;
         let avoid = chord_pcs.iter().any(|&c| (c + 1) % 12 == pc);
         if !avoid && !out.contains(&pc) {
@@ -1542,7 +1551,7 @@ pub fn render_melody(
     prog: &[Chord],
     key: u8,
     genre: Genre,
-    minor: bool,
+    scale: ScaleKind,
     shape: MelodyShape,
     rng: &mut Rng,
 ) -> Part {
@@ -1584,7 +1593,7 @@ pub fn render_melody(
                 chord_pitches = rootless;
             }
         }
-        let scale_pitches = pitches_in(&melody_pcs(chord, key, genre, minor), lo, hi);
+        let scale_pitches = pitches_in(&melody_pcs(chord, key, genre, scale), lo, hi);
         let last_bar = bar + 1 == bars;
         let slot = bar % 4;
         let cadence = last_bar || (slot == 3 && bars > 4 && bar % 8 == 7);
@@ -2739,7 +2748,7 @@ mod tests {
     fn melody_lands_chord_tones_on_downbeats() {
         let prog = parse_progression("I V vi IV");
         let mut rng = Rng::new(7);
-        let m = render_melody(&prog, 0, Genre::Pop, false, MelodyShape::Chorus, &mut rng);
+        let m = render_melody(&prog, 0, Genre::Pop, ScaleKind::Major, MelodyShape::Chorus, &mut rng);
         assert_eq!(m.notes.len(), 64);
         for (bar, chord) in prog.iter().enumerate() {
             let first = (0..STEPS_PER_BAR)
@@ -2907,7 +2916,14 @@ mod tests {
         let key = 9;
         for seed in 1..12 {
             let mut rng = Rng::new(seed);
-            let m = render_melody(&prog, key, Genre::Cinematic, true, MelodyShape::Verse, &mut rng);
+            let m = render_melody(
+                &prog,
+                key,
+                Genre::Cinematic,
+                ScaleKind::Minor,
+                MelodyShape::Verse,
+                &mut rng,
+            );
             for (bar, chord) in prog.iter().enumerate() {
                 let first = (0..STEPS_PER_BAR)
                     .map(|s| m.notes[bar * STEPS_PER_BAR + s])

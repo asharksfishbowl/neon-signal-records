@@ -9,8 +9,8 @@ use nsr_generate::{ScaleKind as SharedScale, SongState};
 use super::generate::{GenerateState, ScaleKind};
 
 pub use nsr_generate::song::{
-    balance_ensemble_levels, ensure_play_along_track, pick_ensemble_size, play_along_instrument_name,
-    resize_ensemble_for_band,
+    balance_ensemble_levels, ensure_play_along_track, harden_metal_guitars, pick_ensemble_size,
+    play_along_instrument_name, resize_ensemble_for_band,
 };
 
 fn to_shared_scale(scale: ScaleKind) -> SharedScale {
@@ -22,6 +22,12 @@ fn to_shared_scale(scale: ScaleKind) -> SharedScale {
         ScaleKind::Phrygian => SharedScale::Phrygian,
         ScaleKind::Lydian => SharedScale::Lydian,
         ScaleKind::HarmonicMinor => SharedScale::HarmonicMinor,
+        ScaleKind::MelodicMinor => SharedScale::MelodicMinor,
+        ScaleKind::Locrian => SharedScale::Locrian,
+        ScaleKind::PhrygianDominant => SharedScale::PhrygianDominant,
+        ScaleKind::Blues => SharedScale::Blues,
+        ScaleKind::MinorPentatonic => SharedScale::MinorPentatonic,
+        ScaleKind::MajorPentatonic => SharedScale::MajorPentatonic,
     }
 }
 
@@ -34,6 +40,12 @@ fn from_shared_scale(scale: SharedScale) -> ScaleKind {
         SharedScale::Phrygian => ScaleKind::Phrygian,
         SharedScale::Lydian => ScaleKind::Lydian,
         SharedScale::HarmonicMinor => ScaleKind::HarmonicMinor,
+        SharedScale::MelodicMinor => ScaleKind::MelodicMinor,
+        SharedScale::Locrian => ScaleKind::Locrian,
+        SharedScale::PhrygianDominant => ScaleKind::PhrygianDominant,
+        SharedScale::Blues => ScaleKind::Blues,
+        SharedScale::MinorPentatonic => ScaleKind::MinorPentatonic,
+        SharedScale::MajorPentatonic => ScaleKind::MajorPentatonic,
     }
 }
 

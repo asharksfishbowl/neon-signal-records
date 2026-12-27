@@ -20,6 +20,12 @@ fn parse_scale(s: &str) -> ScaleKind {
         "phrygian" => ScaleKind::Phrygian,
         "lydian" => ScaleKind::Lydian,
         "harmonicminor" | "harmonic_minor" | "harmonic-minor" => ScaleKind::HarmonicMinor,
+        "melodicminor" | "melodic_minor" | "melodic-minor" => ScaleKind::MelodicMinor,
+        "locrian" => ScaleKind::Locrian,
+        "phrygiandominant" | "phrygian_dominant" | "phrygian-dominant" => ScaleKind::PhrygianDominant,
+        "blues" => ScaleKind::Blues,
+        "minorpentatonic" | "minor_pentatonic" | "minor-pentatonic" => ScaleKind::MinorPentatonic,
+        "majorpentatonic" | "major_pentatonic" | "major-pentatonic" => ScaleKind::MajorPentatonic,
         _ => ScaleKind::Minor,
     }
 }

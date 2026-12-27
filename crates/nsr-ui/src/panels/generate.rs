@@ -97,7 +97,29 @@ pub enum ScaleKind {
     Phrygian,
     Lydian,
     HarmonicMinor,
+    MelodicMinor,
+    Locrian,
+    PhrygianDominant,
+    Blues,
+    MinorPentatonic,
+    MajorPentatonic,
 }
+
+const ALL_SCALES: [ScaleKind; 13] = [
+    ScaleKind::Minor,
+    ScaleKind::Major,
+    ScaleKind::Dorian,
+    ScaleKind::Mixolydian,
+    ScaleKind::Phrygian,
+    ScaleKind::Lydian,
+    ScaleKind::HarmonicMinor,
+    ScaleKind::MelodicMinor,
+    ScaleKind::Locrian,
+    ScaleKind::PhrygianDominant,
+    ScaleKind::Blues,
+    ScaleKind::MinorPentatonic,
+    ScaleKind::MajorPentatonic,
+];
 
 impl ScaleKind {
     fn label(self) -> &'static str {
@@ -109,23 +131,31 @@ impl ScaleKind {
             Self::Phrygian => "Phrygian",
             Self::Lydian => "Lydian",
             Self::HarmonicMinor => "Harmonic minor",
+            Self::MelodicMinor => "Melodic minor",
+            Self::Locrian => "Locrian",
+            Self::PhrygianDominant => "Phrygian dominant",
+            Self::Blues => "Blues",
+            Self::MinorPentatonic => "Minor pentatonic",
+            Self::MajorPentatonic => "Major pentatonic",
         }
     }
 
     /// Scale degrees in semitones from root.
-    fn intervals(self) -> [u8; 7] {
+    fn intervals(self) -> &'static [u8] {
         match self {
-            Self::Major | Self::Lydian | Self::Mixolydian => match self {
-                Self::Lydian => [0, 2, 4, 6, 7, 9, 11],
-                Self::Mixolydian => [0, 2, 4, 5, 7, 9, 10],
-                _ => [0, 2, 4, 5, 7, 9, 11],
-            },
-            Self::Minor | Self::Dorian | Self::Phrygian | Self::HarmonicMinor => match self {
-                Self::Dorian => [0, 2, 3, 5, 7, 9, 10],
-                Self::Phrygian => [0, 1, 3, 5, 7, 8, 10],
-                Self::HarmonicMinor => [0, 2, 3, 5, 7, 8, 11],
-                _ => [0, 2, 3, 5, 7, 8, 10],
-            },
+            Self::Major => &[0, 2, 4, 5, 7, 9, 11],
+            Self::Minor => &[0, 2, 3, 5, 7, 8, 10],
+            Self::Dorian => &[0, 2, 3, 5, 7, 9, 10],
+            Self::Mixolydian => &[0, 2, 4, 5, 7, 9, 10],
+            Self::Phrygian => &[0, 1, 3, 5, 7, 8, 10],
+            Self::Lydian => &[0, 2, 4, 6, 7, 9, 11],
+            Self::HarmonicMinor => &[0, 2, 3, 5, 7, 8, 11],
+            Self::MelodicMinor => &[0, 2, 3, 5, 7, 9, 11],
+            Self::Locrian => &[0, 1, 3, 5, 6, 8, 10],
+            Self::PhrygianDominant => &[0, 1, 4, 5, 7, 8, 10],
+            Self::Blues => &[0, 3, 5, 6, 7, 10],
+            Self::MinorPentatonic => &[0, 3, 5, 7, 10],
+            Self::MajorPentatonic => &[0, 2, 4, 7, 9],
         }
     }
 
@@ -133,13 +163,21 @@ impl ScaleKind {
     pub(crate) fn is_minor(self) -> bool {
         matches!(
             self,
-            Self::Minor | Self::Dorian | Self::Phrygian | Self::HarmonicMinor
+            Self::Minor
+                | Self::Dorian
+                | Self::Phrygian
+                | Self::HarmonicMinor
+                | Self::MelodicMinor
+                | Self::Locrian
+                | Self::PhrygianDominant
+                | Self::Blues
+                | Self::MinorPentatonic
         )
     }
 
     fn diatonic_qualities(self) -> [Quality; 7] {
         match self {
-            Self::Major | Self::Lydian => [
+            Self::Major | Self::Lydian | Self::MajorPentatonic => [
                 Quality::Maj,
                 Quality::Min,
                 Quality::Min,
@@ -157,7 +195,39 @@ impl ScaleKind {
                 Quality::Min,
                 Quality::Maj,
             ],
-            Self::Minor | Self::Dorian | Self::Phrygian | Self::HarmonicMinor => [
+            Self::Locrian => [
+                Quality::Dim,
+                Quality::Maj,
+                Quality::Min,
+                Quality::Min,
+                Quality::Dim,
+                Quality::Maj,
+                Quality::Min,
+            ],
+            Self::PhrygianDominant => [
+                Quality::Maj,
+                Quality::Maj,
+                Quality::Dim,
+                Quality::Min,
+                Quality::Dim,
+                Quality::Maj,
+                Quality::Min,
+            ],
+            Self::MelodicMinor => [
+                Quality::Min,
+                Quality::Min,
+                Quality::Maj,
+                Quality::Maj,
+                Quality::Maj,
+                Quality::Dim,
+                Quality::Dim,
+            ],
+            Self::Minor
+            | Self::Dorian
+            | Self::Phrygian
+            | Self::HarmonicMinor
+            | Self::Blues
+            | Self::MinorPentatonic => [
                 Quality::Min,
                 Quality::Dim,
                 Quality::Maj,
@@ -398,7 +468,7 @@ impl ChordSpec {
             return r;
         }
         let iv = scale.intervals();
-        let deg = (self.degree as usize) % 7;
+        let deg = (self.degree as usize) % iv.len().max(1);
         let midi = octave_base as i16 + key_root as i16 + iv[deg] as i16;
         midi.clamp(24, 96) as u8
     }
@@ -516,15 +586,7 @@ pub fn draw_generate_view(
 
     ui.horizontal_wrapped(|ui| {
         ui.label("Scale");
-        for s in [
-            ScaleKind::Minor,
-            ScaleKind::Major,
-            ScaleKind::Dorian,
-            ScaleKind::Mixolydian,
-            ScaleKind::Phrygian,
-            ScaleKind::Lydian,
-            ScaleKind::HarmonicMinor,
-        ] {
+        for s in ALL_SCALES {
             ui.selectable_value(&mut state.scale, s, s.label());
         }
     });
@@ -870,17 +932,9 @@ pub fn draw_generate_window(
                 ui.label("Scale");
                 egui::ComboBox::from_id_salt("gen_scale")
                     .selected_text(state.scale.label())
-                    .width(140.0)
+                    .width(168.0)
                     .show_ui(ui, |ui| {
-                        for s in [
-                            ScaleKind::Minor,
-                            ScaleKind::Major,
-                            ScaleKind::Dorian,
-                            ScaleKind::Mixolydian,
-                            ScaleKind::Phrygian,
-                            ScaleKind::Lydian,
-                            ScaleKind::HarmonicMinor,
-                        ] {
+                        for s in ALL_SCALES {
                             ui.selectable_value(&mut state.scale, s, s.label());
                         }
                     });
@@ -1120,11 +1174,10 @@ fn random_progression(state: &GenerateState) -> Vec<(String, ChordSpec)> {
                     _ => Quality::Dim,
                 };
             }
+            let iv = state.scale.intervals();
             let name = format!(
                 "{}{}",
-                NOTE_NAMES[((state.root as usize)
-                    + state.scale.intervals()[d as usize % 7] as usize)
-                    % 12],
+                NOTE_NAMES[((state.root as usize) + iv[d as usize % iv.len()] as usize) % 12],
                 q.label_suffix(),
             );
             (name, ChordSpec::degree(d, q))
@@ -1935,7 +1988,7 @@ pub fn apply_generate_band(
     project: &mut Project,
     state: &mut GenerateState,
 ) -> Result<String, String> {
-    use super::generate_song::{pick_ensemble_size, resize_ensemble_for_band};
+    use super::generate_song::{harden_metal_guitars, pick_ensemble_size, resize_ensemble_for_band};
     use super::generate_theory::{genre_for, Rng};
 
     project.merge_factory_instruments();
@@ -1951,6 +2004,7 @@ pub fn apply_generate_band(
         parts.push(msg);
     }
     super::generate_song::ensure_play_along_track(project, state.style, state.seed);
+    harden_metal_guitars(project, genre);
     super::generate_song::balance_ensemble_levels(project, &roles);
     let play_voice = super::generate_song::play_along_instrument_name(project)
         .unwrap_or_else(|| "Piano".into());

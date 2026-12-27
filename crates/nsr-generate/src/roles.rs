@@ -37,6 +37,12 @@ pub enum ScaleKind {
     Phrygian,
     Lydian,
     HarmonicMinor,
+    MelodicMinor,
+    Locrian,
+    PhrygianDominant,
+    Blues,
+    MinorPentatonic,
+    MajorPentatonic,
 }
 
 impl ScaleKind {
@@ -49,13 +55,46 @@ impl ScaleKind {
             Self::Phrygian => "Phrygian",
             Self::Lydian => "Lydian",
             Self::HarmonicMinor => "Harmonic minor",
+            Self::MelodicMinor => "Melodic minor",
+            Self::Locrian => "Locrian",
+            Self::PhrygianDominant => "Phrygian dominant",
+            Self::Blues => "Blues",
+            Self::MinorPentatonic => "Minor pentatonic",
+            Self::MajorPentatonic => "Major pentatonic",
+        }
+    }
+
+    /// Scale degrees in semitones from the root.
+    pub fn intervals(self) -> &'static [u8] {
+        match self {
+            Self::Major => &[0, 2, 4, 5, 7, 9, 11],
+            Self::Minor => &[0, 2, 3, 5, 7, 8, 10],
+            Self::Dorian => &[0, 2, 3, 5, 7, 9, 10],
+            Self::Mixolydian => &[0, 2, 4, 5, 7, 9, 10],
+            Self::Phrygian => &[0, 1, 3, 5, 7, 8, 10],
+            Self::Lydian => &[0, 2, 4, 6, 7, 9, 11],
+            Self::HarmonicMinor => &[0, 2, 3, 5, 7, 8, 11],
+            Self::MelodicMinor => &[0, 2, 3, 5, 7, 9, 11],
+            Self::Locrian => &[0, 1, 3, 5, 6, 8, 10],
+            Self::PhrygianDominant => &[0, 1, 4, 5, 7, 8, 10],
+            Self::Blues => &[0, 3, 5, 6, 7, 10],
+            Self::MinorPentatonic => &[0, 3, 5, 7, 10],
+            Self::MajorPentatonic => &[0, 2, 4, 7, 9],
         }
     }
 
     pub fn is_minor(self) -> bool {
         matches!(
             self,
-            Self::Minor | Self::Dorian | Self::Phrygian | Self::HarmonicMinor
+            Self::Minor
+                | Self::Dorian
+                | Self::Phrygian
+                | Self::HarmonicMinor
+                | Self::MelodicMinor
+                | Self::Locrian
+                | Self::PhrygianDominant
+                | Self::Blues
+                | Self::MinorPentatonic
         )
     }
 }

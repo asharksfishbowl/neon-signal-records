@@ -5,7 +5,10 @@
 //! progression and energy, and lays the sections out on the Arrangement
 //! timeline in song order.
 
-use nsr_core::{ArrangementRegion, Clip, InstrumentId, InstrumentKind, Project, TrackKind};
+use nsr_core::{
+    ArrangementRegion, Clip, InstrumentId, InstrumentKind, PluginDescriptor, PluginSlot, Project,
+    TrackKind,
+};
 
 use crate::classical::{compose_piece, piece_for, PieceKind, SectionRole, Voice};
 use crate::ensemble::prefer_drum_kit;
@@ -704,13 +707,13 @@ fn style_role_names(style: GenerateStyle, role: TrackRole) -> &'static [&'static
             } else if has("Country") || has("Folk") || has("Americana") {
                 &["Steel Guitar", "Folk Acoustic", "Acoustic Grand Piano", "Harmonica"]
             } else if has("Djent") || has("Modern Metal") {
-                &["Metal Guitar", "Distortion Guitar", "Crunch Guitar", "Overdriven Guitar"]
+                &["High-Gain Guitar", "Metal Guitar", "Distortion Guitar", "Crunch Guitar"]
             } else if has("Percussive Metal") || has("Modal Alt Metal") {
-                &["Distortion Guitar", "Metal Guitar", "Crunch Guitar", "Overdriven Guitar"]
+                &["High-Gain Guitar", "Distortion Guitar", "Metal Guitar", "Crunch Guitar"]
             } else if has("Nu Metal") || has("Alt Metal") || has("Rap Metal") {
-                &["Distortion Guitar", "Metal Guitar", "Crunch Guitar", "Overdriven Guitar"]
+                &["High-Gain Guitar", "Distortion Guitar", "Metal Guitar", "Crunch Guitar"]
             } else if has("Metal") {
-                &["Distortion Guitar", "Overdriven Guitar", "Metal Guitar", "Crunch Guitar"]
+                &["High-Gain Guitar", "Distortion Guitar", "Overdriven Guitar", "Metal Guitar"]
             } else if has("Indie") || has("Punk") || has("Rock") {
                 &["Clean Electric Guitar", "Overdriven Guitar", "Rock Organ", "Electric Piano 1"]
             } else if has("Nocturne") || has("Piano") || has("Ballad") || has("Singer-Songwriter") {
@@ -739,13 +742,13 @@ fn style_role_names(style: GenerateStyle, role: TrackRole) -> &'static [&'static
             } else if has("Blues") {
                 &["Harmonica", "Tenor Sax", "Muted Trumpet", "Overdriven Guitar"]
             } else if has("Djent") || has("Modern Metal") {
-                &["Metal Guitar", "Distortion Guitar", "Crunch Guitar"]
+                &["High-Gain Guitar", "Metal Guitar", "Distortion Guitar", "Crunch Guitar"]
             } else if has("Percussive Metal") || has("Modal Alt Metal") {
-                &["Distortion Guitar", "Overdriven Guitar", "Metal Guitar", "Crunch Guitar"]
+                &["High-Gain Guitar", "Distortion Guitar", "Overdriven Guitar", "Metal Guitar"]
             } else if has("Nu Metal") || has("Alt Metal") || has("Rap Metal") {
-                &["Distortion Guitar", "Overdriven Guitar", "Metal Guitar", "Crunch Guitar"]
+                &["High-Gain Guitar", "Distortion Guitar", "Overdriven Guitar", "Metal Guitar"]
             } else if has("Metal") || has("Punk") {
-                &["Distortion Guitar", "Overdriven Guitar", "Metal Guitar", "Crunch Guitar"]
+                &["High-Gain Guitar", "Distortion Guitar", "Overdriven Guitar", "Metal Guitar"]
             } else if has("Rock") || has("Indie") {
                 &["Overdriven Guitar", "Clean Electric Guitar", "Charang Lead", "Crunch Guitar"]
             } else if has("Reggae") || has("Dancehall") || has("Ska") {
@@ -929,6 +932,11 @@ fn instrument_for(
     }
     match role {
         TrackRole::Drums => prefer_drum_kit(project, style),
+        TrackRole::Harmony | TrackRole::Melody if dup == 0 && genre_uses_high_gain(genre) => {
+            find_instrument(project, &["High-Gain Guitar"], Some(InstrumentKind::MelodicSf)).or_else(
+                || find_instrument(project, &["Distortion Guitar", "Metal Guitar"], Some(InstrumentKind::MelodicSf)),
+            )
+        }
         TrackRole::Bass => {
             let genre_names: &[&str] = match genre {
                 Edm | Synthwave | Trap => &[
@@ -1001,9 +1009,13 @@ fn instrument_for(
                     "Electric Piano 1",
                     "Hammond Rock",
                 ],
-                Metal | NuMetal | Djent | PercMetal | ModalMetal => {
-                    &["Distortion Guitar", "Overdriven Guitar", "Metal Guitar", "Crunch Guitar"]
-                }
+                Metal | NuMetal | Djent | PercMetal | ModalMetal => &[
+                    "High-Gain Guitar",
+                    "Distortion Guitar",
+                    "Overdriven Guitar",
+                    "Metal Guitar",
+                    "Crunch Guitar",
+                ],
                 Reggae => &["Drawbar Organ", "Clean Electric", "Clean Electric Guitar", "Nylon Guitar"],
                 Latin | Bossa => &[
                     "Nylon Guitar",
@@ -1064,6 +1076,7 @@ fn instrument_for(
                     "Voice Oohs",
                 ],
                 Rock | Metal | NuMetal | Djent | PercMetal | ModalMetal => &[
+                    "High-Gain Guitar",
                     "Overdriven Guitar",
                     "Distortion Guitar",
                     "Charang Lead",
@@ -1183,6 +1196,108 @@ fn generate_track_level(role: TrackRole, dup: usize) -> f32 {
     (base - 0.04 * dup.min(3) as f32).clamp(0.55, 0.88)
 }
 
+fn genre_uses_high_gain(genre: Genre) -> bool {
+    matches!(
+        genre,
+        Genre::Metal | Genre::NuMetal | Genre::Djent | Genre::PercMetal | Genre::ModalMetal
+    )
+}
+
+/// Scale Surprise writes for a genre once major/minor has been chosen.
+fn surprise_scale(genre: Genre, minor: bool, rng: &mut Rng) -> ScaleKind {
+    match genre {
+        Genre::ModalMetal => {
+            if rng.chance(0.4) {
+                ScaleKind::PhrygianDominant
+            } else {
+                ScaleKind::Phrygian
+            }
+        }
+        Genre::PercMetal => {
+            if rng.chance(0.55) {
+                ScaleKind::Locrian
+            } else {
+                ScaleKind::Phrygian
+            }
+        }
+        Genre::Metal | Genre::NuMetal | Genre::Djent if minor => {
+            *rng.pick(&[ScaleKind::Phrygian, ScaleKind::Minor, ScaleKind::Locrian, ScaleKind::HarmonicMinor])
+        }
+        Genre::Blues => ScaleKind::Blues,
+        Genre::Jazz | Genre::Funk | Genre::RnB => {
+            if minor {
+                ScaleKind::Dorian
+            } else {
+                ScaleKind::Mixolydian
+            }
+        }
+        Genre::Impressionist => {
+            if minor {
+                ScaleKind::Dorian
+            } else {
+                ScaleKind::Lydian
+            }
+        }
+        Genre::Classical | Genre::Baroque | Genre::Romantic if minor => ScaleKind::HarmonicMinor,
+        Genre::World if minor => ScaleKind::PhrygianDominant,
+        Genre::Pop | Genre::Afro | Genre::Country | Genre::Trap | Genre::Reggae | Genre::HipHop => {
+            if minor {
+                ScaleKind::MinorPentatonic
+            } else {
+                ScaleKind::MajorPentatonic
+            }
+        }
+        _ if minor => ScaleKind::Minor,
+        _ => ScaleKind::Major,
+    }
+}
+
+fn boost_metal_drums(part: &mut PolyPart) {
+    for vel in &mut part.vels {
+        if *vel > 0 {
+            *vel = (*vel as u16 + 14).min(127) as u8;
+        }
+    }
+}
+
+fn metal_guitar_name(name: &str) -> bool {
+    matches!(name, "High-Gain Guitar" | "Distortion Guitar" | "Metal Guitar")
+}
+
+/// Push metal guitar tracks through a hard saturator so the GM patch reads as high-gain.
+pub fn harden_metal_guitars(project: &mut Project, genre: Genre) {
+    if !genre_uses_high_gain(genre) {
+        return;
+    }
+    let targets: Vec<usize> = project
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, track)| {
+            track
+                .instrument
+                .and_then(|id| project.instrument(id))
+                .is_some_and(|inst| metal_guitar_name(&inst.name))
+        })
+        .map(|(i, _)| i)
+        .collect();
+    for i in targets {
+        let Some(track) = project.tracks.get_mut(i) else {
+            continue;
+        };
+        if track.device_rack.iter().any(|slot| slot.plugin.name == "NSR Soft Clip") {
+            continue;
+        }
+        let mut slot = PluginSlot::new(PluginDescriptor::neon("NSR Soft Clip", "Distortion"));
+        slot.params = vec![
+            ("Drive".into(), 0.82),
+            ("Output".into(), -1.0),
+            ("Mix".into(), 1.0),
+        ];
+        track.device_rack.push(slot);
+    }
+}
+
 /// Set generated track faders below max, with a simple role balance.
 pub fn balance_ensemble_levels(project: &mut Project, roles: &[(usize, TrackRole)]) {
     project.master_volume = GENERATE_MASTER_LEVEL;
@@ -1203,8 +1318,19 @@ pub fn balance_ensemble_levels(project: &mut Project, roles: &[(usize, TrackRole
                 side * (0.18 + 0.10 * dup.min(2) as f32)
             }
         };
+        let metal_kit = role == TrackRole::Drums
+            && project
+                .tracks
+                .get(t)
+                .and_then(|tr| tr.instrument)
+                .and_then(|id| project.instrument(id))
+                .is_some_and(|i| i.name == "Metal Kit");
         if let Some(track) = project.tracks.get_mut(t) {
-            track.volume = generate_track_level(role, dup);
+            track.volume = if metal_kit {
+                (0.92 - 0.03 * dup.min(2) as f32).clamp(0.78, 0.94)
+            } else {
+                generate_track_level(role, dup)
+            };
             track.controls.pan = pan.clamp(-0.55, 0.55);
             track.controls.tone_gain = 1.0;
             match role {
@@ -1502,17 +1628,11 @@ pub fn apply_generate_song(
         state.scale.is_minor()
     };
     if surprise {
-        state.scale = if minor {
-            if genre == Genre::ModalMetal {
-                ScaleKind::Phrygian
-            } else {
-                ScaleKind::Minor
-            }
-        } else {
-            ScaleKind::Major
-        };
+        state.scale = surprise_scale(genre, minor, &mut rng);
     }
+    let minor = state.scale.is_minor();
     let key = state.root % 12;
+    let scale = state.scale;
     if let Some((kind, chamber)) = piece_for(style) {
         return Ok(write_piece(project, state, kind, chamber, key, minor, &mut rng));
     }
@@ -1675,7 +1795,10 @@ pub fn apply_generate_song(
                         None
                     } else {
                         let crash = sec.energy() >= 3;
-                        let part = render_drums(style, clip_bars, level, crash, followed_by_change[si], &mut part_rng);
+                        let mut part = render_drums(style, clip_bars, level, crash, followed_by_change[si], &mut part_rng);
+                        if genre_uses_high_gain(genre) {
+                            boost_metal_drums(&mut part);
+                        }
                         Some(poly_clip(name, inst, part, color))
                     }
                 }
@@ -1701,7 +1824,7 @@ pub fn apply_generate_song(
                     color,
                 )),
                 TrackRole::Melody => theme_sec.melody().map(|shape| {
-                    let mut part = render_melody(&chords, key, genre, minor, shape, &mut part_rng);
+                    let mut part = render_melody(&chords, key, genre, scale, shape, &mut part_rng);
                     if statement > 0 && !return_verse {
                         embellish(&mut part, statement, sec.energy() >= 3, &mut part_rng);
                     }
@@ -1797,6 +1920,7 @@ pub fn apply_generate_song(
     project.arrangement_play = true;
 
     ensure_play_along_track(project, style, state.seed);
+    harden_metal_guitars(project, genre);
     let play_voice = play_along_instrument_name(project).unwrap_or_else(|| "Piano".into());
 
     let total_bars: usize = form.iter().map(|(_, b)| b).sum();
@@ -1808,7 +1932,7 @@ pub fn apply_generate_song(
         style.label(),
         genre.label(),
         NOTE_NAMES[key as usize],
-        if minor { "minor" } else { "major" },
+        scale.label(),
         bpm,
         total_bars,
         form_text.join(" - ")
@@ -2597,6 +2721,24 @@ mod tests {
                 .map(|i| i.name.as_str())
                 .unwrap_or("");
             assert_eq!(kit, "Metal Kit", "{label} drums used {kit}");
+            let guitar = project.tracks.iter().find(|t| t.name == "Chords" || t.name.contains("Guitar"));
+            let guitar_name = guitar
+                .and_then(|t| t.instrument)
+                .and_then(|id| project.instrument(id))
+                .map(|i| i.name.as_str())
+                .unwrap_or("");
+            assert_eq!(guitar_name, "High-Gain Guitar", "{label} rhythm guitar used {guitar_name}");
+            assert!(
+                guitar.is_some_and(|t| t.device_rack.iter().any(|s| s.plugin.name == "NSR Soft Clip")),
+                "{label} high-gain guitar is missing the saturator"
+            );
+            let peak = drum
+                .clips
+                .iter()
+                .flat_map(|c| c.velocities.iter().copied())
+                .max()
+                .unwrap_or(0);
+            assert!(peak >= 120, "{label} drum peak velocity {peak}");
             let bpm = project.tempo_bpm;
             let home = state.style.bpm();
             assert!(
@@ -2604,5 +2746,41 @@ mod tests {
                 "{label} tempo {bpm} drifted from {home}"
             );
         }
+    }
+
+    #[test]
+    fn selected_scale_is_written_into_the_song() {
+        let mut project = Project::blank();
+        let mut state = SongState {
+            seed: 21,
+            style: GenerateStyle::named("House").unwrap(),
+            scale: ScaleKind::Dorian,
+            ..SongState::default()
+        };
+        let msg = apply_generate_song(&mut project, &mut state, false).expect("song");
+        assert_eq!(state.scale, ScaleKind::Dorian);
+        assert!(msg.contains("Dorian"), "{msg}");
+    }
+
+    #[test]
+    fn phrygian_melody_uses_the_flat_second() {
+        let prog = crate::theory::parse_progression("i bII bVII i");
+        let mut saw = false;
+        for seed in 1..24 {
+            let mut rng = crate::theory::Rng::new(seed);
+            let melody = render_melody(
+                &prog,
+                0,
+                Genre::ModalMetal,
+                ScaleKind::Phrygian,
+                crate::theory::MelodyShape::Chorus,
+                &mut rng,
+            );
+            if melody.notes.iter().any(|&n| n != 0 && n % 12 == 1) {
+                saw = true;
+                break;
+            }
+        }
+        assert!(saw, "Phrygian melody never used the flat second");
     }
 }
