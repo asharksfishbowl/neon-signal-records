@@ -7,8 +7,8 @@ android {
         applicationId "com.asharksfishbowl.neonsignal"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode (project.hasProperty('nsrVersionCode') ? nsrVersionCode.toInteger() : 344)
-        versionName (project.hasProperty('nsrVersionName') ? nsrVersionName : "0.3.44")
+        versionCode (project.hasProperty('nsrVersionCode') ? nsrVersionCode.toInteger() : 345)
+        versionName (project.hasProperty('nsrVersionName') ? nsrVersionName : "0.3.45")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
