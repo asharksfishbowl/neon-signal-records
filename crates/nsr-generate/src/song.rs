@@ -5,10 +5,7 @@
 //! progression and energy, and lays the sections out on the Arrangement
 //! timeline in song order.
 
-use nsr_core::{
-    ArrangementRegion, Clip, InstrumentId, InstrumentKind, PluginDescriptor, PluginSlot, Project,
-    TrackKind,
-};
+use nsr_core::{ArrangementRegion, Clip, InstrumentId, InstrumentKind, Project, TrackKind};
 
 use crate::classical::{compose_piece, piece_for, PieceKind, SectionRole, Voice};
 use crate::ensemble::prefer_drum_kit;
@@ -1203,6 +1200,13 @@ fn genre_uses_high_gain(genre: Genre) -> bool {
     )
 }
 
+/// Dense metal arrangements sit closer to full scale, so leave extra master headroom.
+pub fn apply_generate_headroom(project: &mut Project, genre: Genre) {
+    if genre_uses_high_gain(genre) {
+        project.master_volume = 0.74;
+    }
+}
+
 /// Scale Surprise writes for a genre once major/minor has been chosen.
 fn surprise_scale(genre: Genre, minor: bool, rng: &mut Rng) -> ScaleKind {
     match genre {
@@ -1252,52 +1256,6 @@ fn surprise_scale(genre: Genre, minor: bool, rng: &mut Rng) -> ScaleKind {
     }
 }
 
-fn boost_metal_drums(part: &mut PolyPart) {
-    for vel in &mut part.vels {
-        if *vel > 0 {
-            *vel = (*vel as u16 + 14).min(127) as u8;
-        }
-    }
-}
-
-fn metal_guitar_name(name: &str) -> bool {
-    matches!(name, "High-Gain Guitar" | "Distortion Guitar" | "Metal Guitar")
-}
-
-/// Push metal guitar tracks through a hard saturator so the GM patch reads as high-gain.
-pub fn harden_metal_guitars(project: &mut Project, genre: Genre) {
-    if !genre_uses_high_gain(genre) {
-        return;
-    }
-    let targets: Vec<usize> = project
-        .tracks
-        .iter()
-        .enumerate()
-        .filter(|(_, track)| {
-            track
-                .instrument
-                .and_then(|id| project.instrument(id))
-                .is_some_and(|inst| metal_guitar_name(&inst.name))
-        })
-        .map(|(i, _)| i)
-        .collect();
-    for i in targets {
-        let Some(track) = project.tracks.get_mut(i) else {
-            continue;
-        };
-        if track.device_rack.iter().any(|slot| slot.plugin.name == "NSR Soft Clip") {
-            continue;
-        }
-        let mut slot = PluginSlot::new(PluginDescriptor::neon("NSR Soft Clip", "Distortion"));
-        slot.params = vec![
-            ("Drive".into(), 0.82),
-            ("Output".into(), -1.0),
-            ("Mix".into(), 1.0),
-        ];
-        track.device_rack.push(slot);
-    }
-}
-
 /// Set generated track faders below max, with a simple role balance.
 pub fn balance_ensemble_levels(project: &mut Project, roles: &[(usize, TrackRole)]) {
     project.master_volume = GENERATE_MASTER_LEVEL;
@@ -1318,19 +1276,8 @@ pub fn balance_ensemble_levels(project: &mut Project, roles: &[(usize, TrackRole
                 side * (0.18 + 0.10 * dup.min(2) as f32)
             }
         };
-        let metal_kit = role == TrackRole::Drums
-            && project
-                .tracks
-                .get(t)
-                .and_then(|tr| tr.instrument)
-                .and_then(|id| project.instrument(id))
-                .is_some_and(|i| i.name == "Metal Kit");
         if let Some(track) = project.tracks.get_mut(t) {
-            track.volume = if metal_kit {
-                (0.92 - 0.03 * dup.min(2) as f32).clamp(0.78, 0.94)
-            } else {
-                generate_track_level(role, dup)
-            };
+            track.volume = generate_track_level(role, dup);
             track.controls.pan = pan.clamp(-0.55, 0.55);
             track.controls.tone_gain = 1.0;
             match role {
@@ -1532,6 +1479,7 @@ fn resize_ensemble(
         project.tracks[t].name = name;
     }
     balance_ensemble_levels(project, &roles);
+    apply_generate_headroom(project, genre);
     roles
 }
 
@@ -1795,10 +1743,7 @@ pub fn apply_generate_song(
                         None
                     } else {
                         let crash = sec.energy() >= 3;
-                        let mut part = render_drums(style, clip_bars, level, crash, followed_by_change[si], &mut part_rng);
-                        if genre_uses_high_gain(genre) {
-                            boost_metal_drums(&mut part);
-                        }
+                        let part = render_drums(style, clip_bars, level, crash, followed_by_change[si], &mut part_rng);
                         Some(poly_clip(name, inst, part, color))
                     }
                 }
@@ -1920,7 +1865,6 @@ pub fn apply_generate_song(
     project.arrangement_play = true;
 
     ensure_play_along_track(project, style, state.seed);
-    harden_metal_guitars(project, genre);
     let play_voice = play_along_instrument_name(project).unwrap_or_else(|| "Piano".into());
 
     let total_bars: usize = form.iter().map(|(_, b)| b).sum();
@@ -2729,16 +2673,9 @@ mod tests {
                 .unwrap_or("");
             assert_eq!(guitar_name, "High-Gain Guitar", "{label} rhythm guitar used {guitar_name}");
             assert!(
-                guitar.is_some_and(|t| t.device_rack.iter().any(|s| s.plugin.name == "NSR Soft Clip")),
-                "{label} high-gain guitar is missing the saturator"
+                guitar.is_some_and(|t| t.device_rack.is_empty()),
+                "{label} guitar rack should stay clean"
             );
-            let peak = drum
-                .clips
-                .iter()
-                .flat_map(|c| c.velocities.iter().copied())
-                .max()
-                .unwrap_or(0);
-            assert!(peak >= 120, "{label} drum peak velocity {peak}");
             let bpm = project.tempo_bpm;
             let home = state.style.bpm();
             assert!(

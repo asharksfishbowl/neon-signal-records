@@ -1988,7 +1988,7 @@ pub fn apply_generate_band(
     project: &mut Project,
     state: &mut GenerateState,
 ) -> Result<String, String> {
-    use super::generate_song::{harden_metal_guitars, pick_ensemble_size, resize_ensemble_for_band};
+    use super::generate_song::{pick_ensemble_size, resize_ensemble_for_band};
     use super::generate_theory::{genre_for, Rng};
 
     project.merge_factory_instruments();
@@ -2004,8 +2004,8 @@ pub fn apply_generate_band(
         parts.push(msg);
     }
     super::generate_song::ensure_play_along_track(project, state.style, state.seed);
-    harden_metal_guitars(project, genre);
     super::generate_song::balance_ensemble_levels(project, &roles);
+    super::generate_song::apply_generate_headroom(project, genre);
     let play_voice = super::generate_song::play_along_instrument_name(project)
         .unwrap_or_else(|| "Piano".into());
     let bars = (state.length_beats / 4.0).max(0.5);
