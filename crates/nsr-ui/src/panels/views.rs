@@ -1,4 +1,4 @@
-//! Workspace view switcher and the tabs of the bottom dock.
+//! Workspace tabs: song views, then the full-window editors.
 
 use egui::{Color32, RichText, Ui};
 
@@ -22,11 +22,12 @@ impl AppView {
     }
 }
 
-/// Draw view tabs. Returns true if the view changed.
-pub fn draw_view_switcher(ui: &mut Ui, current: &mut AppView, roomy: bool) -> bool {
+/// Draw song-view tabs. Returns true if the user picked Session or Arrangement.
+/// `editor_open` keeps those tabs unselected while a Clip / Mixer / Devices page is showing.
+pub fn draw_view_switcher(ui: &mut Ui, current: &mut AppView, roomy: bool, editor_open: bool) -> bool {
     let mut changed = false;
     for view in AppView::all() {
-        let selected = *current == view;
+        let selected = !editor_open && *current == view;
         let label = match view {
             AppView::Arrangement if !roomy => "Arrange",
             _ => view.label(),
@@ -35,11 +36,7 @@ pub fn draw_view_switcher(ui: &mut Ui, current: &mut AppView, roomy: bool) -> bo
         if selected {
             text = text.strong().color(Color32::WHITE);
         }
-        if ui
-            .selectable_label(selected, text)
-            .clicked()
-            && !selected
-        {
+        if ui.selectable_label(selected, text).clicked() {
             *current = view;
             changed = true;
         }
@@ -47,15 +44,20 @@ pub fn draw_view_switcher(ui: &mut Ui, current: &mut AppView, roomy: bool) -> bo
     changed
 }
 
-/// Panels that share the bottom dock; one is open at a time.
+/// Editor pages and the bottom Keys / Pads strip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DockTab {
     Clip,
     Mixer,
     Keys,
     Push,
-    /// Only offered when the window is too narrow for the side panel.
     Devices,
+}
+
+impl DockTab {
+    pub fn is_page(self) -> bool {
+        matches!(self, Self::Clip | Self::Mixer | Self::Devices)
+    }
 }
 
 impl DockTab {
@@ -78,25 +80,41 @@ impl DockTab {
             Self::Devices => "Instrument and effects of the selected track",
         }
     }
+
+    pub fn pages() -> [Self; 3] {
+        [Self::Clip, Self::Mixer, Self::Devices]
+    }
+
+    pub fn bottom() -> [Self; 2] {
+        [Self::Keys, Self::Push]
+    }
 }
 
-/// Tabs that open, switch and (clicked again) close the bottom dock.
-pub fn draw_dock_tabs(ui: &mut Ui, open: &mut Option<DockTab>, with_devices: bool) {
-    let mut tabs = vec![DockTab::Clip, DockTab::Mixer, DockTab::Keys, DockTab::Push];
-    if with_devices {
-        tabs.push(DockTab::Devices);
+fn draw_tab(ui: &mut Ui, tab: DockTab, selected: bool) -> bool {
+    let mut text = RichText::new(tab.label());
+    if selected {
+        text = text.strong().color(Color32::WHITE);
     }
-    for tab in tabs {
+    ui.selectable_label(selected, text)
+        .on_hover_text(tab.hint())
+        .clicked()
+}
+
+/// Full-window Clip / Mixer / Devices tabs. Clicking the open tab returns to the song view.
+pub fn draw_page_tabs(ui: &mut Ui, open: &mut Option<DockTab>) {
+    for tab in DockTab::pages() {
         let selected = *open == Some(tab);
-        let mut text = RichText::new(tab.label());
-        if selected {
-            text = text.strong().color(Color32::WHITE);
+        if draw_tab(ui, tab, selected) {
+            *open = if selected { None } else { Some(tab) };
         }
-        if ui
-            .selectable_label(selected, text)
-            .on_hover_text(tab.hint())
-            .clicked()
-        {
+    }
+}
+
+/// Keys and Pads stay on the bottom so they can sit under the song or an editor page.
+pub fn draw_bottom_tabs(ui: &mut Ui, open: &mut Option<DockTab>) {
+    for tab in DockTab::bottom() {
+        let selected = *open == Some(tab);
+        if draw_tab(ui, tab, selected) {
             *open = if selected { None } else { Some(tab) };
         }
     }

@@ -15,14 +15,20 @@ pub enum FileAction {
     SaveAs,
     Export,
     ExportWav,
+    ExportMp3,
     ExportMidi,
 }
 
 /// Draw a macOS-style File menu. Returns the chosen action.
-pub fn draw_file_menu(ui: &mut Ui, project_path: Option<&Path>, dirty: bool) -> FileAction {
+pub fn draw_file_menu(
+    ui: &mut Ui,
+    project_path: Option<&Path>,
+    dirty: bool,
+    master_export: &mut bool,
+) -> FileAction {
     let mut action = FileAction::None;
     ui.menu_button(RichText::new(if dirty { "File *" } else { "File" }).strong().color(NEON_CYAN), |ui| {
-        ui.set_min_width(200.0);
+        ui.set_min_width(220.0);
         if ui
             .add(egui::Button::new("New Project").shortcut_text(shortcut_label("N")))
             .clicked()
@@ -66,12 +72,22 @@ pub fn draw_file_menu(ui: &mut Ui, project_path: Option<&Path>, dirty: bool) -> 
             action = FileAction::Export;
             ui.close_menu();
         }
+        ui.checkbox(master_export, "Master on export")
+            .on_hover_text("Gentle EQ, glue compression and a −1 dB ceiling before the file is written");
         if ui
             .add(egui::Button::new("Export WAV…"))
             .on_hover_text("Offline bounce of the Arrangement (or Session scenes) to a WAV file")
             .clicked()
         {
             action = FileAction::ExportWav;
+            ui.close_menu();
+        }
+        if ui
+            .add(egui::Button::new("Export MP3…"))
+            .on_hover_text("192 kbps MP3 bounce of the Arrangement (or Session scenes)")
+            .clicked()
+        {
+            action = FileAction::ExportMp3;
             ui.close_menu();
         }
         if ui
@@ -189,6 +205,25 @@ pub fn pick_export_wav_path(project_name: &str) -> Option<PathBuf> {
         .save_file()?;
     if path.extension().is_none() {
         path.set_extension("wav");
+    }
+    Some(path)
+}
+
+/// Native save dialog for a bounced MP3.
+pub fn pick_export_mp3_path(project_name: &str) -> Option<PathBuf> {
+    let stem = sanitize_stem(project_name);
+    let name = if stem.is_empty() {
+        "neon-signal.mp3".into()
+    } else {
+        format!("{stem}.mp3")
+    };
+    let mut path = rfd::FileDialog::new()
+        .set_title("Export MP3")
+        .add_filter("MP3 audio", &["mp3"])
+        .set_file_name(&name)
+        .save_file()?;
+    if path.extension().is_none() {
+        path.set_extension("mp3");
     }
     Some(path)
 }

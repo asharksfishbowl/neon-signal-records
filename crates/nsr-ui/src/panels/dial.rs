@@ -59,6 +59,7 @@ fn dial_sized(
     let min = *range.start();
     let max = *range.end();
     let span = (max - min).max(1e-6);
+    let before = *value;
 
     if response.double_clicked() {
         *value = default;
@@ -66,6 +67,12 @@ fn dial_sized(
         let delta = -response.drag_delta().y;
         let sens = span / 90.0;
         *value = (*value + delta * sens).clamp(min, max);
+    }
+    // Custom widgets do not get egui's built-in `changed`. Plugin dials only
+    // write back when the response says the value moved.
+    let mut response = response;
+    if (*value - before).abs() > f32::EPSILON {
+        response.mark_changed();
     }
 
     let t = ((*value - min) / span).clamp(0.0, 1.0);

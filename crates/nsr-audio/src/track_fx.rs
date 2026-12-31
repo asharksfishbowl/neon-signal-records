@@ -221,3 +221,38 @@ impl TrackFxBank {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gain_plugin_changes_the_track_level() {
+        let mut rack = TrackFxRack::new(48_000.0);
+        rack.sync_slots(
+            48_000.0,
+            &[FxSlotSync {
+                name: "NSR Gain".into(),
+                bypassed: false,
+                params: vec![("Gain".into(), -12.0)],
+            }],
+        );
+        let out = rack.process_sample(0.5);
+        let expect = 0.5 * 10f32.powf(-12.0 / 20.0);
+        assert!(
+            (out - expect).abs() < 0.01,
+            "gain plugin should drop the sample, got {out} expected {expect}"
+        );
+
+        rack.sync_slots(
+            48_000.0,
+            &[FxSlotSync {
+                name: "NSR Gain".into(),
+                bypassed: false,
+                params: vec![("Gain".into(), 0.0)],
+            }],
+        );
+        let unity = rack.process_sample(0.5);
+        assert!((unity - 0.5).abs() < 0.01, "unity gain drifted to {unity}");
+    }
+}

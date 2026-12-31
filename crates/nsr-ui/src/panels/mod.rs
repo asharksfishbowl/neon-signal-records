@@ -52,4 +52,4 @@ pub use session::{draw_session_view, SessionAction, SessionLaunch};
 pub use settings::{draw_settings, SettingsState, SettingsView};
 pub use transport::{draw_transport, TopBar, TransportAction};
 pub use update_banner::{draw_update_banner, UpdateBannerAction};
-pub use views::{draw_dock_tabs, AppView, DockTab};
+pub use views::{draw_bottom_tabs, draw_page_tabs, AppView, DockTab};

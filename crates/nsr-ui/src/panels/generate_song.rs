@@ -99,4 +99,24 @@ mod tests {
         let _ = before;
         assert!(!project.arrangement.regions.is_empty());
     }
+
+    #[test]
+    fn generated_songs_with_inserts_stay_under_full_scale() {
+        for label in ["Classic Rock", "Nu Metal"] {
+            let mut project = Project::blank();
+            let mut state = GenerateState::default();
+            state.seed = 7;
+            state.style = GenerateStyle::named(label).unwrap();
+            apply_generate_song(&mut project, &mut state, false).unwrap_or_else(|e| panic!("{label}: {e}"));
+            assert!(
+                project.tracks.iter().any(|t| !t.device_rack.is_empty()),
+                "{label} generated no plugin chains"
+            );
+            // One bar is enough to catch a clipped insert chain without bouncing the whole song.
+            let pcm = nsr_audio::render_progression(&project, 16_000.0, Some(4.0));
+            let peak = pcm.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            assert!(peak > 0.02, "{label} bounce was silent ({peak})");
+            assert!(peak < 0.98, "{label} bounce peaked at {peak}");
+        }
+    }
 }

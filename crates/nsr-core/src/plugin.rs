@@ -45,7 +45,7 @@ impl PluginDescriptor {
 pub struct PluginSlot {
     pub plugin: PluginDescriptor,
     pub bypassed: bool,
-    /// Generic float parameters (name → value 0..1).
+    /// Plugin parameters in the units named by the catalog (dB, ms, Hz, 0..1 mix).
     pub params: Vec<(String, f32)>,
 }
 

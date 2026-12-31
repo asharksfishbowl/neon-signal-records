@@ -1865,6 +1865,7 @@ pub fn apply_generate_song(
     project.arrangement_play = true;
 
     ensure_play_along_track(project, style, state.seed);
+    crate::studio::dress_generated_ensemble(project, style);
     let play_voice = play_along_instrument_name(project).unwrap_or_else(|| "Piano".into());
 
     let total_bars: usize = form.iter().map(|(_, b)| b).sum();
@@ -2067,6 +2068,7 @@ fn write_piece(
     project.arrangement_play = true;
 
     ensure_play_along_track(project, style, state.seed);
+    crate::studio::dress_generated_ensemble(project, style);
     let play_voice = play_along_instrument_name(project).unwrap_or_else(|| "Piano".into());
     let labels: Vec<&str> = piece.sections.iter().map(|s| s.label.as_str()).collect();
     let mut learn = vec![piece.form.clone()];
@@ -2673,8 +2675,14 @@ mod tests {
                 .unwrap_or("");
             assert_eq!(guitar_name, "High-Gain Guitar", "{label} rhythm guitar used {guitar_name}");
             assert!(
-                guitar.is_some_and(|t| t.device_rack.is_empty()),
-                "{label} guitar rack should stay clean"
+                guitar.is_some_and(|t| {
+                    t.device_rack.iter().any(|s| s.plugin.name == "NSR EQ Three")
+                        && t.device_rack.iter().any(|s| {
+                            s.plugin.name == "NSR Soft Clip"
+                                && s.params.iter().any(|(n, v)| n == "Mix" && *v <= 0.35)
+                        })
+                }),
+                "{label} guitar rack should use a light studio chain"
             );
             let bpm = project.tempo_bpm;
             let home = state.style.bpm();

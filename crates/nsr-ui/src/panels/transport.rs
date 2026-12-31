@@ -38,8 +38,8 @@ pub enum TransportAction {
 
 pub struct TopBar<'a> {
     pub view: &'a mut AppView,
-    /// Devices panel toggle; `None` when the window is too narrow for it.
-    pub show_devices: Option<&'a mut bool>,
+    /// True while Clip, Mixer, or Devices fills the window.
+    pub editor_open: bool,
     pub beat: f64,
     pub can_undo: bool,
     pub can_redo: bool,
@@ -50,7 +50,7 @@ pub fn draw_transport(ui: &mut Ui, project: &mut Project, bar: TopBar<'_>) -> Tr
     let width = ui.available_width();
     let roomy = width >= 760.0;
 
-    if draw_view_switcher(ui, bar.view, roomy) {
+    if draw_view_switcher(ui, bar.view, roomy, bar.editor_open) {
         action = TransportAction::ViewChanged;
     }
     ui.separator();
@@ -99,10 +99,6 @@ pub fn draw_transport(ui: &mut Ui, project: &mut Project, bar: TopBar<'_>) -> Tr
         });
         if icon_only_button(ui, IconKind::Settings, BRAND_PURPLE_EGUI, "Settings").clicked() {
             action = TransportAction::OpenSettings;
-        }
-        if let Some(show) = bar.show_devices {
-            ui.toggle_value(show, "Devices")
-                .on_hover_text("Instrument and effects of the selected track");
         }
         let generate = if roomy {
             icon_button(ui, IconKind::Generate, "Generate", NEON_CYAN)

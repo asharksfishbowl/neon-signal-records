@@ -1920,6 +1920,8 @@ fn apply_generate_with_role(
         }
     }
 
+    nsr_generate::dress_generated_track(project, track, role, state.style);
+
     Ok(format!(
         "{} · {} {} · {} on “{}” ({} scenes)",
         role.label(),
@@ -2006,6 +2008,7 @@ pub fn apply_generate_band(
     super::generate_song::ensure_play_along_track(project, state.style, state.seed);
     super::generate_song::balance_ensemble_levels(project, &roles);
     super::generate_song::apply_generate_headroom(project, genre);
+    nsr_generate::dress_generated_ensemble(project, state.style);
     let play_voice = super::generate_song::play_along_instrument_name(project)
         .unwrap_or_else(|| "Piano".into());
     let bars = (state.length_beats / 4.0).max(0.5);

@@ -279,8 +279,36 @@ pub fn bounce_project_wav(
     path: &Path,
     sample_rate: f32,
 ) -> std::io::Result<usize> {
-    let pcm = render_project(project, sample_rate);
+    bounce_project_wav_mastered(project, path, sample_rate, false)
+}
+
+/// WAV bounce, optionally through the mastering chain.
+pub fn bounce_project_wav_mastered(
+    project: &Project,
+    path: &Path,
+    sample_rate: f32,
+    master: bool,
+) -> std::io::Result<usize> {
+    let mut pcm = render_project(project, sample_rate);
+    if master {
+        crate::master::master_pcm(&mut pcm, sample_rate);
+    }
     write_wav(path, sample_rate as u32, &pcm)?;
+    Ok(pcm.len())
+}
+
+/// MP3 bounce, optionally through the mastering chain.
+pub fn bounce_project_mp3(
+    project: &Project,
+    path: &Path,
+    sample_rate: f32,
+    master: bool,
+) -> std::io::Result<usize> {
+    let mut pcm = render_project(project, sample_rate);
+    if master {
+        crate::master::master_pcm(&mut pcm, sample_rate);
+    }
+    crate::mp3::write_mp3(path, sample_rate as u32, &pcm)?;
     Ok(pcm.len())
 }
 
@@ -311,6 +339,22 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(&bytes[0..4], b"RIFF");
         assert_eq!(&bytes[8..12], b"WAVE");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn mastered_mp3_export_writes_a_frame_header() {
+        let project = Project::demo();
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("nsr-render-test-{stamp}.mp3"));
+        let n = bounce_project_mp3(&project, &path, 44_100.0, true).unwrap();
+        assert!(n > 1000);
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.len() > 64);
+        assert_eq!(bytes[0], 0xff, "MP3 frames start with a sync word");
         let _ = std::fs::remove_file(&path);
     }
 

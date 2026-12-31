@@ -11,7 +11,9 @@ mod engine;
 mod instruments;
 mod levels;
 mod live;
+mod master;
 mod mixer;
+mod mp3;
 mod piano;
 mod record;
 mod render;
@@ -38,9 +40,12 @@ pub use live::{LivePlay, LiveTrackVoice};
 pub use mixer::{MeterLevels, Mixer};
 pub use piano::{PianoPoly, PianoVoice};
 pub use record::RecordBuffer;
+pub use master::{master_pcm, MASTER_CEILING};
+pub use mp3::write_mp3;
 pub use render::{
-    bounce_project_wav, clip_pattern, launches_for_scene, project_timeline, render_arrangement,
-    render_progression, render_project, write_wav,
+    bounce_project_mp3, bounce_project_wav, bounce_project_wav_mastered, clip_pattern,
+    launches_for_scene, project_timeline,
+    render_arrangement, render_progression, render_project, write_wav,
 };
 pub use sampled_bass::{BassArticulation, SampledBass};
 pub use section::{SectionPoly, SectionVoice};

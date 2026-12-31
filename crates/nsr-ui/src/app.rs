@@ -6,7 +6,7 @@ use nsr_audio::{
     AudioEngine, ClipLaunch, EngineStatus, FxSlotSync,
 };
 use nsr_core::{
-    AutomationTarget, ClipKind, FollowAction, InstrumentKind, LaunchQuantize, Project,
+    AutomationTarget, Clip, ClipKind, FollowAction, InstrumentKind, LaunchQuantize, Project,
     TrackId, TrackKind, TransportState,
 };
 use nsr_midi::{
@@ -25,7 +25,8 @@ use crate::update_check::{
 use crate::history::History;
 use crate::panels::{
     apply_generate, apply_generate_band, apply_generate_song, auto_role_for_track, clamp_piano_low,
-    draw_arrangement_view, draw_clip_editor, draw_device_rack, draw_dock_tabs, draw_file_menu,
+    draw_arrangement_view, draw_bottom_tabs, draw_clip_editor, draw_device_rack, draw_file_menu,
+    draw_page_tabs,
     draw_generate_window, draw_levels, draw_note_guide, draw_piano_overlay, draw_session_view,
     draw_settings, draw_transport, draw_update_banner, draw_virtual_push, edit_notes, edit_region,
     ensure_note_visible, glow_from_clip_notes, icon_button, next_from_clip_notes, note_glow_off,
@@ -76,9 +77,6 @@ struct RegionPlay {
     stretch: f64,
 }
 
-/// Below this window width the device rack moves into the bottom dock.
-const SIDE_PANEL_MIN_WIDTH: f32 = 980.0;
-
 enum PushBackend {
     Stub(PushStub),
     Midir(PushMidir),
@@ -122,16 +120,25 @@ pub struct NeonSignalApp {
     controller: MidiController,
     /// Selected MIDI input index in `midi.inputs`.
     midi_input_index: Option<usize>,
+    /// Last port scan, so a keyboard plugged in after launch still connects.
+    last_midi_scan: std::time::Instant,
+    /// User chose Disconnect; do not auto-open the port again until they reconnect.
+    midi_user_disconnected: bool,
     /// When true, notes 36–99 also launch session clips (Push-style grid).
     map_pads_to_session: bool,
     selected_track: usize,
     selected_instrument: Option<usize>,
     /// Clip open in the MIDI editor (track, scene).
     selected_clip: Option<(usize, usize)>,
-    /// Panel open in the bottom dock.
+    /// Full-window editor page, or none while Session / Arrangement is showing.
     dock: Option<DockTab>,
-    show_devices: bool,
+    /// Keys or Pads open along the bottom of the window.
+    bottom: Option<DockTab>,
     view: AppView,
+    /// Clip copied with Cmd/Ctrl+C, pasted with Cmd/Ctrl+V.
+    clip_clipboard: Option<Clip>,
+    /// File > Master on export.
+    export_master: bool,
     timeline: TimelineState,
     clip_editor: ClipEditorState,
     /// Undo / redo of clip and timeline edits.
@@ -279,13 +286,17 @@ impl NeonSignalApp {
             midi,
             controller,
             midi_input_index,
+            last_midi_scan: std::time::Instant::now(),
+            midi_user_disconnected: false,
             map_pads_to_session: false,
             selected_track: 0,
             selected_instrument: Some(0),
             selected_clip: Some((0, 0)),
-            dock: Some(DockTab::Clip),
-            show_devices: true,
+            dock: None,
+            bottom: Some(DockTab::Keys),
             view: AppView::Session,
+            clip_clipboard: None,
+            export_master: true,
             timeline: TimelineState::default(),
             clip_editor: ClipEditorState::default(),
             history: History::default(),
@@ -564,6 +575,8 @@ impl NeonSignalApp {
 
     fn apply_midi_port_action(&mut self, action: MidiPortAction) {
         if action.refresh {
+            self.midi_user_disconnected = false;
+            self.last_midi_scan = std::time::Instant::now();
             self.midi.refresh();
             if self.midi_input_index.is_none() {
                 self.midi_input_index = self.midi.default_input_index(None);
@@ -611,14 +624,17 @@ impl NeonSignalApp {
         if let Some(i) = action.select_index {
             // Always open the selected port — dropdown selection used to only store the
             // index when disconnected, so Donner looked “recognized” but keys were mute.
+            self.midi_user_disconnected = false;
             self.midi_input_index = Some(i);
             self.audio.live_all_notes_off();
             self.connect_controller();
         }
         if action.connect {
+            self.midi_user_disconnected = false;
             self.connect_controller();
         }
         if action.disconnect {
+            self.midi_user_disconnected = true;
             self.controller.disconnect();
             self.audio.live_all_notes_off();
             self.status_message = "MIDI controller disconnected".into();
@@ -782,7 +798,9 @@ impl NeonSignalApp {
             TransportAction::ToggleGenerate => self.generate_open = !self.generate_open,
             TransportAction::OpenSettings => self.settings.open = true,
             TransportAction::Report => self.feedback.open_fresh(),
-            TransportAction::ViewChanged => {}
+            TransportAction::ViewChanged => {
+                self.dock = None;
+            }
         }
     }
 
@@ -1330,7 +1348,7 @@ impl NeonSignalApp {
         }
     }
 
-    fn sync_track_fx(&mut self) {
+    fn fx_fingerprint(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for track in &self.project.tracks {
@@ -1344,7 +1362,11 @@ impl NeonSignalApp {
                 }
             }
         }
-        let fingerprint = h.finish();
+        h.finish()
+    }
+
+    fn sync_track_fx(&mut self) {
+        let fingerprint = self.fx_fingerprint();
         if fingerprint == self.last_fx_fingerprint {
             return;
         }
@@ -1810,6 +1832,35 @@ impl NeonSignalApp {
         }
     }
 
+    /// Re-scan when nothing is listening, and open the playable port if one appears.
+    fn tick_midi_reconnect(&mut self, ctx: &egui::Context) {
+        if self.controller.is_connected() || self.midi_user_disconnected {
+            return;
+        }
+        let wait = std::time::Duration::from_millis(1200);
+        if self.last_midi_scan.elapsed() < wait {
+            ctx.request_repaint_after(wait.saturating_sub(self.last_midi_scan.elapsed()));
+            return;
+        }
+        self.last_midi_scan = std::time::Instant::now();
+        self.midi.refresh();
+        let Some(port) = self.midi.best_playable_input() else {
+            ctx.request_repaint_after(wait);
+            return;
+        };
+        let name = port.name.clone();
+        self.midi_input_index = Some(port.index);
+        match self.controller.connect_name(&name) {
+            Ok(()) => {
+                self.status_message = format!("MIDI auto-connected: {name} — play keys");
+            }
+            Err(e) => {
+                self.status_message = format!("MIDI port “{name}” found but open failed: {e}");
+                ctx.request_repaint_after(wait);
+            }
+        }
+    }
+
     fn connect_controller(&mut self) {
         self.midi.refresh();
         let index = self
@@ -2180,6 +2231,7 @@ impl NeonSignalApp {
 
         if song || self.project.arrangement_play {
             self.view = AppView::Arrangement;
+            self.dock = None;
             self.start_beat = 0.0;
             self.timeline.selected = None;
             self.timeline.fit();
@@ -2334,6 +2386,7 @@ impl NeonSignalApp {
             FileAction::SaveAs => self.file_save(true),
             FileAction::Export => self.file_export(),
             FileAction::ExportWav => self.file_export_wav(),
+            FileAction::ExportMp3 => self.file_export_mp3(),
             FileAction::ExportMidi => self.file_export_midi(),
         }
     }
@@ -2437,11 +2490,17 @@ impl NeonSignalApp {
             return;
         };
         self.status_message = "Bouncing WAV…".into();
-        match nsr_audio::bounce_project_wav(&self.project, &path, 44_100.0) {
+        match nsr_audio::bounce_project_wav_mastered(
+            &self.project,
+            &path,
+            44_100.0,
+            self.export_master,
+        ) {
             Ok(samples) => {
                 let secs = samples as f32 / 44_100.0;
+                let master = if self.export_master { " mastered" } else { "" };
                 self.toast_ok(format!(
-                    "Exported WAV ({secs:.1}s) to {}",
+                    "Exported{master} WAV ({secs:.1}s) to {}",
                     path.display()
                 ));
                 self.status_message = format!("WAV exported ({secs:.1}s)");
@@ -2449,6 +2508,29 @@ impl NeonSignalApp {
             Err(e) => {
                 self.toast_err(format!("WAV export failed: {e}"));
                 self.status_message = format!("WAV export failed: {e}");
+            }
+        }
+    }
+
+    fn file_export_mp3(&mut self) {
+        let Some(path) = crate::panels::file_menu::pick_export_mp3_path(&self.project.name) else {
+            self.toast_ok("MP3 export cancelled");
+            return;
+        };
+        self.status_message = "Bouncing MP3…".into();
+        match nsr_audio::bounce_project_mp3(&self.project, &path, 44_100.0, self.export_master) {
+            Ok(samples) => {
+                let secs = samples as f32 / 44_100.0;
+                let master = if self.export_master { " mastered" } else { "" };
+                self.toast_ok(format!(
+                    "Exported{master} MP3 ({secs:.1}s) to {}",
+                    path.display()
+                ));
+                self.status_message = format!("MP3 exported ({secs:.1}s)");
+            }
+            Err(e) => {
+                self.toast_err(format!("MP3 export failed: {e}"));
+                self.status_message = format!("MP3 export failed: {e}");
             }
         }
     }
@@ -2572,6 +2654,8 @@ impl NeonSignalApp {
             Redo,
             Split,
             Duplicate,
+            Copy,
+            Paste,
             SelectAll,
             Delete,
             Arrow(i32, i32),
@@ -2587,6 +2671,8 @@ impl NeonSignalApp {
                     (Key::Z, true) => Cmd::Undo,
                     (Key::E, true) if !p.shift => Cmd::Split,
                     (Key::D, true) => Cmd::Duplicate,
+                    (Key::C, true) => Cmd::Copy,
+                    (Key::V, true) => Cmd::Paste,
                     (Key::A, true) => Cmd::SelectAll,
                     (Key::Delete | Key::Backspace, _) => Cmd::Delete,
                     (Key::ArrowLeft, _) => Cmd::Arrow(-1, 0),
@@ -2602,6 +2688,14 @@ impl NeonSignalApp {
         let Some(cmd) = cmd else {
             return;
         };
+        if matches!(cmd, Cmd::Copy) {
+            self.copy_selected_clip();
+            return;
+        }
+        if matches!(cmd, Cmd::Paste) {
+            self.paste_clip();
+            return;
+        }
         let clip = self
             .selected_clip
             .filter(|_| self.dock == Some(DockTab::Clip) && self.notes_focused);
@@ -2689,6 +2783,7 @@ impl eframe::App for NeonSignalApp {
             self.apply_file_action(action);
         }
         self.handle_controller_events();
+        self.tick_midi_reconnect(ctx);
         self.handle_push_events();
         self.poll_updates();
         // Keep painting while a check is outstanding so the banner/toast appears
@@ -2784,13 +2879,8 @@ impl eframe::App for NeonSignalApp {
             }
         }
 
-        let side_devices = ctx.screen_rect().width() >= SIDE_PANEL_MIN_WIDTH;
-        if side_devices && self.dock == Some(DockTab::Devices) {
-            self.dock = None;
-            self.show_devices = true;
-        }
-        self.draw_top_bar(ctx, side_devices);
-        self.draw_status_bar(ctx, !side_devices);
+        self.draw_top_bar(ctx);
+        self.draw_status_bar(ctx);
 
         self.toasts.draw(ctx);
         self.handle_crash_dialog(ctx);
@@ -2904,29 +2994,24 @@ impl eframe::App for NeonSignalApp {
             self.status_message = "Push disconnected".into();
         }
 
-        if side_devices && self.show_devices {
-            egui::SidePanel::right("devices")
-                .default_width(280.0)
-                .width_range(230.0..=420.0)
-                .resizable(true)
-                .show(ctx, |ui| self.draw_devices(ui));
+        if self.bottom != Some(DockTab::Keys) {
+            if let Some(prev) = self.piano_pointer_note.take() {
+                self.handle_live_note_off(prev);
+            }
         }
-        if let Some(tab) = self.dock {
+
+        if let Some(tab) = self.bottom {
             let h = ctx.screen_rect().height();
             let want = match tab {
-                DockTab::Clip => 300.0,
-                DockTab::Mixer => 215.0,
-                DockTab::Keys => 160.0,
-                DockTab::Push | DockTab::Devices => 270.0,
+                DockTab::Keys => 168.0,
+                _ => 270.0,
             };
-            egui::TopBottomPanel::bottom(egui::Id::new(("dock", tab.label())))
+            egui::TopBottomPanel::bottom(egui::Id::new(("bottom", tab.label())))
                 .resizable(true)
-                .default_height(f32::min(want, h * 0.45))
-                .height_range(110.0..=(h * 0.6).max(120.0))
+                .default_height(f32::min(want, h * 0.42))
+                .height_range(110.0..=(h * 0.55).max(120.0))
                 .show(ctx, |ui| {
                     ui.add_space(3.0);
-                    // Claim exactly the panel's space. Content that asked for
-                    // more would push the dock taller every frame.
                     let rect = ui.available_rect_before_wrap();
                     ui.allocate_rect(rect, egui::Sense::hover());
                     let mut content = ui.new_child(egui::UiBuilder::new().max_rect(rect));
@@ -2934,16 +3019,20 @@ impl eframe::App for NeonSignalApp {
                     self.draw_dock(&mut content, tab);
                 });
         }
-        if self.dock != Some(DockTab::Keys) {
-            if let Some(prev) = self.piano_pointer_note.take() {
-                self.handle_live_note_off(prev);
-            }
-        }
 
-        egui::CentralPanel::default().show(ctx, |ui| match self.view {
-            AppView::Session => self.draw_session(ui),
-            AppView::Arrangement => self.draw_arrangement(ui),
+        egui::CentralPanel::default().show(ctx, |ui| {
+            if let Some(tab) = self.dock.filter(|tab| tab.is_page()) {
+                self.draw_dock(ui, tab);
+            } else {
+                match self.view {
+                    AppView::Session => self.draw_session(ui),
+                    AppView::Arrangement => self.draw_arrangement(ui),
+                }
+            }
         });
+        // Plugin dials and mixer moves happen while drawing, after the frame's
+        // first sync. Push them now so the next audio block hears the change.
+        self.sync_mixer_levels();
 
         let idle = !ctx.input(|i| i.pointer.any_down()) && !ctx.wants_keyboard_input();
         if self.history.settle(idle) {
@@ -2953,7 +3042,7 @@ impl eframe::App for NeonSignalApp {
 }
 
 impl NeonSignalApp {
-    fn draw_top_bar(&mut self, ctx: &egui::Context, side_devices: bool) {
+    fn draw_top_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("transport").show(ctx, |ui| {
             ui.add_space(3.0);
             ui.horizontal(|ui| {
@@ -2968,7 +3057,12 @@ impl NeonSignalApp {
                 } else {
                     paint_nsr_monogram(ui, side);
                 }
-                let file = draw_file_menu(ui, self.project_path.as_deref(), self.project_dirty);
+                let file = draw_file_menu(
+                    ui,
+                    self.project_path.as_deref(),
+                    self.project_dirty,
+                    &mut self.export_master,
+                );
                 if file != FileAction::None {
                     self.pending_file_action = Some(file);
                 }
@@ -2977,7 +3071,7 @@ impl NeonSignalApp {
                     can_undo: self.history.can_undo() || self.generate_undo.is_some(),
                     can_redo: self.history.can_redo(),
                     view: &mut self.view,
-                    show_devices: side_devices.then_some(&mut self.show_devices),
+                    editor_open: self.dock.is_some(),
                 };
                 let action = draw_transport(ui, &mut self.project, bar);
                 self.apply_transport(action);
@@ -2986,10 +3080,12 @@ impl NeonSignalApp {
         });
     }
 
-    fn draw_status_bar(&mut self, ctx: &egui::Context, dock_devices: bool) {
+    fn draw_status_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                draw_dock_tabs(ui, &mut self.dock, dock_devices);
+                draw_page_tabs(ui, &mut self.dock);
+                ui.separator();
+                draw_bottom_tabs(ui, &mut self.bottom);
                 ui.separator();
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let ok = egui::Color32::from_rgb(0x4a, 0xe0, 0x8a);
@@ -3009,9 +3105,16 @@ impl NeonSignalApp {
                     status_light(ui, "Audio", color, &audio);
                     let (midi, color) = match self.controller.port_name() {
                         Some(name) => (format!("Connected to {name}"), ok),
-                        None => (
-                            "No MIDI keyboard connected".into(),
+                        None if self.midi.inputs.is_empty() => (
+                            "No MIDI input found".into(),
                             egui::Color32::from_gray(0x70),
+                        ),
+                        None => (
+                            format!(
+                                "{} MIDI input(s) found, not listening yet",
+                                self.midi.inputs.len()
+                            ),
+                            egui::Color32::from_rgb(0xff, 0xb0, 0x4a),
                         ),
                     };
                     status_light(ui, "MIDI", color, &midi);
@@ -3039,6 +3142,7 @@ impl NeonSignalApp {
 
     fn draw_devices(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
+        let before = self.fx_fingerprint();
         let meters = self.audio.fx_meters(self.selected_track);
         let picked = egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -3048,6 +3152,9 @@ impl NeonSignalApp {
             .inner;
         if let Some(id) = picked {
             self.on_instrument_changed(id);
+        }
+        if self.fx_fingerprint() != before {
+            self.mark_dirty();
         }
     }
 
@@ -3224,6 +3331,75 @@ impl NeonSignalApp {
     fn open_clip(&mut self, track: usize, scene: usize) {
         self.select_clip(track, scene);
         self.dock = Some(DockTab::Clip);
+    }
+
+    fn clip_to_copy(&self) -> Option<(usize, usize)> {
+        if self.view == AppView::Arrangement {
+            if let Some(i) = self.timeline.selected {
+                if let Some(region) = self.project.arrangement.regions.get(i) {
+                    return Some((region.track, region.scene));
+                }
+            }
+        }
+        self.selected_clip
+    }
+
+    fn copy_selected_clip(&mut self) {
+        let Some((track, scene)) = self.clip_to_copy() else {
+            self.status_message = "Select a clip to copy".into();
+            return;
+        };
+        let Some(clip) = self
+            .project
+            .tracks
+            .get(track)
+            .and_then(|t| t.clips.get(scene))
+            .cloned()
+        else {
+            self.status_message = "Select a clip to copy".into();
+            return;
+        };
+        if clip.is_empty() {
+            self.status_message = "That slot is empty".into();
+            return;
+        }
+        self.status_message = format!("Copied “{}”", clip.name);
+        self.clip_clipboard = Some(clip);
+    }
+
+    fn paste_clip(&mut self) {
+        let Some(src) = self.clip_clipboard.clone() else {
+            self.status_message = "Copy a clip first".into();
+            return;
+        };
+        let Some((track, scene)) = self.clip_to_copy().or_else(|| {
+            let scene = self.selected_clip.map(|(_, s)| s).unwrap_or(0);
+            Some((self.selected_track, scene))
+        }) else {
+            return;
+        };
+        if track >= self.project.tracks.len()
+            || scene >= self.project.tracks[track].clips.len()
+        {
+            self.status_message = "Select a clip slot to paste into".into();
+            return;
+        }
+        self.history.checkpoint(&self.project);
+        let mut clip = src;
+        clip.id = nsr_core::ClipId::new();
+        clip.is_playing = false;
+        let name = clip.name.clone();
+        self.project.tracks[track].clips[scene] = clip;
+        if let Some(i) = self.timeline.selected {
+            if let Some(region) = self.project.arrangement.regions.get_mut(i) {
+                if region.track == track && region.scene == scene {
+                    region.name = name.clone();
+                }
+            }
+        }
+        self.selected_clip = Some((track, scene));
+        self.after_edit();
+        self.status_message = format!("Pasted “{name}”");
     }
 }
 

@@ -317,7 +317,8 @@ fn draw_device_rack_inner(
                             match spec {
                                 Some(spec) => {
                                     let mut n = spec.to_norm(*val);
-                                    let resp = dial(
+                                    let before = n;
+                                    let _resp = dial(
                                         ui,
                                         name.as_str(),
                                         &mut n,
@@ -326,7 +327,10 @@ fn draw_device_rack_inner(
                                         |v| spec.format(spec.from_norm(v)),
                                         accent,
                                     );
-                                    if resp.changed() {
+                                    // Write the dial back whenever the knob moved.
+                                    // Relying only on Response::changed() left plugin
+                                    // values stuck, so the rack never reached the audio thread.
+                                    if (n - before).abs() > 1e-6 {
                                         *val = spec.from_norm(n);
                                     }
                                 }
