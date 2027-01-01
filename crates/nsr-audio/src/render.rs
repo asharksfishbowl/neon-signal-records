@@ -23,9 +23,21 @@ pub fn clip_pattern(project: &Project, track: &Track, clip: &Clip) -> Option<Cli
         .instrument
         .or(clip.instrument)
         .and_then(|id| project.instrument(id));
+    let drums = preset.is_some_and(|p| p.kind == InstrumentKind::DrumKit);
+    let shift = |n: u8| {
+        if n == 0 {
+            0
+        } else {
+            track.shift_note(n, drums).unwrap_or(0)
+        }
+    };
     Some(ClipPattern {
-        notes: clip.notes.clone(),
-        poly: clip.poly.clone(),
+        notes: clip.notes.iter().copied().map(shift).collect(),
+        poly: clip
+            .poly
+            .iter()
+            .map(|step| step.iter().copied().map(shift).filter(|&n| n != 0).collect())
+            .collect(),
         length_beats: clip.length_beats.max(0.25),
         kind: preset.map(|p| p.kind).unwrap_or(InstrumentKind::SineSynth),
         gain: preset.map(|p| p.gain).unwrap_or(0.35),

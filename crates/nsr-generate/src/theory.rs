@@ -1777,7 +1777,9 @@ fn comp_pattern(genre: Genre, energy: u8, bar: usize, rng: &mut Rng) -> Vec<(usi
                 vec![(0, 6), (6, 2), (8, 8)]
             }
         }
-        Genre::Rock | Genre::Metal => (0..8).map(|i| (i * 2, 2)).collect(),
+        Genre::Rock => (0..8).map(|i| (i * 2, 2)).collect(),
+        // Short gates read as palm-muted chugs on a low 7-string.
+        Genre::Metal => (0..8).map(|i| (i * 2, 1)).collect(),
         Genre::NuMetal => {
             if energy >= 3 {
                 vec![(0, 3), (3, 2), (6, 2), (8, 4), (12, 3), (15, 1)]
@@ -1842,8 +1844,9 @@ pub fn render_harmony(
     let bars = prog.len().max(1);
     let mut part = PolyPart::silent(bars * STEPS_PER_BAR);
     let (lo, hi) = match genre {
-        Genre::Metal | Genre::NuMetal | Genre::ModalMetal => (40, 64),
-        Genre::Djent | Genre::PercMetal => (36, 60),
+        // 7-string low B is MIDI 35; 8-string low F# is MIDI 30.
+        Genre::Metal | Genre::NuMetal | Genre::ModalMetal => (35, 59),
+        Genre::Djent | Genre::PercMetal => (30, 54),
         Genre::Rock => (48, 72),
         _ => (50, 76),
     };
@@ -1854,13 +1857,13 @@ pub fn render_harmony(
             Genre::Metal | Genre::NuMetal | Genre::Djent | Genre::PercMetal | Genre::ModalMetal
         ) {
             let floor = if matches!(genre, Genre::Djent | Genre::PercMetal) {
-                36
+                30
             } else {
-                40
+                35
             };
             let r = floor + (chord.root_pc(key) + 8) % 12;
             if genre == Genre::Djent {
-                vec![r, r + 7] // tight drop-tuned fifths, no extra octave
+                vec![r, r + 7] // tight 8-string fifths, no extra octave
             } else if genre == Genre::NuMetal {
                 vec![r, r + 5, r + 12] // dropped fourth-ish colour
             } else if genre == Genre::PercMetal {

@@ -353,7 +353,7 @@ function compPattern(genre: Genre, energy: number, bar: number, rng: Rng): [numb
           ];
     case "rock":
     case "metal":
-      return Array.from({ length: 8 }, (_, i) => [i * 2, 2] as [number, number]);
+      return Array.from({ length: 8 }, (_, i) => [i * 2, genre === "metal" ? 1 : 2] as [number, number]);
     case "nuMetal":
       return energy >= 3
         ? [
@@ -494,15 +494,15 @@ export function renderHarmony(prog: TheoryChord[], key: number, genre: Genre, en
   const part = silentPoly(bars * STEPS_PER_BAR);
   const heavy =
     genre === "metal" || genre === "nuMetal" || genre === "djent" || genre === "percMetal" || genre === "modalMetal";
-  const lo = genre === "djent" || genre === "percMetal" ? 36 : heavy ? 40 : genre === "rock" ? 48 : 50;
-  const hi = genre === "djent" || genre === "percMetal" ? 60 : heavy ? 64 : genre === "rock" ? 72 : 76;
+  const lo = genre === "djent" || genre === "percMetal" ? 30 : heavy ? 35 : genre === "rock" ? 48 : 50;
+  const hi = genre === "djent" || genre === "percMetal" ? 54 : heavy ? 59 : genre === "rock" ? 72 : 76;
   let prev: number[] = [];
 
   for (let bar = 0; bar < bars; bar++) {
     const chord = prog[bar]!;
     let voicing: number[];
     if (genre === "metal" || genre === "nuMetal" || genre === "djent" || genre === "percMetal" || genre === "modalMetal") {
-      const floor = genre === "djent" || genre === "percMetal" ? 36 : 40;
+      const floor = genre === "djent" || genre === "percMetal" ? 30 : 35;
       const r = floor + ((rootPc(chord, key) + 8) % 12);
       voicing =
         genre === "djent"

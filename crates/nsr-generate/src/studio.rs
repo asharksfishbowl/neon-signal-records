@@ -11,7 +11,6 @@ use crate::theory::{genre_for, Genre};
 
 /// Replace each generated MIDI track's rack with a role-appropriate chain.
 pub fn dress_generated_ensemble(project: &mut Project, style: GenerateStyle) {
-    let high_gain = genre_uses_high_gain(genre_for(style));
     let tracks: Vec<usize> = project
         .tracks
         .iter()
@@ -21,13 +20,13 @@ pub fn dress_generated_ensemble(project: &mut Project, style: GenerateStyle) {
         .collect();
     for t in tracks {
         let role = infer_role(project, t);
-        dress_track(project, t, role, high_gain);
+        dress_track(project, t, role, style);
     }
 }
 
 /// Dress one generated track. Other tracks keep whatever the user already built.
 pub fn dress_generated_track(project: &mut Project, track: usize, role: TrackRole, style: GenerateStyle) {
-    dress_track(project, track, role, genre_uses_high_gain(genre_for(style)));
+    dress_track(project, track, role, style);
 }
 
 fn genre_uses_high_gain(genre: Genre) -> bool {
@@ -37,7 +36,39 @@ fn genre_uses_high_gain(genre: Genre) -> bool {
     )
 }
 
-fn dress_track(project: &mut Project, track: usize, role: TrackRole, high_gain: bool) {
+fn guitar_wants_high_gain(project: &Project, track: usize) -> bool {
+    let Some(inst) = project
+        .tracks
+        .get(track)
+        .and_then(|t| t.instrument)
+        .and_then(|id| project.instrument(id))
+    else {
+        return false;
+    };
+    let name = inst.name.to_ascii_lowercase();
+    (29..=30).contains(&inst.sf_program)
+        || name.contains("metal")
+        || name.contains("high-gain")
+        || name.contains("distortion")
+        || name.contains("7-string")
+        || name.contains("8-string")
+        || name.contains("crunch")
+        || name.contains("overdrive")
+}
+
+/// Put the high-gain guitar chain on an empty rack when a metal guitar is chosen.
+pub fn dress_guitar_if_empty(project: &mut Project, track: usize, style: GenerateStyle) {
+    let empty = project
+        .tracks
+        .get(track)
+        .is_some_and(|t| t.device_rack.is_empty());
+    if empty && is_guitar(project, track) && guitar_wants_high_gain(project, track) {
+        dress_track(project, track, TrackRole::Harmony, style);
+    }
+}
+
+fn dress_track(project: &mut Project, track: usize, role: TrackRole, style: GenerateStyle) {
+    let high_gain = genre_uses_high_gain(genre_for(style)) || guitar_wants_high_gain(project, track);
     let guitar = is_guitar(project, track);
     let play_along = project
         .tracks
@@ -90,7 +121,7 @@ fn infer_role(project: &Project, track: usize) -> TrackRole {
                 .unwrap_or(80);
             match prog {
                 32..=39 => TrackRole::Bass,
-                16..=23 | 48..=55 | 88..=95 => TrackRole::Harmony,
+                24..=30 | 16..=23 | 48..=55 | 88..=95 => TrackRole::Harmony,
                 _ => TrackRole::Melody,
             }
         }
@@ -165,16 +196,23 @@ fn bass_chain() -> Vec<PluginSlot> {
 }
 
 fn guitar_chain(high_gain: bool) -> Vec<PluginSlot> {
-    let (drive, mix, output) = if high_gain {
-        (0.26, 0.28, -3.0)
+    // High gain keeps some low weight and mid bite so 7- and 8-string
+    // chugs stay thick. Output stays trimmed so the master does not clip.
+    let (low, mid, mid_freq, high, drive, mix, output, reverb) = if high_gain {
+        (1.4, 2.2, 850.0, 0.4, 0.48, 0.42, -5.0, 0.04)
     } else {
-        (0.12, 0.18, -1.5)
+        (-0.6, 1.4, 1600.0, 0.4, 0.16, 0.22, -2.0, 0.07)
     };
     vec![
         slot(
             "NSR EQ Three",
             "EQ & Filter",
-            &[("Low", -1.2), ("Mid", 1.2), ("Mid Freq", 1800.0), ("High", 0.6)],
+            &[
+                ("Low", low),
+                ("Mid", mid),
+                ("Mid Freq", mid_freq),
+                ("High", high),
+            ],
         ),
         slot(
             "NSR Soft Clip",
@@ -184,7 +222,7 @@ fn guitar_chain(high_gain: bool) -> Vec<PluginSlot> {
         slot(
             "NSR Reverb",
             "Space",
-            &[("Size", 0.32), ("Damp", 0.55), ("Mix", 0.08)],
+            &[("Size", 0.28), ("Damp", 0.62), ("Mix", reverb)],
         ),
     ]
 }

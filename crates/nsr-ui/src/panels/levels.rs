@@ -7,6 +7,27 @@ use nsr_core::Project;
 use super::dial::{dial_beside_gauge, format_pan};
 use crate::theme::BRAND_PURPLE_EGUI;
 
+/// Octave buttons shared by the mixer and the device rack.
+pub fn draw_octave(ui: &mut Ui, octave: &mut i8) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Octave").small());
+        if ui.small_button("-").on_hover_text("Down one octave").clicked() {
+            *octave = (*octave - 1).clamp(-3, 3);
+        }
+        let text = if *octave > 0 {
+            format!("+{octave}")
+        } else {
+            octave.to_string()
+        };
+        ui.label(RichText::new(text).monospace());
+        if ui.small_button("+").on_hover_text("Up one octave").clicked() {
+            *octave = (*octave + 1).clamp(-3, 3);
+        }
+    })
+    .response
+    .on_hover_text("Moves every note on this track. Drum kits stay put.");
+}
+
 /// Draw the Levels mixer with animated peak gauges.
 /// Returns a newly selected track index, if any.
 pub fn draw_levels(
@@ -72,6 +93,7 @@ pub fn draw_levels(
                     });
                     let pct = (track.volume * 100.0).round() as i32;
                     ui.label(RichText::new(format!("{pct}%")).small().weak());
+                    draw_octave(ui, &mut track.octave);
                 }
                 if exclusive_solo {
                     for (j, other) in project.tracks.iter_mut().enumerate() {

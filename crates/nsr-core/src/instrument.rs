@@ -492,6 +492,8 @@ impl InstrumentPreset {
         out.push(Self::melodic_sf("Clean Electric", "Guitars", 27, 0.58));
         out.push(Self::melodic_sf("Crunch Guitar", "Guitars", 29, 0.58));
         out.push(Self::melodic_sf("Metal Guitar", "Guitars", 30, 0.58));
+        out.push(Self::melodic_sf("7-String Guitar", "Guitars", 30, 0.58));
+        out.push(Self::melodic_sf("8-String Guitar", "Guitars", 30, 0.58));
         out.push(Self::melodic_sf("Fingered Bass GM", "Bass", 33, 0.64));
         out.push(Self::melodic_sf("Concert Violin", "Strings", 40, 0.58));
         out.push(Self::melodic_sf("Concert Cello", "Strings", 42, 0.58));

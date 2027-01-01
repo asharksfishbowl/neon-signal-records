@@ -14,8 +14,8 @@ use crate::styles::GenerateStyle;
 use crate::theory::{
     apply_dynamics, cadence_name, dynamics_label, genre_for, pick_song_progressions, render_bass,
     render_drums, render_harmony, render_melody, render_texture, render_timpani, swing_for,
-    textures_for, tonic_chord, Chord, DrumLevel, Dynamic, Genre, MelodyShape, Part, PolyPart, Rng,
-    Texture, NOTE_NAMES,
+    textures_for, tonic_chord, Chord, DrumLevel, Dynamic, Genre, MelodyShape, Part, PolyPart, Q,
+    Rng, Texture, NOTE_NAMES,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2090,6 +2090,346 @@ fn write_piece(
     )
 }
 
+/// True when at least one scene name ends in a chord list from a generated song.
+pub fn song_has_chords(project: &Project, key: u8) -> bool {
+    project
+        .scenes
+        .iter()
+        .any(|scene| chords_from_scene_name(&scene.name, key).is_some())
+}
+
+/// Write one track that follows the song already in the project.
+/// Tempo, scene names, other tracks, and this track's instrument stay as they are.
+pub fn apply_generate_part(
+    project: &mut Project,
+    track: usize,
+    role: TrackRole,
+    state: &SongState,
+) -> Result<String, String> {
+    if track >= project.tracks.len() {
+        return Err("invalid track".into());
+    }
+    project.merge_factory_instruments();
+    let key = state.root % 12;
+    if !song_has_chords(project, key) {
+        return Err("no song chords".into());
+    }
+    let genre = genre_for(state.style);
+    let orchestral = genre.is_orchestral();
+    let (swing, swing_unit) = swing_for(state.style);
+    let inst = project.tracks[track]
+        .instrument
+        .or_else(|| project.instruments.first().map(|i| i.id))
+        .unwrap_or_else(InstrumentId::new);
+    let floor = guitar_floor(project, track, genre);
+    let scenes = project.scenes.len();
+    while project.tracks[track].clips.len() < scenes {
+        let i = project.tracks[track].clips.len();
+        project.tracks[track]
+            .clips
+            .push(Clip::empty(format!("Slot {}", i + 1)));
+    }
+
+    let mut wrote = 0usize;
+    for si in 0..scenes {
+        let name = project.scenes[si].name.clone();
+        let parsed = chords_from_scene_name(&name, key);
+        let bars_hint = scene_bars(project, track, si);
+        let chords = match parsed {
+            Some(mut chords) => {
+                let bars = bars_hint.max(chords.len()).max(1);
+                fit_chords(&mut chords, bars);
+                chords
+            }
+            None if role == TrackRole::Drums => {
+                let bars = bars_hint.max(1);
+                vec![Chord { offset: 0, q: Q::Min }; bars]
+            }
+            None => {
+                if let Some(slot) = project.tracks[track].clips.get_mut(si) {
+                    *slot = Clip::empty(format!("Slot {}", si + 1));
+                }
+                continue;
+            }
+        };
+        let energy = scene_energy(&name);
+        let shape = scene_shape(&name);
+        let mut rng = Rng::new(
+            state
+                .seed
+                .wrapping_add((si as u32).wrapping_mul(0x9E37_79B9))
+                ^ (track as u32).wrapping_mul(0x85EB_CA6B),
+        );
+        let label = format!("{} {}", scene_label(&name), role_label(role, orchestral));
+        let color = [0xb9, 0x67, 0xff];
+        let clip = match role {
+            TrackRole::Drums if orchestral => {
+                let part = render_timpani(&chords, key, genre, energy, false, &mut rng);
+                Some(poly_clip(label, inst, part, color))
+            }
+            TrackRole::Drums => {
+                let crash = energy >= 3;
+                let part = render_drums(state.style, chords.len(), DrumLevel::Full, crash, true, &mut rng);
+                Some(poly_clip(label, inst, part, color))
+            }
+            TrackRole::Bass => {
+                let part = render_bass(&chords, key, genre, energy, &mut rng);
+                Some(mono_clip(label, inst, part, color))
+            }
+            TrackRole::Harmony if orchestral => {
+                let part = render_texture(&chords, key, Texture::Sustain, energy, &mut rng);
+                Some(poly_clip(label, inst, part, color))
+            }
+            TrackRole::Harmony => {
+                let mut part = render_harmony(&chords, key, genre, energy.min(3), &mut rng);
+                if let Some(floor) = floor {
+                    retune_poly(&mut part, floor);
+                }
+                Some(poly_clip(label, inst, part, color))
+            }
+            TrackRole::Melody => {
+                let part = render_melody(&chords, key, genre, state.scale, shape, &mut rng);
+                Some(mono_clip(label, inst, part, color))
+            }
+        };
+        if let (Some(mut clip), Some(slot)) = (clip, project.tracks[track].clips.get_mut(si)) {
+            clip.length_beats = (chords.len() * 4) as f32;
+            clip.swing = swing;
+            clip.swing_unit = swing_unit;
+            *slot = clip;
+            wrote += 1;
+        }
+    }
+
+    place_part_on_arrangement(project, track);
+    crate::studio::dress_generated_track(project, track, role, state.style);
+    let track_name = project.tracks[track].name.clone();
+    Ok(format!(
+        "{} on \"{}\", matching the song · {} {} · kept the instrument",
+        role.label(),
+        track_name,
+        NOTE_NAMES[key as usize],
+        state.scale.label()
+    ) + &format!(" · {wrote} scenes"))
+}
+
+fn guitar_floor(project: &Project, track: usize, genre: Genre) -> Option<u8> {
+    let inst = project
+        .tracks
+        .get(track)
+        .and_then(|t| t.instrument)
+        .and_then(|id| project.instrument(id))?;
+    let name = inst.name.to_ascii_lowercase();
+    if name.contains("8-string") {
+        return Some(30);
+    }
+    if name.contains("7-string") {
+        return Some(35);
+    }
+    if !(24..=30).contains(&inst.sf_program) && !name.contains("guitar") {
+        return None;
+    }
+    if matches!(genre, Genre::Djent | Genre::PercMetal) {
+        Some(30)
+    } else if matches!(
+        genre,
+        Genre::Metal | Genre::NuMetal | Genre::ModalMetal
+    ) || name.contains("metal")
+        || name.contains("high-gain")
+        || name.contains("distortion")
+    {
+        Some(35)
+    } else {
+        None
+    }
+}
+
+fn retune_poly(part: &mut PolyPart, floor: u8) {
+    for step in &mut part.steps {
+        if step.is_empty() {
+            continue;
+        }
+        let low = *step.iter().min().unwrap();
+        let mut shift = 0i16;
+        while low as i16 - shift >= floor as i16 + 12 {
+            shift += 12;
+        }
+        while low as i16 - shift < floor as i16 {
+            shift -= 12;
+        }
+        if shift == 0 {
+            continue;
+        }
+        for note in step.iter_mut() {
+            let next = *note as i16 - shift;
+            *note = next.clamp(1, 127) as u8;
+        }
+    }
+}
+
+fn scene_bars(project: &Project, track: usize, scene: usize) -> usize {
+    project
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != track)
+        .filter_map(|(_, t)| t.clips.get(scene))
+        .filter(|clip| !clip.is_empty())
+        .map(|clip| (clip.length_beats / 4.0).round().max(1.0) as usize)
+        .max()
+        .unwrap_or(1)
+}
+
+fn fit_chords(chords: &mut Vec<Chord>, bars: usize) {
+    if chords.is_empty() {
+        return;
+    }
+    let source = chords.clone();
+    while chords.len() < bars {
+        chords.push(source[chords.len() % source.len()]);
+    }
+}
+
+fn scene_energy(name: &str) -> u8 {
+    let n = name.to_ascii_lowercase();
+    if n.contains("chorus") || n.contains("drop") || n.contains("hook") || n.contains("solo") {
+        3
+    } else if n.contains("intro") || n.contains("outro") || n.contains("break") {
+        1
+    } else {
+        2
+    }
+}
+
+fn scene_shape(name: &str) -> MelodyShape {
+    let n = name.to_ascii_lowercase();
+    if n.contains("chorus") || n.contains("hook") || n.contains("drop") {
+        MelodyShape::Chorus
+    } else if n.contains("bridge") || n.contains("break") {
+        MelodyShape::Bridge
+    } else if n.contains("solo") {
+        MelodyShape::Solo
+    } else {
+        MelodyShape::Verse
+    }
+}
+
+fn scene_label(name: &str) -> &str {
+    name.split(" · ").next().unwrap_or(name)
+}
+
+fn place_part_on_arrangement(project: &mut Project, track: usize) {
+    if project.arrangement.regions.is_empty() {
+        return;
+    }
+    let mut counts = vec![0usize; project.tracks.len()];
+    for region in &project.arrangement.regions {
+        if let Some(slot) = counts.get_mut(region.track) {
+            *slot += 1;
+        }
+    }
+    let donor = counts
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != track)
+        .max_by_key(|(_, n)| *n)
+        .map(|(i, _)| i);
+    let Some(donor) = donor else {
+        return;
+    };
+    if counts[donor] == 0 {
+        return;
+    }
+    let copied: Vec<ArrangementRegion> = project
+        .arrangement
+        .regions
+        .iter()
+        .filter(|region| region.track == donor)
+        .cloned()
+        .collect();
+    project.arrangement.regions.retain(|region| region.track != track);
+    for mut region in copied {
+        let plays = project
+            .tracks
+            .get(track)
+            .and_then(|t| t.clips.get(region.scene))
+            .is_some_and(|clip| !clip.is_empty());
+        if plays {
+            region.track = track;
+            project.arrangement.regions.push(region);
+        }
+    }
+}
+
+fn chords_from_scene_name(name: &str, key: u8) -> Option<Vec<Chord>> {
+    let tail = name.rsplit(" · ").next().unwrap_or(name);
+    let tail = tail.split(" — ").next().unwrap_or(tail).trim();
+    let mut chords = Vec::new();
+    for token in tail.split_whitespace() {
+        if let Some(chord) = parse_chord_token(token, key) {
+            chords.push(chord);
+        }
+    }
+    if chords.is_empty() {
+        None
+    } else {
+        Some(chords)
+    }
+}
+
+fn parse_chord_token(token: &str, key: u8) -> Option<Chord> {
+    let bytes = token.as_bytes();
+    let letter = *bytes.first()?;
+    let mut pc = match letter.to_ascii_uppercase() {
+        b'C' => 0,
+        b'D' => 2,
+        b'E' => 4,
+        b'F' => 5,
+        b'G' => 7,
+        b'A' => 9,
+        b'B' => 11,
+        _ => return None,
+    };
+    let mut i = 1;
+    if let Some(acc) = bytes.get(i) {
+        if *acc == b'#' {
+            pc = (pc + 1) % 12;
+            i += 1;
+        } else if *acc == b'b' {
+            pc = (pc + 11) % 12;
+            i += 1;
+        }
+    }
+    let suffix = &token[i..];
+    let q = match suffix {
+        "" => Q::Maj,
+        "m" => Q::Min,
+        "dim" => Q::Dim,
+        "aug" => Q::Aug,
+        "sus2" => Q::Sus2,
+        "sus4" => Q::Sus4,
+        "maj7" => Q::Maj7,
+        "m7" => Q::Min7,
+        "7" => Q::Dom7,
+        "m7b5" => Q::HalfDim,
+        "dim7" => Q::Dim7,
+        "6" => Q::Maj6,
+        "m6" => Q::Min6,
+        "add9" => Q::Add9,
+        "maj9" => Q::Maj9,
+        "m9" => Q::Min9,
+        "9" => Q::Dom9,
+        "13" => Q::Dom13,
+        "7sus4" => Q::Dom7Sus4,
+        "7b9" => Q::Dom7b9,
+        _ => return None,
+    };
+    Some(Chord {
+        offset: (pc + 12 - key % 12) % 12,
+        q,
+    })
+}
+
 fn role_label(role: TrackRole, orchestral: bool) -> &'static str {
     match (role, orchestral) {
         (TrackRole::Melody, true) => "Theme",
@@ -2679,10 +3019,11 @@ mod tests {
                     t.device_rack.iter().any(|s| s.plugin.name == "NSR EQ Three")
                         && t.device_rack.iter().any(|s| {
                             s.plugin.name == "NSR Soft Clip"
-                                && s.params.iter().any(|(n, v)| n == "Mix" && *v <= 0.35)
+                                && s.params.iter().any(|(n, v)| n == "Drive" && *v >= 0.4)
+                                && s.params.iter().any(|(n, v)| n == "Mix" && *v <= 0.5)
                         })
                 }),
-                "{label} guitar rack should use a light studio chain"
+                "{label} guitar rack should use a high-gain studio chain"
             );
             let bpm = project.tempo_bpm;
             let home = state.style.bpm();
@@ -2727,5 +3068,65 @@ mod tests {
             }
         }
         assert!(saw, "Phrygian melody never used the flat second");
+    }
+
+    #[test]
+    fn one_track_follows_the_song_and_keeps_its_instrument() {
+        let mut project = Project::blank();
+        let mut state = SongState {
+            seed: 4,
+            style: GenerateStyle::named("Djent").unwrap(),
+            root: 9,
+            scale: ScaleKind::Minor,
+        };
+        apply_generate_song(&mut project, &mut state, false).expect("song");
+        let tempo = project.tempo_bpm;
+        let scene_names: Vec<String> = project.scenes.iter().map(|s| s.name.clone()).collect();
+        let other_notes = project.tracks[0].clips[0].notes.clone();
+        let guitar = project
+            .instruments
+            .iter()
+            .find(|i| i.name == "8-String Guitar")
+            .expect("8-string")
+            .id;
+        let track = project.tracks.len() - 1;
+        project.assign_instrument(track, guitar).expect("assign");
+        let msg = apply_generate_part(&mut project, track, TrackRole::Harmony, &state).expect("part");
+        assert!(msg.contains("matching the song"), "{msg}");
+        assert_eq!(project.tempo_bpm, tempo);
+        assert_eq!(
+            project.scenes.iter().map(|s| s.name.clone()).collect::<Vec<_>>(),
+            scene_names
+        );
+        assert_eq!(project.tracks[track].instrument, Some(guitar));
+        assert_eq!(project.tracks[0].clips[0].notes, other_notes);
+        let low = project.tracks[track]
+            .clips
+            .iter()
+            .flat_map(|c| c.poly.iter().flatten().copied())
+            .filter(|n| *n > 0)
+            .min()
+            .unwrap_or(127);
+        assert!(low <= 42, "8-string part should sit low, got {low}");
+    }
+
+    #[test]
+    fn metal_harmony_uses_seven_and_eight_string_range() {
+        let prog = crate::theory::parse_progression("i bVI bVII i");
+        let mut rng = Rng::new(3);
+        let seven = render_harmony(&prog, 9, Genre::Metal, 3, &mut rng);
+        let eight = render_harmony(&prog, 9, Genre::Djent, 3, &mut rng);
+        let low = |part: &PolyPart| {
+            part.steps
+                .iter()
+                .flatten()
+                .copied()
+                .min()
+                .unwrap_or(127)
+        };
+        assert!(low(&seven) <= 46, "7-string metal low {}", low(&seven));
+        assert!(low(&eight) <= 41, "8-string djent low {}", low(&eight));
+        assert!(low(&seven) >= 35, "7-string floor {}", low(&seven));
+        assert!(low(&eight) >= 30, "8-string floor {}", low(&eight));
     }
 }

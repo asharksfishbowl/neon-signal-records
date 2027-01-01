@@ -25,8 +25,8 @@ use crate::update_check::{
 use crate::history::History;
 use crate::panels::{
     apply_generate, apply_generate_band, apply_generate_song, auto_role_for_track, clamp_piano_low,
-    draw_arrangement_view, draw_bottom_tabs, draw_clip_editor, draw_device_rack, draw_file_menu,
-    draw_page_tabs,
+    draw_arrangement_view, draw_bottom_tabs, draw_clip_editor, draw_device_rack,
+    draw_devices_toggle, draw_file_menu, draw_page_tabs,
     draw_generate_window, draw_levels, draw_note_guide, draw_piano_overlay, draw_session_view,
     draw_settings, draw_transport, draw_update_banner, draw_virtual_push, edit_notes, edit_region,
     ensure_note_visible, glow_from_clip_notes, icon_button, next_from_clip_notes, note_glow_off,
@@ -134,6 +134,10 @@ pub struct NeonSignalApp {
     dock: Option<DockTab>,
     /// Keys or Pads open along the bottom of the window.
     bottom: Option<DockTab>,
+    /// Device rack open between the song view and Keys / Pads.
+    devices_open: bool,
+    /// Device rack collapsed to its header.
+    devices_collapsed: bool,
     view: AppView,
     /// Clip copied with Cmd/Ctrl+C, pasted with Cmd/Ctrl+V.
     clip_clipboard: Option<Clip>,
@@ -296,6 +300,8 @@ impl NeonSignalApp {
             selected_clip: Some((0, 0)),
             dock: None,
             bottom: Some(DockTab::Keys),
+            devices_open: true,
+            devices_collapsed: false,
             view: AppView::Session,
             clip_clipboard: None,
             export_master: true,
@@ -861,6 +867,7 @@ impl NeonSignalApp {
                 std::mem::discriminant(&i.kind).hash(&mut h);
                 (i.gain.to_bits(), i.drum_program, i.sf_program).hash(&mut h);
             }
+            t.octave.hash(&mut h);
             for c in &t.clips {
                 (&c.notes, &c.poly, &c.velocities, &c.holds).hash(&mut h);
                 (c.length_beats.to_bits(), c.swing.to_bits(), c.swing_unit).hash(&mut h);
@@ -940,15 +947,53 @@ impl NeonSignalApp {
             return;
         }
         self.stop_audition();
-        self.sound_note(track, note, 90);
+        let heard = self.heard_note(track, note);
+        self.sound_note(track, heard, 90);
         let until = std::time::Instant::now() + std::time::Duration::from_millis(260);
-        self.audition = Some((track, note, until));
+        self.audition = Some((track, heard, until));
     }
 
     fn stop_audition(&mut self) {
         if let Some((track, note, _)) = self.audition.take() {
             self.audio.live_note_off(track, note);
         }
+    }
+
+    fn shifted_clip_notes(
+        &self,
+        track: usize,
+        clip: &Clip,
+    ) -> (f32, Vec<u8>, Vec<Vec<u8>>) {
+        let drums = self.track_instrument(track).0 == InstrumentKind::DrumKit;
+        let shift = |n: u8| {
+            if n == 0 {
+                0
+            } else {
+                self.project
+                    .tracks
+                    .get(track)
+                    .and_then(|t| t.shift_note(n, drums))
+                    .unwrap_or(0)
+            }
+        };
+        (
+            clip.length_beats,
+            clip.notes.iter().copied().map(shift).collect(),
+            clip.poly
+                .iter()
+                .map(|step| step.iter().copied().map(shift).filter(|&n| n != 0).collect())
+                .collect(),
+        )
+    }
+
+    /// Written pitch plus this track's octave. Drums keep the written note.
+    fn heard_note(&self, track: usize, note: u8) -> u8 {
+        let drums = self.track_instrument(track).0 == InstrumentKind::DrumKit;
+        self.project
+            .tracks
+            .get(track)
+            .and_then(|t| t.shift_note(note, drums))
+            .unwrap_or(note)
     }
 
     fn launch_audio_for(&mut self, track: usize, scene: usize) -> bool {
@@ -1703,7 +1748,8 @@ impl NeonSignalApp {
         if self.project.transport == TransportState::Recording {
             self.capture_midi_record_note(note);
         }
-        self.sound_note(track, note, velocity);
+        let heard = self.heard_note(track, note);
+        self.sound_note(track, heard, velocity);
 
         let track_name = self
             .project
@@ -1795,7 +1841,8 @@ impl NeonSignalApp {
         }
         note_glow_off(&mut self.note_glow, note);
         let track = self.live_target_track();
-        self.audio.live_note_off(track, note);
+        let heard = self.heard_note(track, note);
+        self.audio.live_note_off(track, heard);
     }
 
     fn handle_controller_events(&mut self) {
@@ -1980,7 +2027,7 @@ impl NeonSignalApp {
             if clip.notes.is_empty() {
                 continue;
             }
-            let notes = (clip.length_beats, clip.notes.clone(), clip.poly.clone());
+            let notes = self.shifted_clip_notes(t, clip);
             glow_from_clip_notes(&mut self.guide_glow, at as f64, std::iter::once(notes.clone()));
             next_from_clip_notes(&mut self.guide_next, at as f64, std::iter::once(notes));
         }
@@ -2216,6 +2263,9 @@ impl NeonSignalApp {
             .map(|i| i.kind.label())
             .unwrap_or("?");
         self.status_message = format!("Instrument: {name} ({kind})");
+        let track = self.selected_track;
+        let style = self.generate.style;
+        nsr_generate::dress_guitar_if_empty(&mut self.project, track, style);
     }
 
     /// Stop transport, reset the clock, then audition what Generate just wrote.
@@ -3028,6 +3078,52 @@ impl eframe::App for NeonSignalApp {
                 });
         }
 
+        // Devices sits above Keys / Pads and below Session / Arrangement.
+        if self.devices_open {
+            let h = ctx.screen_rect().height();
+            // Separate ids so collapsing does not leave the open strip stuck at header height.
+            let panel = if self.devices_collapsed {
+                egui::TopBottomPanel::bottom("devices-strip-collapsed").exact_height(28.0)
+            } else {
+                egui::TopBottomPanel::bottom("devices-strip")
+                    .resizable(true)
+                    .default_height(f32::min(210.0, h * 0.32))
+                    .height_range(96.0..=(h * 0.45).max(120.0))
+            };
+            panel.show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let label = if self.devices_collapsed {
+                        "Devices"
+                    } else {
+                        "Hide devices"
+                    };
+                    if ui.button(label).clicked() {
+                        self.devices_collapsed = !self.devices_collapsed;
+                    }
+                    if !self.devices_collapsed {
+                        let name = self
+                            .project
+                            .tracks
+                            .get(self.selected_track)
+                            .map(|t| t.name.as_str())
+                            .unwrap_or("track");
+                        ui.label(
+                            egui::RichText::new(format!("Instrument and effects for {name}"))
+                                .small()
+                                .weak(),
+                        );
+                    }
+                });
+                if !self.devices_collapsed {
+                    let rect = ui.available_rect_before_wrap();
+                    ui.allocate_rect(rect, egui::Sense::hover());
+                    let mut content = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                    content.set_clip_rect(rect.intersect(ui.clip_rect()));
+                    self.draw_devices(&mut content);
+                }
+            });
+        }
+
         egui::CentralPanel::default().show(ctx, |ui| {
             if let Some(tab) = self.dock.filter(|tab| tab.is_page()) {
                 self.draw_dock(ui, tab);
@@ -3093,6 +3189,13 @@ impl NeonSignalApp {
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 draw_page_tabs(ui, &mut self.dock);
+                ui.separator();
+                if draw_devices_toggle(ui, self.devices_open) {
+                    self.devices_open = !self.devices_open;
+                    if self.devices_open {
+                        self.devices_collapsed = false;
+                    }
+                }
                 ui.separator();
                 draw_bottom_tabs(ui, &mut self.bottom);
                 ui.separator();
@@ -3217,7 +3320,6 @@ impl NeonSignalApp {
                     }
                 }
             }
-            DockTab::Devices => self.draw_devices(ui),
         }
     }
 
@@ -3284,6 +3386,16 @@ impl NeonSignalApp {
             SessionAction::Launch(SessionLaunch::Scene { scene }) => self.on_scene_launch(scene),
             SessionAction::Select { track, scene } => self.open_clip(track, scene),
             SessionAction::SelectTrack { track } => self.focus_track(track),
+            SessionAction::Octave { track, delta } => {
+                if let Some(t) = self.project.tracks.get_mut(track) {
+                    t.octave = (t.octave + delta).clamp(-3, 3);
+                    let oct = t.octave;
+                    let name = t.name.clone();
+                    self.mark_dirty();
+                    self.after_edit();
+                    self.status_message = format!("{name} octave {oct}");
+                }
+            }
             SessionAction::CreateAndSelect { track, scene } => {
                 self.history.checkpoint(&self.project);
                 let name = format!("{} clip", self.project.tracks[track].name);
@@ -3328,6 +3440,16 @@ impl NeonSignalApp {
                     }
                 }
                 ArrangementAction::Generate => self.generate_open = true,
+                ArrangementAction::Octave { track, delta } => {
+                    if let Some(t) = self.project.tracks.get_mut(track) {
+                        t.octave = (t.octave + delta).clamp(-3, 3);
+                        let oct = t.octave;
+                        let name = t.name.clone();
+                        self.mark_dirty();
+                        self.after_edit();
+                        self.status_message = format!("{name} octave {oct}");
+                    }
+                }
             }
         }
     }

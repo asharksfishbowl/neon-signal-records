@@ -222,7 +222,8 @@ export class MobileEngine {
       const stepSec = (60 / Math.max(40, this.project.tempoBpm)) * 0.25;
       const holdSec = holdSteps * stepSec;
       const trackIndex = this.project.tracks.indexOf(track);
-      for (const note of hits) {
+      for (const written of hits) {
+        const note = this.heardNote(track, written);
         if (note > 0)
           this.playNote(
             track.instrument,
@@ -274,24 +275,36 @@ export class MobileEngine {
   /** Immediate one-shot for piano / live input. */
   playLiveNote(kind: InstrumentKind, note: number, gain = 0.7, trackIndex = 0) {
     if (!this.ctx || !this.master) return;
-    this.playNote(kind, note, this.ctx.currentTime, gain, 0, 0, 0, undefined, undefined, trackIndex);
+    const heard = this.heardNote(this.project.tracks[trackIndex], note);
+    this.playNote(kind, heard, this.ctx.currentTime, gain, 0, 0, 0, undefined, undefined, trackIndex);
   }
 
   /** Sustained live note (MIDI controllers) — SoundFont when ready, else one-shot. */
   liveNoteOn(kind: InstrumentKind, note: number, velocity = 100, gain = 0.7, trackIndex = 0) {
     if (!this.ctx || !this.master) return;
     const vel = Math.max(1, Math.min(127, velocity));
+    const heard = this.heardNote(this.project.tracks[trackIndex], note);
     if (this.preferSoundfont && soundfontReady()) {
       // Match desktop: midi/100 scale (vel 100 = unity), not /127.
       const amp = sfVelocityForProgram(instrumentGain(kind), vel, instrumentProgram(kind), gain);
-      if (sfNoteOn(kind, note, amp, trackIndex)) return;
+      if (sfNoteOn(kind, heard, amp, trackIndex)) return;
     }
     // Procedural fallback: desktop uses gain * (midi/100).
-    this.playNote(kind, note, this.ctx.currentTime, gain * (vel / 100), 0, 0, 0, undefined, vel, trackIndex);
+    this.playNote(kind, heard, this.ctx.currentTime, gain * (vel / 100), 0, 0, 0, undefined, vel, trackIndex);
   }
 
   liveNoteOff(kind: InstrumentKind, note: number, trackIndex = 0) {
-    if (this.preferSoundfont && soundfontReady()) sfNoteOff(kind, note, trackIndex);
+    const heard = this.heardNote(this.project.tracks[trackIndex], note);
+    if (this.preferSoundfont && soundfontReady()) sfNoteOff(kind, heard, trackIndex);
+  }
+
+  /** Written pitch plus the track octave. Drum kits keep the written note. */
+  private heardNote(track: Track | undefined, note: number): number {
+    if (!track || note <= 0) return note;
+    const drums = track.instrument === "kit" || track.instrument.startsWith("kit-") || track.instrument === "hit";
+    if (drums) return note;
+    const shifted = note + Math.max(-3, Math.min(3, track.octave ?? 0)) * 12;
+    return shifted >= 1 && shifted <= 127 ? shifted : 0;
   }
 
   allNotesOff() {

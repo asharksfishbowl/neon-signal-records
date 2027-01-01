@@ -140,6 +140,7 @@ fn draw_device_rack_inner(
         ui.checkbox(&mut track.solo, "Solo");
         ui.checkbox(&mut track.armed, "Arm");
     });
+    super::levels::draw_octave(ui, &mut track.octave);
 
     ui.add_space(10.0);
     ui.label(

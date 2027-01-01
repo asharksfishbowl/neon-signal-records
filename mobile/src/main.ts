@@ -962,6 +962,11 @@ function renderDevices(): string {
       <label class="field"><span>Delay ${Math.round(track.fxDelay * 100)}</span><input type="range" min="0" max="100" value="${Math.round(track.fxDelay * 100)}" data-fx="delay" /></label>
       <label class="field"><span>Reverb ${Math.round(track.fxReverb * 100)}</span><input type="range" min="0" max="100" value="${Math.round(track.fxReverb * 100)}" data-fx="reverb" /></label>
       <label class="field"><span>Pan ${Math.round(track.pan * 100)}</span><input type="range" min="-100" max="100" value="${Math.round(track.pan * 100)}" data-fx="pan" /></label>
+      <label class="field"><span>Octave</span>
+        <button type="button" class="btn btn-ghost" data-act="oct-down">Down</button>
+        <span>${(track.octave ?? 0) > 0 ? "+" : ""}${track.octave ?? 0}</span>
+        <button type="button" class="btn btn-ghost" data-act="oct-up">Up</button>
+      </label>
       <button type="button" class="btn ${track.armed ? "btn-primary" : "btn-ghost"}" data-act="toggle-arm">Arm for piano input</button>
     </div>
   </section>`;
@@ -982,6 +987,11 @@ function renderLevels(): string {
             </div>
           </div>
           <input type="range" min="0" max="100" value="${Math.round(t.volume * 100)}" data-vol="${i}" aria-label="${escapeAttr(t.name)} volume" />
+          <div class="level-actions">
+            <button type="button" class="chip" data-oct-down="${i}">Octave down</button>
+            <span>${(t.octave ?? 0) > 0 ? "+" : ""}${t.octave ?? 0}</span>
+            <button type="button" class="chip" data-oct-up="${i}">Octave up</button>
+          </div>
         </div>`,
         )
         .join("")}
@@ -1865,6 +1875,32 @@ function bind() {
       if (kind === "reverb") track.fxReverb = v / 100;
       if (kind === "pan") track.pan = v / 100;
       engine.setProject(project);
+    });
+  });
+  const bumpOctave = (track: (typeof project.tracks)[number] | undefined, delta: number) => {
+    if (!track) return;
+    track.octave = Math.max(-3, Math.min(3, (track.octave ?? 0) + delta));
+    engine.setProject(project);
+    render();
+  };
+  root.querySelector<HTMLElement>('[data-act="oct-down"]')?.addEventListener("click", async () => {
+    await tap();
+    bumpOctave(selected ? project.tracks[selected.track] : project.tracks[0], -1);
+  });
+  root.querySelector<HTMLElement>('[data-act="oct-up"]')?.addEventListener("click", async () => {
+    await tap();
+    bumpOctave(selected ? project.tracks[selected.track] : project.tracks[0], 1);
+  });
+  root.querySelectorAll<HTMLElement>("[data-oct-down]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      bumpOctave(project.tracks[Number(el.getAttribute("data-oct-down"))], -1);
+    });
+  });
+  root.querySelectorAll<HTMLElement>("[data-oct-up]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      await tap();
+      bumpOctave(project.tracks[Number(el.getAttribute("data-oct-up"))], 1);
     });
   });
   root.querySelector<HTMLElement>('[data-act="toggle-arm"]')?.addEventListener("click", async () => {

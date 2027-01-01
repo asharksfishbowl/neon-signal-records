@@ -41,6 +41,7 @@ type CoreTrack = {
   solo: boolean;
   armed: boolean;
   controls?: { pan?: number };
+  octave?: number;
 };
 
 type CoreInstrument = {
@@ -276,6 +277,7 @@ export function coreProjectToMobile(core: CoreProject): Project {
         fxGain: 1,
         fxDelay: 0,
         fxReverb: 0,
+        octave: t.octave ?? 0,
         clips: (t.clips ?? []).map((c) => {
           const clipInst = resolveInstrument(
             instruments,

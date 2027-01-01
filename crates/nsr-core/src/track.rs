@@ -112,6 +112,9 @@ pub struct Track {
     /// Optional parent group track index.
     #[serde(default)]
     pub group_parent: Option<usize>,
+    /// Playback octave, from -3 to 3. Clip notes stay as written.
+    #[serde(default)]
+    pub octave: i8,
 }
 
 impl Track {
@@ -135,7 +138,21 @@ impl Track {
             automation: TrackAutomation::default(),
             child_indices: Vec::new(),
             group_parent: None,
+            octave: 0,
         }
+    }
+
+    /// Shift a written note by this track's octave. `None` if it leaves MIDI range.
+    /// Drum-kit notes are returned unchanged, because the note picks the drum.
+    pub fn shift_note(&self, note: u8, drums: bool) -> Option<u8> {
+        if note == 0 {
+            return None;
+        }
+        if drums {
+            return Some(note);
+        }
+        let shifted = note as i16 + self.octave.clamp(-3, 3) as i16 * 12;
+        (1..=127).contains(&shifted).then_some(shifted as u8)
     }
 
     /// Return / send bus — receives sends from other tracks.

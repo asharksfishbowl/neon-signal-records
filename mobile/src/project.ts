@@ -40,6 +40,8 @@ export type Track = {
   fxGain: number;
   fxDelay: number;
   fxReverb: number;
+  /** Playback octave, from -3 to 3. Clip notes stay as written. */
+  octave: number;
   clips: Clip[];
 };
 
@@ -141,6 +143,7 @@ function mkTrack(
     fxGain: 1,
     fxDelay: 0,
     fxReverb: 0,
+    octave: 0,
     clips,
   };
 }
@@ -298,6 +301,7 @@ export function importProjectJson(raw: string): Project {
     t.fxGain ??= 1;
     t.fxDelay ??= 0;
     t.fxReverb ??= 0;
+    t.octave ??= 0;
     for (const c of t.clips) {
       c.swing ??= 0;
       c.swingUnit ??= 1;

@@ -92,6 +92,8 @@ pub enum ArrangementAction {
     /// Move the playhead / start marker.
     Seek(f64),
     Generate,
+    /// Shift this track's playback octave by -1 or 1.
+    Octave { track: usize, delta: i8 },
 }
 
 /// Edits that act on the selected region, from a button, menu or shortcut.
@@ -899,6 +901,43 @@ fn draw_track_heads(
                 label,
                 egui::FontId::proportional(10.0),
                 if *on { INK } else { Color32::from_rgb(0xb0, 0xa0, 0xc4) },
+            );
+        }
+        let oct = track.octave.clamp(-3, 3);
+        let oct_label = if oct > 0 {
+            format!("+{oct}")
+        } else {
+            oct.to_string()
+        };
+        for (label, tip, delta) in [("-", "Down one octave", -1i8), ("+", "Up one octave", 1)] {
+            let b = Rect::from_min_size(Pos2::new(x, row.top() + 18.0), Vec2::new(14.0, 14.0));
+            x += 16.0;
+            if b.bottom() > column.bottom() || b.top() < column.top() {
+                continue;
+            }
+            let r = ui
+                .interact(b, ui.id().with(("arr_oct", t, label)), Sense::click())
+                .on_hover_text(tip);
+            if r.clicked() {
+                actions.push(ArrangementAction::Octave { track: t, delta });
+            }
+            painter.rect_filled(b, 3.0, Color32::from_rgb(0x30, 0x25, 0x42));
+            painter.text(
+                b.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::proportional(10.0),
+                Color32::from_rgb(0xb0, 0xa0, 0xc4),
+            );
+        }
+        let label_at = Pos2::new(x + 2.0, row.top() + 25.0);
+        if label_at.y < column.bottom() && label_at.y > column.top() {
+            painter.text(
+                label_at,
+                egui::Align2::LEFT_CENTER,
+                oct_label,
+                egui::FontId::proportional(10.0),
+                Color32::from_rgb(0xb0, 0xa0, 0xc4),
             );
         }
     }

@@ -51,12 +51,11 @@ pub enum DockTab {
     Mixer,
     Keys,
     Push,
-    Devices,
 }
 
 impl DockTab {
     pub fn is_page(self) -> bool {
-        matches!(self, Self::Clip | Self::Mixer | Self::Devices)
+        matches!(self, Self::Clip | Self::Mixer)
     }
 }
 
@@ -67,7 +66,6 @@ impl DockTab {
             Self::Mixer => "Mixer",
             Self::Keys => "Keys",
             Self::Push => "Pads",
-            Self::Devices => "Devices",
         }
     }
 
@@ -77,12 +75,11 @@ impl DockTab {
             Self::Mixer => "Levels, pan, mute, solo and sends",
             Self::Keys => "Piano keyboard with the notes to play",
             Self::Push => "8 x 8 pads that launch clips",
-            Self::Devices => "Instrument and effects of the selected track",
         }
     }
 
-    pub fn pages() -> [Self; 3] {
-        [Self::Clip, Self::Mixer, Self::Devices]
+    pub fn pages() -> [Self; 2] {
+        [Self::Clip, Self::Mixer]
     }
 
     pub fn bottom() -> [Self; 2] {
@@ -108,6 +105,17 @@ pub fn draw_page_tabs(ui: &mut Ui, open: &mut Option<DockTab>) {
             *open = if selected { None } else { Some(tab) };
         }
     }
+}
+
+/// Devices opens between the song view and the Keys / Pads strip.
+pub fn draw_devices_toggle(ui: &mut Ui, open: bool) -> bool {
+    let mut text = RichText::new("Devices");
+    if open {
+        text = text.strong().color(Color32::WHITE);
+    }
+    ui.selectable_label(open, text)
+        .on_hover_text("Instrument and effects, above Keys and Pads")
+        .clicked()
 }
 
 /// Keys and Pads stay on the bottom so they can sit under the song or an editor page.

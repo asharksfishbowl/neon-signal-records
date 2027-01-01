@@ -18,6 +18,8 @@ pub enum SessionAction {
     Select { track: usize, scene: usize },
     /// Focus a track (Device Rack / guide) without launching.
     SelectTrack { track: usize },
+    /// Shift this track's playback octave by -1 or 1.
+    Octave { track: usize, delta: i8 },
     /// Create MIDI clip in empty slot and select it.
     CreateAndSelect { track: usize, scene: usize },
     /// Append a MIDI track.
@@ -43,6 +45,7 @@ pub fn draw_session_view(
     let room = ui.available_width() - scene_w - 14.0;
     let col_w = (room / tracks.max(1) as f32 - gap).clamp(76.0, 170.0);
     let row_h = 30.0;
+    let head_h = 48.0;
 
     egui::ScrollArea::both()
         .auto_shrink([false, false])
@@ -50,7 +53,7 @@ pub fn draw_session_view(
             ui.spacing_mut().item_spacing = Vec2::splat(gap);
             ui.horizontal(|ui| {
                 ui.allocate_ui_with_layout(
-                    Vec2::new(scene_w, row_h),
+                    Vec2::new(scene_w, head_h),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         ui.set_min_width(scene_w);
@@ -78,14 +81,37 @@ pub fn draw_session_view(
                     } else {
                         Color32::from_rgb(0x22, 0x18, 0x30)
                     };
-                    let head = egui::Button::new(text).fill(fill).truncate();
-                    if ui
-                        .add_sized(Vec2::new(col_w, row_h), head)
-                        .on_hover_text(&track.name)
-                        .clicked()
-                    {
-                        action = Some(SessionAction::SelectTrack { track: t });
-                    }
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(col_w, head_h),
+                        egui::Layout::top_down(egui::Align::Center),
+                        |ui| {
+                            ui.set_min_width(col_w);
+                            let head = egui::Button::new(text).fill(fill).truncate();
+                            if ui
+                                .add_sized(Vec2::new(col_w, row_h), head)
+                                .on_hover_text(&track.name)
+                                .clicked()
+                            {
+                                action = Some(SessionAction::SelectTrack { track: t });
+                            }
+                            ui.horizontal(|ui| {
+                                if ui.small_button("-").on_hover_text("Down one octave").clicked() {
+                                    action = Some(SessionAction::Octave { track: t, delta: -1 });
+                                }
+                                let oct = track.octave.clamp(-3, 3);
+                                let label = if oct > 0 {
+                                    format!("+{oct}")
+                                } else {
+                                    oct.to_string()
+                                };
+                                ui.label(RichText::new(label).small().monospace())
+                                    .on_hover_text("Playback octave for this track");
+                                if ui.small_button("+").on_hover_text("Up one octave").clicked() {
+                                    action = Some(SessionAction::Octave { track: t, delta: 1 });
+                                }
+                            });
+                        },
+                    );
                 }
             });
 

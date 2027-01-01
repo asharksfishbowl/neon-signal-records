@@ -997,6 +997,7 @@ pub fn draw_generate_window(
                     &format!("Generate {}", state.role.label()),
                     NEON_MAGENTA,
                 )
+                .on_hover_text("Write this track to the song already here, and keep its instrument")
                 .clicked()
                 {
                     if state.mode == GenerateMode::Random {
@@ -1006,6 +1007,7 @@ pub fn draw_generate_window(
                 }
                 if icon_button(ui, IconKind::Generate, "Random band", NEON_CYAN)
                     .on_hover_text("Fill all tracks with role-matched parts")
+
                     .clicked()
                 {
                     state.seed = fresh_seed();
@@ -1567,7 +1569,7 @@ pub fn auto_role_for_track(project: &Project, track: usize) -> TrackRole {
                 .unwrap_or(80);
             match prog {
                 32..=39 => TrackRole::Bass,
-                88..=95 | 48..=55 | 16..=20 => TrackRole::Harmony,
+                24..=30 | 88..=95 | 48..=55 | 16..=20 => TrackRole::Harmony,
                 _ => TrackRole::Melody,
             }
         }
@@ -1788,6 +1790,24 @@ fn render_bass(
         .collect()
 }
 
+fn shared_scale(scale: ScaleKind) -> nsr_generate::ScaleKind {
+    match scale {
+        ScaleKind::Minor => nsr_generate::ScaleKind::Minor,
+        ScaleKind::Major => nsr_generate::ScaleKind::Major,
+        ScaleKind::Dorian => nsr_generate::ScaleKind::Dorian,
+        ScaleKind::Mixolydian => nsr_generate::ScaleKind::Mixolydian,
+        ScaleKind::Phrygian => nsr_generate::ScaleKind::Phrygian,
+        ScaleKind::Lydian => nsr_generate::ScaleKind::Lydian,
+        ScaleKind::HarmonicMinor => nsr_generate::ScaleKind::HarmonicMinor,
+        ScaleKind::MelodicMinor => nsr_generate::ScaleKind::MelodicMinor,
+        ScaleKind::Locrian => nsr_generate::ScaleKind::Locrian,
+        ScaleKind::PhrygianDominant => nsr_generate::ScaleKind::PhrygianDominant,
+        ScaleKind::Blues => nsr_generate::ScaleKind::Blues,
+        ScaleKind::MinorPentatonic => nsr_generate::ScaleKind::MinorPentatonic,
+        ScaleKind::MajorPentatonic => nsr_generate::ScaleKind::MajorPentatonic,
+    }
+}
+
 /// Write role-based parts into `track` across N scenes.
 pub fn apply_generate(
     project: &mut Project,
@@ -1807,18 +1827,36 @@ fn apply_generate_with_role(
         return Err("invalid track".into());
     }
 
-    let progression = build_progression(state);
-    let chord_count = progression.len().max(1);
-    ensure_scenes(project, chord_count);
-
-    // Nudge project tempo toward the style's home BPM.
-    let target_bpm = state.style.bpm();
-    if (project.tempo_bpm - target_bpm).abs() > 0.5 {
-        project.set_tempo(target_bpm);
+    let song = nsr_generate::SongState {
+        seed: state.seed,
+        style: state.style,
+        root: state.root,
+        scale: shared_scale(state.scale),
+    };
+    if nsr_generate::song_has_chords(project, state.root) {
+        return nsr_generate::apply_generate_part(project, track, role, &song);
     }
 
-    // For drum roles, prefer a real FluidR3 kit matched to the style.
-    if role == TrackRole::Drums {
+    let kept_instrument = project.tracks[track].instrument;
+    let kept_tempo = project.tempo_bpm;
+    let song_started = project.tracks.iter().any(|t| t.clips.iter().any(|c| !c.is_empty()));
+
+    let progression = build_progression(state);
+    let chord_count = progression.len().max(1);
+    if !song_started {
+        ensure_scenes(project, chord_count);
+    }
+
+    // A blank project can take the style tempo. A song already in progress keeps its tempo.
+    if !song_started {
+        let target_bpm = state.style.bpm();
+        if (project.tempo_bpm - target_bpm).abs() > 0.5 {
+            project.set_tempo(target_bpm);
+        }
+    }
+
+    // Keep the instrument the user picked. Only a drum track with no kit gets one.
+    if role == TrackRole::Drums && kept_instrument.is_none() {
         if let Some(kit) = prefer_drum_kit(project, state.style) {
             let _ = project.assign_instrument(track, kit);
         }
@@ -1837,15 +1875,17 @@ fn apply_generate_with_role(
     let pattern = role_pattern(role, state);
 
     for (i, (name, spec)) in progression.iter().enumerate() {
-        if role != TrackRole::Drums {
-            if let Some(scene) = project.scenes.get_mut(i) {
-                if !scene.name.contains("— Gen") || track == 0 {
+        if !song_started {
+            if role != TrackRole::Drums {
+                if let Some(scene) = project.scenes.get_mut(i) {
+                    if !scene.name.contains("— Gen") || track == 0 {
+                        scene.name = format!("{name} — Gen");
+                    }
+                }
+            } else if let Some(scene) = project.scenes.get_mut(i) {
+                if scene.name.is_empty() || scene.name.starts_with("Scene") {
                     scene.name = format!("{name} — Gen");
                 }
-            }
-        } else if let Some(scene) = project.scenes.get_mut(i) {
-            if scene.name.is_empty() || scene.name.starts_with("Scene") {
-                scene.name = format!("{name} — Gen");
             }
         }
 
@@ -1918,6 +1958,13 @@ fn apply_generate_with_role(
                 clip.swing_unit = unit;
             }
         }
+    }
+
+    if let Some(id) = kept_instrument {
+        let _ = project.assign_instrument(track, id);
+    }
+    if song_started {
+        project.set_tempo(kept_tempo);
     }
 
     nsr_generate::dress_generated_track(project, track, role, state.style);

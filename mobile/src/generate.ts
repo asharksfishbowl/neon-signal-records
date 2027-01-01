@@ -1579,18 +1579,125 @@ function expandTheoryBars(theory: TheoryChord[], barsPer: number): TheoryChord[]
   return theory.flatMap((c) => Array.from({ length: n }, () => c));
 }
 
+const CHORD_SUFFIX: Record<string, TheoryChord["q"]> = {
+  "": "maj",
+  m: "min",
+  dim: "dim",
+  aug: "aug",
+  sus2: "sus2",
+  sus4: "sus4",
+  maj7: "maj7",
+  m7: "min7",
+  "7": "dom7",
+  m7b5: "halfDim",
+  dim7: "dim7",
+  "6": "maj6",
+  m6: "min6",
+  add9: "add9",
+  maj9: "maj9",
+  m9: "min9",
+  "9": "dom9",
+  "13": "dom13",
+  "7sus4": "dom7sus4",
+  "7b9": "dom7b9",
+};
+
+function parseChordToken(token: string, key: number): TheoryChord | null {
+  const letter = token[0]?.toUpperCase();
+  const base: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  if (!letter || base[letter] == null) return null;
+  let pc = base[letter]!;
+  let i = 1;
+  if (token[1] === "#") {
+    pc = (pc + 1) % 12;
+    i = 2;
+  } else if (token[1] === "b") {
+    pc = (pc + 11) % 12;
+    i = 2;
+  }
+  const q = CHORD_SUFFIX[token.slice(i)];
+  if (!q) return null;
+  return { offset: (pc + 12 - (key % 12)) % 12, q };
+}
+
+function chordsFromSceneName(name: string, key: number): TheoryChord[] | null {
+  const tail = (name.split(" · ").pop() ?? name).split(" — ")[0] ?? name;
+  const chords = tail
+    .trim()
+    .split(/\s+/)
+    .map((token) => parseChordToken(token, key))
+    .filter((chord): chord is TheoryChord => chord != null);
+  return chords.length ? chords : null;
+}
+
+function sceneEnergy(name: string): number {
+  const n = name.toLowerCase();
+  if (n.includes("chorus") || n.includes("drop") || n.includes("hook") || n.includes("solo")) return 3;
+  if (n.includes("intro") || n.includes("outro") || n.includes("break")) return 1;
+  return 2;
+}
+
+function sceneShape(name: string): MelodyShape {
+  const n = name.toLowerCase();
+  if (n.includes("chorus") || n.includes("hook") || n.includes("drop")) return "chorus";
+  if (n.includes("bridge") || n.includes("break")) return "bridge";
+  if (n.includes("solo")) return "solo";
+  return "verse";
+}
+
 export function applyGenerateTrack(project: Project, state: GenerateState) {
+  const track = project.tracks[state.targetTrack];
+  if (!track) return;
+  const matched = project.scenes.map((scene) => chordsFromSceneName(scene.name, state.root));
+  if (matched.some((chords) => chords && chords.length)) {
+    const kept = track.instrument;
+    const filled = project.scenes.map((scene, i) => {
+      const chords = matched[i];
+      if (!chords) {
+        return {
+          name: scene.name,
+          notes: [],
+          poly: [],
+          velocities: [],
+          holds: [],
+          lengthBeats: 4,
+          instrument: kept,
+          swing: 50,
+          swingUnit: 1,
+        };
+      }
+      const bars = Math.max(1, chords.length);
+      const part = fillRoleFromTheory(
+        state,
+        state.role,
+        chords,
+        scene.name.split(" · ")[0] ?? scene.name,
+        i,
+        sceneShape(scene.name),
+        sceneEnergy(scene.name),
+        (state.seed ^ (i * 0x9e3779b9) ^ state.targetTrack) >>> 0,
+      );
+      part.instrument = kept;
+      part.lengthBeats = bars * 4;
+      return part;
+    });
+    writeTrackScenes(track, filled);
+    track.instrument = kept;
+    for (const clip of track.clips) clip.instrument = kept;
+    return;
+  }
+
   const timed: GenerateState = { ...state };
   const style = styleById(timed.styleId);
   const genre = styleGenre(style);
   randomizePhraseTiming(timed, timed.seed, genre);
-  project.tempoBpm = Math.round(style.bpm);
+  const kept = track.instrument;
+  const songStarted = project.tracks.some((t) => t.clips.some((c) => c.notes.some((n) => n > 0) || c.poly.some((p) => p.length)));
+  if (!songStarted) project.tempoBpm = Math.round(style.bpm);
   const theory = buildTheoryProgression(timed);
   const octaveBase = 12 * timed.octave;
   const names = theory.map((c) => theoryToChord(timed.root, c, octaveBase).name);
-  ensureScenes(project, theory.length, names);
-  const track = project.tracks[timed.targetTrack];
-  if (!track) return;
+  if (!songStarted) ensureScenes(project, theory.length, names);
   const barsPer = Math.max(1, Math.round(timed.lengthBeats / 4));
   const expanded = expandTheoryBars(theory, barsPer);
   // Render full progression once so motifs / voice-lead / bass approaches span chords,
@@ -1606,8 +1713,12 @@ export function applyGenerateTrack(project: Project, state: GenerateState) {
     (timed.seed ^ 0x51) >>> 0,
   );
   writeTrackScenes(track, sliceFilledByBar(full, theory.length, names, barsPer));
-  syncArrangement(project, theory.length, barsPer);
-  project.name = `${NOTE_NAMES[timed.root]} ${SCALES.find((s) => s.id === timed.scale)?.label ?? ""} · ${timed.chordCount}×${barsPer}b · ${style.label}`;
+  track.instrument = kept;
+  for (const clip of track.clips) clip.instrument = kept;
+  if (!songStarted) {
+    syncArrangement(project, theory.length, barsPer);
+    project.name = `${NOTE_NAMES[timed.root]} ${SCALES.find((s) => s.id === timed.scale)?.label ?? ""} · ${timed.chordCount}×${barsPer}b · ${style.label}`;
+  }
 }
 
 

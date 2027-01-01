@@ -130,8 +130,11 @@ GitHub Actions builds and tests on **ubuntu-latest**, **macos-latest**, and **wi
 - **Clip editor** — piano roll in the bottom dock: draw, move, resize and duplicate notes, edit velocity, fold to used pitches, double or halve the loop. Hold Shift while dragging the loop end to stretch the notes
 - **Arrangement editing** — drag regions to move them, drag an edge to trim, Shift-drag an edge to time-stretch; Split (Cmd/Ctrl+E), Duplicate (Cmd/Ctrl+D), Delete, Undo/Redo
 - **Zoom** — Cmd/Ctrl+scroll or drag the ruler in both editors; Fit shows the whole song
-- **Responsive desktop layout** — one top bar and one resizable dock (Clip, Mixer, Keys, Pads); Devices folds into the dock on narrow windows
+- **Responsive desktop layout** — one top bar, Session or Arrangement in the middle, a collapsible Devices strip, then Keys and Pads on the bottom
+- **Track octave** — each track can move up or down by octaves. Written notes stay put, and drum kits keep their drum notes
 - **Generate songs** — 300+ styles with their own forms, grooves and progressions. Most band songs have a section on five to seven different chord roots, and later choruses vary the tune
+- **Generate one track** — writes a part that follows the song's chords, scenes, and form, and keeps the instrument already on that track
+- **Metal guitars** — high-gain guitars sit in 7-string and 8-string range, with short palm-muted chugs and a heavier amp chain
 - **Composed classical pieces** — bagatelle (rondo), moonlight-style adagio, nocturne, waltz, prelude, impromptu, sonata, minuet and rondo, each with its full form, key changes, dynamics and a coda
 - **Session sequencer** — launched clips step MIDI note patterns (sine/saw/drum stubs) in tempo
 - Transport: play / stop / record / tempo
