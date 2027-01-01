@@ -19,16 +19,41 @@ pub enum FileAction {
     ExportMidi,
 }
 
+/// Bounce rates offered in File. WAV can use every rate; MP3 tops out at 48 kHz.
+pub const EXPORT_SAMPLE_RATES: [u32; 4] = [44_100, 48_000, 88_200, 96_000];
+
+/// Default bounce rate, matching CD audio.
+pub const DEFAULT_EXPORT_SAMPLE_RATE: u32 = 44_100;
+
+/// Label for a bounce sample rate.
+pub fn export_rate_label(hz: u32) -> &'static str {
+    match hz {
+        48_000 => "48 kHz",
+        88_200 => "88.2 kHz",
+        96_000 => "96 kHz",
+        _ => "44.1 kHz",
+    }
+}
+
+/// MP3 only supports MPEG rates up to 48 kHz, so higher WAV rates fall back.
+pub fn mp3_export_rate(hz: u32) -> u32 {
+    match hz {
+        44_100 | 48_000 => hz,
+        _ => 48_000,
+    }
+}
+
 /// Draw a macOS-style File menu. Returns the chosen action.
 pub fn draw_file_menu(
     ui: &mut Ui,
     project_path: Option<&Path>,
     dirty: bool,
     master_export: &mut bool,
+    sample_rate: &mut u32,
 ) -> FileAction {
     let mut action = FileAction::None;
     ui.menu_button(RichText::new(if dirty { "File *" } else { "File" }).strong().color(NEON_CYAN), |ui| {
-        ui.set_min_width(220.0);
+        ui.set_min_width(240.0);
         if ui
             .add(egui::Button::new("New Project").shortcut_text(shortcut_label("N")))
             .clicked()
@@ -74,9 +99,23 @@ pub fn draw_file_menu(
         }
         ui.checkbox(master_export, "Master on export")
             .on_hover_text("Gentle EQ, glue compression and a −1 dB ceiling before the file is written");
+        ui.menu_button(
+            format!("Sample rate: {}", export_rate_label(*sample_rate)),
+            |ui| {
+                ui.set_min_width(140.0);
+                for rate in EXPORT_SAMPLE_RATES {
+                    ui.selectable_value(sample_rate, rate, export_rate_label(rate));
+                }
+            },
+        )
+        .response
+        .on_hover_text("WAV writes the selected rate. MP3 uses 44.1 or 48 kHz, and 48 kHz when the WAV rate is higher.");
         if ui
             .add(egui::Button::new("Export WAV…"))
-            .on_hover_text("Offline bounce of the Arrangement (or Session scenes) to a WAV file")
+            .on_hover_text(format!(
+                "Offline bounce of the Arrangement (or Session scenes) to a {} WAV file",
+                export_rate_label(*sample_rate)
+            ))
             .clicked()
         {
             action = FileAction::ExportWav;
@@ -84,7 +123,10 @@ pub fn draw_file_menu(
         }
         if ui
             .add(egui::Button::new("Export MP3…"))
-            .on_hover_text("192 kbps MP3 bounce of the Arrangement (or Session scenes)")
+            .on_hover_text(format!(
+                "192 kbps MP3 bounce at {}",
+                export_rate_label(mp3_export_rate(*sample_rate))
+            ))
             .clicked()
         {
             action = FileAction::ExportMp3;

@@ -339,7 +339,32 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(&bytes[0..4], b"RIFF");
         assert_eq!(&bytes[8..12], b"WAVE");
+        let header_rate = u32::from_le_bytes(bytes[24..28].try_into().unwrap());
+        assert_eq!(header_rate, 48_000);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn wav_header_follows_the_requested_sample_rate() {
+        let mut project = Project::blank();
+        project.set_tempo(120.0);
+        let sine = project.add_instrument("Sine", InstrumentKind::SineSynth);
+        let sine = project.instruments[sine].id;
+        project.tracks[0].instrument = Some(sine);
+        project.tracks[0].clips[0] = Clip::midi("tone", sine, vec![69; 4], [0; 3]);
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        for rate in [44_100.0, 96_000.0] {
+            let path = std::env::temp_dir().join(format!("nsr-render-rate-{stamp}-{rate}.wav"));
+            let n = bounce_project_wav(&project, &path, rate).unwrap();
+            assert!(n > 1000);
+            let bytes = std::fs::read(&path).unwrap();
+            let header_rate = u32::from_le_bytes(bytes[24..28].try_into().unwrap());
+            assert_eq!(header_rate, rate as u32);
+            let _ = std::fs::remove_file(&path);
+        }
     }
 
     #[test]
@@ -355,6 +380,28 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap();
         assert!(bytes.len() > 64);
         assert_eq!(bytes[0], 0xff, "MP3 frames start with a sync word");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn mp3_export_can_write_48khz() {
+        let mut project = Project::blank();
+        project.set_tempo(120.0);
+        let sine = project.add_instrument("Sine", InstrumentKind::SineSynth);
+        let sine = project.instruments[sine].id;
+        project.tracks[0].instrument = Some(sine);
+        project.tracks[0].clips[0] = Clip::midi("tone", sine, vec![69; 4], [0; 3]);
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("nsr-render-test-{stamp}-48k.mp3"));
+        let n = bounce_project_mp3(&project, &path, 48_000.0, false).unwrap();
+        assert!(n > 1000);
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(bytes[0], 0xff);
+        // MPEG-1 Layer III sample-rate index 1 is 48 kHz.
+        assert_eq!((bytes[2] >> 2) & 0b11, 0b01);
         let _ = std::fs::remove_file(&path);
     }
 

@@ -139,6 +139,8 @@ pub struct NeonSignalApp {
     clip_clipboard: Option<Clip>,
     /// File > Master on export.
     export_master: bool,
+    /// File > Sample rate for WAV / MP3 bounce, in Hz.
+    export_sample_rate: u32,
     timeline: TimelineState,
     clip_editor: ClipEditorState,
     /// Undo / redo of clip and timeline edits.
@@ -297,6 +299,7 @@ impl NeonSignalApp {
             view: AppView::Session,
             clip_clipboard: None,
             export_master: true,
+            export_sample_rate: crate::panels::file_menu::DEFAULT_EXPORT_SAMPLE_RATE,
             timeline: TimelineState::default(),
             clip_editor: ClipEditorState::default(),
             history: History::default(),
@@ -2490,20 +2493,22 @@ impl NeonSignalApp {
             return;
         };
         self.status_message = "Bouncing WAV…".into();
+        let sample_rate = self.export_sample_rate as f32;
         match nsr_audio::bounce_project_wav_mastered(
             &self.project,
             &path,
-            44_100.0,
+            sample_rate,
             self.export_master,
         ) {
             Ok(samples) => {
-                let secs = samples as f32 / 44_100.0;
+                let secs = samples as f32 / sample_rate;
                 let master = if self.export_master { " mastered" } else { "" };
+                let rate = crate::panels::file_menu::export_rate_label(self.export_sample_rate);
                 self.toast_ok(format!(
-                    "Exported{master} WAV ({secs:.1}s) to {}",
+                    "Exported{master} WAV ({secs:.1}s, {rate}) to {}",
                     path.display()
                 ));
-                self.status_message = format!("WAV exported ({secs:.1}s)");
+                self.status_message = format!("WAV exported ({secs:.1}s, {rate})");
             }
             Err(e) => {
                 self.toast_err(format!("WAV export failed: {e}"));
@@ -2518,15 +2523,18 @@ impl NeonSignalApp {
             return;
         };
         self.status_message = "Bouncing MP3…".into();
-        match nsr_audio::bounce_project_mp3(&self.project, &path, 44_100.0, self.export_master) {
+        let mp3_rate = crate::panels::file_menu::mp3_export_rate(self.export_sample_rate);
+        let sample_rate = mp3_rate as f32;
+        match nsr_audio::bounce_project_mp3(&self.project, &path, sample_rate, self.export_master) {
             Ok(samples) => {
-                let secs = samples as f32 / 44_100.0;
+                let secs = samples as f32 / sample_rate;
                 let master = if self.export_master { " mastered" } else { "" };
+                let rate = crate::panels::file_menu::export_rate_label(mp3_rate);
                 self.toast_ok(format!(
-                    "Exported{master} MP3 ({secs:.1}s) to {}",
+                    "Exported{master} MP3 ({secs:.1}s, {rate}) to {}",
                     path.display()
                 ));
-                self.status_message = format!("MP3 exported ({secs:.1}s)");
+                self.status_message = format!("MP3 exported ({secs:.1}s, {rate})");
             }
             Err(e) => {
                 self.toast_err(format!("MP3 export failed: {e}"));
@@ -3062,6 +3070,7 @@ impl NeonSignalApp {
                     self.project_path.as_deref(),
                     self.project_dirty,
                     &mut self.export_master,
+                    &mut self.export_sample_rate,
                 );
                 if file != FileAction::None {
                     self.pending_file_action = Some(file);
